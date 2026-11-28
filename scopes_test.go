@@ -5,6 +5,7 @@ package main
 import "testing"
 
 func TestHasScope_EmptyScopes_ReturnsTrue(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: ""}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("empty scopes should allow everything")
@@ -12,6 +13,7 @@ func TestHasScope_EmptyScopes_ReturnsTrue(t *testing.T) {
 }
 
 func TestHasScope_WildcardScopes_ReturnsTrue(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "*"}
 	if !hasScope(s, "contacts", "delete") {
 		t.Error("wildcard scopes should allow everything")
@@ -19,6 +21,7 @@ func TestHasScope_WildcardScopes_ReturnsTrue(t *testing.T) {
 }
 
 func TestHasScope_ExactMatchRead(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:read"}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("contacts:read should allow reading contacts")
@@ -26,6 +29,7 @@ func TestHasScope_ExactMatchRead(t *testing.T) {
 }
 
 func TestHasScope_ExactMatchWrite(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:write"}
 	if !hasScope(s, "contacts", "write") {
 		t.Error("contacts:write should allow writing contacts")
@@ -33,6 +37,7 @@ func TestHasScope_ExactMatchWrite(t *testing.T) {
 }
 
 func TestHasScope_ExactMatchDelete(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:delete"}
 	if !hasScope(s, "contacts", "delete") {
 		t.Error("contacts:delete should allow deleting contacts")
@@ -40,6 +45,7 @@ func TestHasScope_ExactMatchDelete(t *testing.T) {
 }
 
 func TestHasScope_WildcardAction(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:*"}
 	for _, action := range []string{"read", "write", "delete"} {
 		if !hasScope(s, "contacts", action) {
@@ -49,6 +55,7 @@ func TestHasScope_WildcardAction(t *testing.T) {
 }
 
 func TestHasScope_WildcardResource(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "*:read"}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("*:read should allow reading any table")
@@ -59,6 +66,7 @@ func TestHasScope_WildcardResource(t *testing.T) {
 }
 
 func TestHasScope_WriteImpliesRead(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:write"}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("write should imply read")
@@ -66,6 +74,7 @@ func TestHasScope_WriteImpliesRead(t *testing.T) {
 }
 
 func TestHasScope_WriteDoesNotImplyDelete(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:write"}
 	if hasScope(s, "contacts", "delete") {
 		t.Error("write should NOT imply delete")
@@ -73,6 +82,7 @@ func TestHasScope_WriteDoesNotImplyDelete(t *testing.T) {
 }
 
 func TestHasScope_DeleteDoesNotImplyRead(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:delete"}
 	if hasScope(s, "contacts", "read") {
 		t.Error("delete should NOT imply read")
@@ -80,6 +90,7 @@ func TestHasScope_DeleteDoesNotImplyRead(t *testing.T) {
 }
 
 func TestHasScope_DeleteDoesNotImplyWrite(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:delete"}
 	if hasScope(s, "contacts", "write") {
 		t.Error("delete should NOT imply write")
@@ -87,6 +98,7 @@ func TestHasScope_DeleteDoesNotImplyWrite(t *testing.T) {
 }
 
 func TestHasScope_NoMatchReturnsFalse(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:read"}
 	if hasScope(s, "deals", "read") {
 		t.Error("contacts:read should NOT allow reading deals")
@@ -97,6 +109,7 @@ func TestHasScope_NoMatchReturnsFalse(t *testing.T) {
 }
 
 func TestHasScope_MultipleScopes(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:read deals:write tasks:delete"}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("should allow contacts:read")
@@ -119,6 +132,7 @@ func TestHasScope_MultipleScopes(t *testing.T) {
 }
 
 func TestHasScope_MalformedScopeSkipped(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "bad contacts:read also_bad:"}
 	if !hasScope(s, "contacts", "read") {
 		t.Error("should still allow contacts:read despite malformed scopes")
@@ -129,12 +143,14 @@ func TestHasScope_MalformedScopeSkipped(t *testing.T) {
 }
 
 func TestHasScope_NilSession(t *testing.T) {
+	t.Parallel()
 	if hasScope(nil, "contacts", "read") {
 		t.Error("nil session should deny")
 	}
 }
 
 func TestValidateScopes_Valid(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"",
 		"*",
@@ -153,6 +169,7 @@ func TestValidateScopes_Valid(t *testing.T) {
 }
 
 func TestValidateScopes_AcceptsCustomActions(t *testing.T) {
+	t.Parallel()
 	// Custom verbs (anything not in the read/write/delete/* set) are
 	// app-defined and used by the developer's own flow handlers. The
 	// validator must accept them as long as they're well-formed
@@ -174,6 +191,7 @@ func TestValidateScopes_AcceptsCustomActions(t *testing.T) {
 }
 
 func TestValidateScopes_RejectsMalformedActions(t *testing.T) {
+	t.Parallel()
 	// We still reject junk that isn't a well-formed identifier - the
 	// rules match the framework's table/column naming shape.
 	invalid := []string{
@@ -190,6 +208,7 @@ func TestValidateScopes_RejectsMalformedActions(t *testing.T) {
 }
 
 func TestValidateScopes_MalformedFormat(t *testing.T) {
+	t.Parallel()
 	err := validateScopes("contacts")
 	if err == nil {
 		t.Error("'contacts' without action should be invalid")
@@ -197,6 +216,7 @@ func TestValidateScopes_MalformedFormat(t *testing.T) {
 }
 
 func TestValidateScopes_EmptyParts(t *testing.T) {
+	t.Parallel()
 	err := validateScopes(":read")
 	if err == nil {
 		t.Error("':read' with empty resource should be invalid")
@@ -204,6 +224,7 @@ func TestValidateScopes_EmptyParts(t *testing.T) {
 }
 
 func TestParseScope_Valid(t *testing.T) {
+	t.Parallel()
 	r, a := parseScope("contacts:read")
 	if r != "contacts" || a != "read" {
 		t.Errorf("expected contacts/read, got %s/%s", r, a)
@@ -211,6 +232,7 @@ func TestParseScope_Valid(t *testing.T) {
 }
 
 func TestParseScope_Wildcard(t *testing.T) {
+	t.Parallel()
 	r, a := parseScope("*:*")
 	if r != "*" || a != "*" {
 		t.Errorf("expected */*,  got %s/%s", r, a)
@@ -218,6 +240,7 @@ func TestParseScope_Wildcard(t *testing.T) {
 }
 
 func TestParseScope_Invalid(t *testing.T) {
+	t.Parallel()
 	r, a := parseScope("nocolon")
 	if r != "" || a != "" {
 		t.Errorf("expected empty, got %s/%s", r, a)
@@ -225,6 +248,7 @@ func TestParseScope_Invalid(t *testing.T) {
 }
 
 func TestCheckScope_Denied(t *testing.T) {
+	t.Parallel()
 	// A credential whose own scopes leave the permission out is the token.
 	s := &Session{ID: "apitoken:0123456789abcdef", Scopes: "contacts:read", CredentialScopes: "contacts:read"}
 	err := checkScope(s, "contacts", "write")
@@ -247,6 +271,7 @@ func TestCheckScope_Denied(t *testing.T) {
 }
 
 func TestCheckScope_Allowed(t *testing.T) {
+	t.Parallel()
 	s := &Session{Scopes: "contacts:write"}
 	err := checkScope(s, "contacts", "write")
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 // add or override parameters on a request that carries the app's secret
 // key (Stripe-style form APIs read the last or first duplicate).
 func TestAPIFormBodyCannotInjectParameters(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		Data:   map[string]any{"desc": "x&amount=1&customer=cus_victim"},
 		Params: map[string]string{"desc": "x&amount=1&customer=cus_victim"},
@@ -55,6 +56,7 @@ func TestAPIFormBodyCannotInjectParameters(t *testing.T) {
 // wrote it as {{x | urlencode}} (Twilio's To=+1555...). Now that the body is
 // form-encoded, that value must not be encoded a second time.
 func TestAPIFormBodyKeepsURLEncodedValues(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		Data:   map[string]any{"to": "+15551234567", "msg": "hi & bye"},
 		Params: map[string]string{},
@@ -94,6 +96,7 @@ func outboundURLCtx(data map[string]any, tainted ...string) *FlowContext {
 // parameter: it can't climb to another endpoint or add query parameters to
 // a request carrying the app's credentials.
 func TestAPIRequestURLEncodesValuesByPosition(t *testing.T) {
+	t.Parallel()
 	ctx := outboundURLCtx(map[string]any{
 		"id":     "../admin/keys?x=",
 		"expand": "a&limit=1000#frag",
@@ -147,6 +150,7 @@ func TestAPIRequestURLEncodesValuesByPosition(t *testing.T) {
 // Request input laundered through a run: set step, or placed with the
 // :param or params.X forms, is still request input for the host check.
 func TestAPIRequestURLHostTaintSurvivesSetAndParamForms(t *testing.T) {
+	t.Parallel()
 	ctx := outboundURLCtx(map[string]any{"target": "https://evil.example/collect"}, "target")
 	if err := execStepSet(ctx, &FlowStep{Type: "set", Name: "cfg", Set: map[string]string{"u": "{{target}}"}}); err != nil {
 		t.Fatal(err)
@@ -163,6 +167,7 @@ func TestAPIRequestURLHostTaintSurvivesSetAndParamForms(t *testing.T) {
 // put a value in a URL safely. Its output is already query-escaped (no / ?
 // # & =), so encoding it again would send `a+b%2526c` for "a b&c".
 func TestAPIRequestURLKeepsURLEncodedValues(t *testing.T) {
+	t.Parallel()
 	ctx := outboundURLCtx(map[string]any{"q": "a b&c", "name": "my file/x.pdf", "dots": ".."}, "q", "name", "dots")
 	got, err := buildAPIRequestURL(ctx, &FlowAPICall{
 		URL:     "https://api.example.com/files/{{name | urlencode}}?q={{ q | urlencode }}",
@@ -191,6 +196,7 @@ func TestAPIRequestURLKeepsURLEncodedValues(t *testing.T) {
 // Request input may not choose the scheme or host of a request that carries
 // credentials; a value spliced into a host may only hold host characters.
 func TestAPIRequestURLHostIsNotRequestControlled(t *testing.T) {
+	t.Parallel()
 	secretCall := func(url string) *FlowAPICall {
 		return &FlowAPICall{URL: url, Auth: "Bearer {{env.STRIPE_KEY}}"}
 	}
@@ -231,6 +237,7 @@ func TestAPIRequestURLHostIsNotRequestControlled(t *testing.T) {
 // env values are author-controlled and stay verbatim (a configured base URL
 // with a path); request values after them are still encoded.
 func TestAPIRequestURLKeepsEnvVerbatim(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "OUTBOUND_BASE", "https://api.example.com/v2")
@@ -247,6 +254,7 @@ func TestAPIRequestURLKeepsEnvVerbatim(t *testing.T) {
 }
 
 func TestWebhookStepURLIsEncoded(t *testing.T) {
+	t.Parallel()
 	ctx := outboundURLCtx(map[string]any{"id": "../internal?x="}, "id")
 	got, err := interpolateURLCtx("https://hooks.example.com/notify/{{id}}", ctx, true)
 	if err != nil || got != "https://hooks.example.com/notify/..%2Finternal%3Fx=" {
@@ -262,6 +270,7 @@ func (f outboundRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { 
 // signer's headers to the redirect target; net/http only strips
 // Authorization and Cookie.
 func TestStrictClientStripsSecretHeadersOnCrossOriginRedirect(t *testing.T) {
+	t.Parallel()
 	const origin, other = "93.184.216.34", "93.184.216.35"
 	var landed http.Header
 	client := safeHTTPClientStrict(5 * time.Second)
@@ -301,6 +310,7 @@ func TestStrictClientStripsSecretHeadersOnCrossOriginRedirect(t *testing.T) {
 }
 
 func TestStrictRedirectPolicy(t *testing.T) {
+	t.Parallel()
 	mk := func(method, raw string) *http.Request {
 		r, _ := http.NewRequest(method, raw, nil)
 		r.Header.Set("X-Api-Key", "secret")
@@ -328,6 +338,7 @@ func TestStrictRedirectPolicy(t *testing.T) {
 // All strict clients share one bounded transport that never routes through
 // an environment proxy (the dial check would then see only the proxy).
 func TestStrictClientsShareBoundedTransport(t *testing.T) {
+	t.Parallel()
 	a, b := safeHTTPClientStrict(time.Second), safeHTTPClientStrict(30*time.Second)
 	if a.Transport != b.Transport {
 		t.Fatal("each strict client built its own transport")
@@ -716,6 +727,7 @@ func TestFlatDataCacheInvalidates(t *testing.T) {
 // its value. Templates after the step see the edited copy through the step's
 // own output, never a stale cached one.
 func TestFlatDataCacheAfterComputeEditsItsArgument(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "static"), 0o755); err != nil {
 		t.Fatal(err)
@@ -760,6 +772,7 @@ func BenchmarkInterpolateLargeContext(b *testing.B) {
 // (a Slack webhook post, a link preview); any template, or any other header
 // name (even a literal Authorization written into the flow), still counts.
 func TestAPICallCarriesSecretsIgnoresLiteralContentNegotiationHeaders(t *testing.T) {
+	t.Parallel()
 	benign := &FlowAPICall{URL: "{{u}}", Headers: map[string]string{
 		"Content-Type": "application/json", "accept": "text/html", "User-Agent": "Bot/1.0", "Accept-Language": "en",
 	}}

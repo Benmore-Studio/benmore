@@ -708,17 +708,6 @@ func appMCPBalancedSQLParens(query string) bool {
 	return valid && depth == 0
 }
 
-func cloneRevisionOperations(src map[string]map[string]bool) map[string]map[string]bool {
-	clone := make(map[string]map[string]bool, len(src))
-	for table, actions := range src {
-		clone[table] = make(map[string]bool, len(actions))
-		for action, enabled := range actions {
-			clone[table][action] = enabled
-		}
-	}
-	return clone
-}
-
 func appMCPHasRevisionOperation(operations map[string]map[string]bool, table, action string) bool {
 	for actual, actions := range operations {
 		if strings.EqualFold(actual, table) && actions[action] {

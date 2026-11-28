@@ -38,6 +38,7 @@ func signInStepVM(t *testing.T) (*goja.Runtime, string) {
 // before, bm.auth.passkey.signIn() resolved null and the caller's own
 // redirect left the person signed out with the code already emailed.
 func TestSDKSignInStepURL(t *testing.T) {
+	t.Parallel()
 	vm, _ := signInStepVM(t)
 	cases := []struct {
 		name, script, want string
@@ -80,6 +81,7 @@ func TestSDKSignInStepURL(t *testing.T) {
 // Every SDK call that can start a sign-in follows the step, and request()
 // reports where a followed redirect ended.
 func TestSDKSignInCallsFollowTheStep(t *testing.T) {
+	t.Parallel()
 	_, js := signInStepVM(t)
 	for _, s := range []string{
 		"signInStepURL('/login', res, _pageLocation())",

@@ -42,6 +42,7 @@ func init() {
 // every topic has a summary and keys, and the names the loader refuses are
 // absent.
 func TestReferenceLoads(t *testing.T) {
+	t.Parallel()
 	topics := referenceTopics()
 	if len(topics) < 80 {
 		t.Fatalf("the embedded reference has %d topics; about ninety are expected", len(topics))
@@ -73,6 +74,7 @@ func TestReferenceLoads(t *testing.T) {
 // cover (a sub-directory, another extension) would be in the repository and
 // missing from the binary.
 func TestReferenceEmbedMatchesDisk(t *testing.T) {
+	t.Parallel()
 	embedded, err := fs.Sub(referenceFS, referenceDir)
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +212,7 @@ func referenceCanonicalJSON(raw []byte) (string, error) {
 // in a diff as the words that changed and nothing else: text files end with
 // a newline and hold no carriage return, JSON files are laid out canonically.
 func TestReferenceFilesAreCanonical(t *testing.T) {
+	t.Parallel()
 	root := filepath.FromSlash(referenceDir)
 	checked := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -314,6 +317,7 @@ func abbrevForTest(s string, n int) string {
 // loaded it yet and report nothing wrong, and no test would notice, because
 // tests load the reference before they run.
 func TestReferenceReadersLoadFirst(t *testing.T) {
+	t.Parallel()
 	guarded := map[string]bool{"topicRecipes": true, "topicAliases": true, "retiredTopics": true}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -425,6 +429,7 @@ func referenceTestGenerators() map[string]func() any {
 // A directory in the documented shape loads into the Go types the readers of
 // the reference expect.
 func TestReferenceReadTypesAndGeneratedValues(t *testing.T) {
+	t.Parallel()
 	data, err := referenceRead(referenceTestFiles(), referenceTestGenerators())
 	if err != nil {
 		t.Fatal(err)
@@ -454,6 +459,7 @@ func TestReferenceReadTypesAndGeneratedValues(t *testing.T) {
 // the file and what to do: a mistake in the files cannot become a silently
 // shorter reference.
 func TestReferenceReadRefusesMalformedDirectories(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(files fstest.MapFS, generators map[string]func() any)
@@ -538,6 +544,7 @@ func TestReferenceReadRefusesMalformedDirectories(t *testing.T) {
 // this edition and the other way round (the loader refuses both), and what a
 // generator builds is not also written in a file.
 func TestReferenceGeneratedValuesHaveNoFile(t *testing.T) {
+	t.Parallel()
 	listed := 0
 	for topic := range referenceTopics() {
 		var index referenceTopicFile

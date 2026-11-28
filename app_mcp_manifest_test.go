@@ -39,6 +39,7 @@ connections: []
 `
 }
 func TestAppMCPManifestStrictContract(t *testing.T) {
+	t.Parallel()
 	valid := appMCPManifestFixture()
 	if m, err := parseAppMCPManifest([]byte(valid)); err != nil || len(m.Tools) != 1 {
 		t.Fatalf("valid manifest: %+v %v", m, err)
@@ -114,6 +115,7 @@ connections: []
 }
 
 func TestAppMCPPrivateWriteDeclarationIsTypedAndNotPublic(t *testing.T) {
+	t.Parallel()
 	manifest, err := parseAppMCPManifest([]byte(appMCPUpdateManifestFixture()))
 	if err != nil || manifest == nil || len(manifest.Tools) != 1 {
 		t.Fatalf("typed private update declaration: %+v %v", manifest, err)
@@ -286,6 +288,7 @@ func TestAppMCPManifestRejectsCommentedAndReservedTables(t *testing.T) {
 // tool returns whatever its SQL selects under the declared names, so the same
 // name rule refuses secret-shaped output fields when the manifest loads.
 func TestAppMCPManifestFlowOutputRefusesHiddenColumnNames(t *testing.T) {
+	t.Parallel()
 	flowTool := func(field string) string {
 		valid := appMCPManifestFixture()
 		valid = strings.Replace(valid, "handler: {kind: native, operation: table.list, table: notes}", "handler: {kind: native, operation: flow.call, flow: list_notes}", 1)

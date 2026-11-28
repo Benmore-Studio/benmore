@@ -12,6 +12,7 @@ import (
 // value such as "1abc" satisfied `params.discount < 50` ("1abc" sorts before
 // "50") and "9x" satisfied `params.qty > 5`.
 func TestOrderingComparisonOfNumberAndTextIsFalse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		actual, op, expected string
 		want                 bool

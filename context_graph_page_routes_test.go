@@ -38,6 +38,7 @@ func pageRouteGraphMetadata(app *App) (map[string]map[string]any, error) {
 }
 
 func TestPageRouteRegistrationPreservesGraphSource(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	ssrLoadPages(t, app, map[string]string{
 		"frontmatter.html": "---\nauth: required\nrequire: plan:pro\nlayout: none\n---\nfrontmatter-body",
@@ -108,6 +109,7 @@ func TestPageRouteRegistrationPreservesGraphSource(t *testing.T) {
 }
 
 func TestPageRouteRegistrationConcurrentGraphExtraction(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	ssrLoadPages(t, app, map[string]string{
 		"public.html": `<page auth="none">public-body</page>`,

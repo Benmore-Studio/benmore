@@ -11,6 +11,7 @@ import (
 )
 
 func TestVersionHistoryReconcilesAddedColumns(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

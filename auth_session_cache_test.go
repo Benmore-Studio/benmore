@@ -36,6 +36,7 @@ func inRequest(t *testing.T, r *http.Request, fn func(r *http.Request)) {
 // credential in the same context is resolved separately; invalidation and
 // the TTL send the next lookup back to the database.
 func TestRequestSessionCache(t *testing.T) {
+	t.Parallel()
 	app := sessionCacheApp(t)
 	_, sid, uid := loginTestUser(app, "cache@example.com", "user")
 	_, otherSID, otherUID := loginTestUser(app, "other@example.com", "user")
@@ -103,6 +104,7 @@ func TestRequestSessionCache(t *testing.T) {
 // Logging out within a request drops the cached session, so middleware that
 // runs after the handler (request log, analytics) sees no session.
 func TestLogoutInvalidatesRequestSessionCache(t *testing.T) {
+	t.Parallel()
 	app := sessionCacheApp(t)
 	_, sid, _ := loginTestUser(app, "bye@example.com", "user")
 	form := url.Values{"_csrf": {authMintCSRFToken(sid)}}
@@ -124,6 +126,7 @@ func TestLogoutInvalidatesRequestSessionCache(t *testing.T) {
 // through the request cache; a pending account is still routed to the
 // change page.
 func TestPasswordChangeGateWithSessionCache(t *testing.T) {
+	t.Parallel()
 	app := sessionCacheApp(t)
 	_, sid, uid := loginTestUser(app, "pending@example.com", "user")
 	mustExec(t, app.DB, "UPDATE _benmore_users SET password_change_required = 1 WHERE id = "+itoa(int(uid)))
@@ -151,6 +154,7 @@ func TestPasswordChangeGateWithSessionCache(t *testing.T) {
 // Session and login-attempt sweeps use indexes; the expiry sweep keeps its
 // datetime() comparison and is served by an expression index.
 func TestAuthTablesHaveSweepIndexes(t *testing.T) {
+	t.Parallel()
 	app := sessionCacheApp(t)
 	plan := func(q string) string {
 		rows, err := app.DB.Query("EXPLAIN QUERY PLAN " + q)

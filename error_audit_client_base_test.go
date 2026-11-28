@@ -9,6 +9,7 @@ import (
 )
 
 func TestErrorAuditClientRedactionBoundaries(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	secret := "opaque-private-value-abcdef"
 	storeAppEnv(app.Dir, map[string]string{"OPAQUE": secret, "MULTILINE": "private\nmultiline-value"})

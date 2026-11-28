@@ -46,6 +46,7 @@ func includeBudgetRows(t *testing.T, app *App, query string) []map[string]any {
 // A has-many include over many parents stays within the request's row
 // budget; parents it does not reach are flagged, never answered as empty.
 func TestIncludeChildRowsBoundedPerRequest(t *testing.T) {
+	t.Parallel()
 	app := includeBudgetFixture(t)
 	posts := includeBudgetRows(t, app, `SELECT * FROM posts WHERE id <= 300 ORDER BY id`)
 	if err := ResolveIncludes(app, nil, "posts", posts, "comments", nil); err != nil {
@@ -78,6 +79,7 @@ func TestIncludeChildRowsBoundedPerRequest(t *testing.T) {
 
 // Parent ids beyond one IN (...) chunk are fetched in further chunks.
 func TestIncludeParentsFetchedInChunks(t *testing.T) {
+	t.Parallel()
 	app := includeBudgetFixture(t)
 	// One comment for each of 2,500 posts: more ids than one fetch binds.
 	crudScopeMustExec(t, app.DB, `DELETE FROM comments`)
@@ -99,6 +101,7 @@ func TestIncludeParentsFetchedInChunks(t *testing.T) {
 // Entries sharing a first segment resolve it once: "comments" and
 // "comments.post" expand comments a single time, with post nested on them.
 func TestIncludeSharedPrefixResolvedOnce(t *testing.T) {
+	t.Parallel()
 	app := includeBudgetFixture(t)
 	posts := includeBudgetRows(t, app, `SELECT * FROM posts WHERE id <= 2 ORDER BY id`)
 	ia := &includeAudit{}

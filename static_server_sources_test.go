@@ -79,6 +79,7 @@ jobs:
 // review, 2026-10-23). Browser modules beside it, and a browser module that
 // shares nothing with the compute module, are still served.
 func TestStaticDoesNotServeComputeModuleImports(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	write := func(rel, content string) {

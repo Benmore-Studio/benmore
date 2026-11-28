@@ -14,6 +14,7 @@ import (
 // each token as a phrase so any chars special to FTS5's MATCH syntax
 // (`.` `:` `*` `@` `(` `)` `"`) become literal.
 func TestEscapeFTS5Query(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in, want string
 	}{
@@ -45,6 +46,7 @@ func TestEscapeFTS5Query(t *testing.T) {
 }
 
 func TestBuildFTSLikeFallback_EscapesWildcards(t *testing.T) {
+	t.Parallel()
 	clause, args := buildFTSLikeFallback("contacts", []string{"name", "email"}, "a%_x")
 	if clause != `("contacts"."name" LIKE ? ESCAPE '\' OR "contacts"."email" LIKE ? ESCAPE '\')` {
 		t.Errorf("clause = %q", clause)
@@ -57,6 +59,7 @@ func TestBuildFTSLikeFallback_EscapesWildcards(t *testing.T) {
 // The core fix: trigram tokenizer → SUBSTRING search. Pre-fix, ?q=test matched
 // only a standalone "test" token; now it matches "testing", "contest", etc.
 func TestEnsureFTS_TrigramSubstringSearch(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TABLE proj (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
@@ -94,6 +97,7 @@ func TestEnsureFTS_TrigramSubstringSearch(t *testing.T) {
 
 // Legacy (non-trigram) FTS tables are migrated to trigram on EnsureFTSTables.
 func TestEnsureFTS_MigratesLegacyToTrigram(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	db.Exec(`CREATE TABLE proj (id INTEGER PRIMARY KEY, name TEXT)`)
@@ -112,6 +116,7 @@ func TestEnsureFTS_MigratesLegacyToTrigram(t *testing.T) {
 }
 
 func TestEnsureFTSUnchangedIndexNeedsNoWrites(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
@@ -163,6 +168,7 @@ func TestEnsureFTSUnchangedIndexNeedsNoWrites(t *testing.T) {
 }
 
 func TestEnsureFTSReconcilesColumnsAndRepairsTriggerGaps(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE proj(id INTEGER PRIMARY KEY, name TEXT, body TEXT)")
@@ -198,6 +204,7 @@ func TestEnsureFTSReconcilesColumnsAndRepairsTriggerGaps(t *testing.T) {
 }
 
 func TestEnsureFTSFailedRebuildPreservesPreviousIndex(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE proj(id INTEGER PRIMARY KEY, name TEXT)")
@@ -222,6 +229,7 @@ func TestEnsureFTSFailedRebuildPreservesPreviousIndex(t *testing.T) {
 }
 
 func TestEnsureFTSRefusesOrdinaryTableCollision(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE proj(id INTEGER PRIMARY KEY, name TEXT)")
@@ -237,6 +245,7 @@ func TestEnsureFTSRefusesOrdinaryTableCollision(t *testing.T) {
 }
 
 func TestFTSShadowDefinitionsMustMatchPristineSQLite(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE proj(id INTEGER PRIMARY KEY, name TEXT)")
@@ -275,6 +284,7 @@ func TestFTSShadowDefinitionsMustMatchPristineSQLite(t *testing.T) {
 }
 
 func TestEnsureFTSRefusesContentOwningFTSCollision(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE proj(id INTEGER PRIMARY KEY, name TEXT)")

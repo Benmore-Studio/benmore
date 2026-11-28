@@ -10,6 +10,7 @@ import (
 )
 
 func TestFeatureInstallComposesCustomRoutesWithModelTransforms(t *testing.T) {
+	t.Parallel()
 	const route = "/api/handoffs/:id/complete"
 	for _, tc := range []struct {
 		name, wantRoute, wantTable string
@@ -92,6 +93,7 @@ jobs:
 }
 
 func TestFeatureRouteRewriteUsesOriginalLiteralsOnce(t *testing.T) {
+	t.Parallel()
 	tokens := map[string]string{"handoffs": "ops_handoffs"}
 	routes := map[string]string{
 		"/handoffs": "/archive/handoffs", "/archive/handoffs": "/done",

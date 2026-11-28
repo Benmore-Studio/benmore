@@ -8,6 +8,7 @@ import (
 )
 
 func TestRotateAppEncryptionRowsTxIncludesHistory(t *testing.T) {
+	t.Parallel()
 	db, _ := appEncryptionRotationTestDB(t)
 	oldKey, newKey := bytesKey(0x17), bytesKey(0x29)
 	crudScopeMustExec(t, db, `CREATE TABLE records(id INTEGER PRIMARY KEY,secret TEXT)`)

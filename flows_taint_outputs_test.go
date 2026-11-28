@@ -88,6 +88,7 @@ func TestSQLDynamicRefusesTaintThroughComputeOutput(t *testing.T) {
 // api steps cannot reach a public host in tests, so this checks the marking
 // helper directly, including nested JSON bodies and headers.
 func TestAPIStepOutputTaintFromTemplates(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{Data: map[string]any{}, Params: map[string]string{}, RequestKeys: map[string]bool{"q": true}}
 
 	ctx.taintStepOutputs(&FlowStep{Name: "fetch", Type: "api", API: &FlowAPICall{URL: "https://x.test/{{q}}"}})

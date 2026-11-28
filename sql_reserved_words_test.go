@@ -50,6 +50,7 @@ func catalogHasColumnForTest(t *testing.T, db *sql.DB, table, column string) boo
 // today gets different DDL text. This measures the claim against the engine
 // for every keyword, in each position the generators write a name.
 func TestReservedWordSetMatchesSQLite(t *testing.T) {
+	t.Parallel()
 	db := reservedWordTestDB(t)
 	for i, keyword := range strings.Fields(sqliteKeywordList) {
 		name := strings.ToLower(keyword)
@@ -118,6 +119,7 @@ func TestReservedWordSetMatchesSQLite(t *testing.T) {
 }
 
 func TestDDLIdentQuotesOnlyReservedWords(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{
 		"order":        `"order"`,
 		"Order":        `"Order"`,
@@ -155,6 +157,7 @@ func TestDDLIdentQuotesOnlyReservedWords(t *testing.T) {
 // projected column or a table whose name holds the letters (whereabouts,
 // "where") got ` AND ...` appended to a query with no WHERE.
 func TestSQLHasWhereKeyword(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]bool{
 		`SELECT * FROM "steps"`:                                 false,
 		`SELECT "steps"."where" FROM "steps"`:                   false,
@@ -226,6 +229,7 @@ func reservedWordColumns(t *testing.T, db *sql.DB, table string) map[string]bool
 // file says what ran, a second load generates nothing, and the file's DOWN
 // section rolls it back.
 func TestPrismaMigrationAddsReservedWordColumnsToExistingTables(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := openNonConstTestDB(t, dir)
 	loadSchemaForTest(t, db, dir, `model Step {
@@ -363,6 +367,7 @@ model Index {
 // A schema.sql app quotes such a column itself; the column the load adds to
 // an existing table is written the same way (buildAlterAdd).
 func TestSchemaSQLMigrationAddsAReservedWordColumn(t *testing.T) {
+	t.Parallel()
 	db := reservedWordTestDB(t)
 	mustExec(t, db, `CREATE TABLE steps (id INTEGER PRIMARY KEY, title TEXT)`)
 	mustExec(t, db, `INSERT INTO steps (title) VALUES ('kept')`)
@@ -385,6 +390,7 @@ func TestSchemaSQLMigrationAddsAReservedWordColumn(t *testing.T) {
 
 // schema.yaml shorthand generates its tables the same way.
 func TestSchemaShorthandQuotesReservedWords(t *testing.T) {
+	t.Parallel()
 	generated := parseSchemaShorthand([]byte("order: item!, group, limit:int, contact:ref\ncontacts: name!, from, to\n"))
 	db := reservedWordTestDB(t)
 	if _, err := db.Exec(generated); err != nil {

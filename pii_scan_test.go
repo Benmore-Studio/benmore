@@ -10,6 +10,7 @@ import (
 )
 
 func TestPIIExposureWarnings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	schema := `
 model Customer {

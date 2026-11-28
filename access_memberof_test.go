@@ -31,6 +31,7 @@ func memberOfTestApp() *App {
 }
 
 func TestParseMemberOf(t *testing.T) {
+	t.Parallel()
 	r := parseMemberOf("member-of:room_members(room_id, member_id)")
 	if r == nil || r.Table != "room_members" || r.JoinCol != "room_id" || r.UserCol != "member_id" {
 		t.Fatalf("well-formed rule should parse: %+v", r)
@@ -51,6 +52,7 @@ func TestParseMemberOf(t *testing.T) {
 }
 
 func TestAllowed_MemberOf(t *testing.T) {
+	t.Parallel()
 	app := memberOfTestApp()
 	user := &Session{Role: "user", UserID: 2, Email: "u@x", Verified: true}
 	if app.Access.Allowed("member-of:room_members(room_id, member_id)", nil, 0) {
@@ -67,6 +69,7 @@ func TestAllowed_MemberOf(t *testing.T) {
 }
 
 func TestRowScopeClause_MemberOf(t *testing.T) {
+	t.Parallel()
 	app := memberOfTestApp()
 	user := &Session{Role: "user", UserID: 2, Email: "u@x", Verified: true}
 
@@ -101,6 +104,7 @@ func TestRowScopeClause_MemberOf(t *testing.T) {
 }
 
 func TestMemberOf_TenantClauseANDed(t *testing.T) {
+	t.Parallel()
 	app := memberOfTestApp()
 	app.Group = &GroupConfig{Table: "company_members", Key: "company_id", UserField: "email"}
 	groupUser := &Session{Role: "user", UserID: 2, Email: "u@x", GroupID: "5"}
@@ -125,6 +129,7 @@ func TestMemberOf_TenantClauseANDed(t *testing.T) {
 }
 
 func TestMatchWSRoomPattern(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		pattern, room, val string
 		ok                 bool
@@ -147,6 +152,7 @@ func TestMatchWSRoomPattern(t *testing.T) {
 }
 
 func TestMemberOf_EmailUserCol(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Tables: []Table{
 			{Name: "channels", Columns: []Column{{Name: "id"}}},

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"strings"
 	"sync"
 
 	"github.com/microcosm-cc/bluemonday"
@@ -64,18 +63,4 @@ func getHTMLSanitizer() *bluemonday.Policy {
 // to allow formatting but not script execution.
 func SanitizeHTML(input string) string {
 	return getHTMLSanitizer().Sanitize(input)
-}
-
-// IsUnsafeRaw checks if content contains patterns that would be dangerous
-// even after sanitization. Used by the audit command to flag potential
-// issues - kept as a fast pre-flight heuristic for static analysis,
-// distinct from the runtime sanitization above.
-func IsUnsafeRaw(content string) bool {
-	lower := strings.ToLower(content)
-	return strings.Contains(lower, "<script") ||
-		strings.Contains(lower, "<svg") ||
-		strings.Contains(lower, "<math") ||
-		strings.Contains(lower, "javascript:") ||
-		strings.Contains(lower, "onerror=") ||
-		strings.Contains(lower, "onload=")
 }

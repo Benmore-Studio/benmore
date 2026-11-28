@@ -9,7 +9,7 @@ No Docker, no make, no frontend build step.
 ```bash
 go build -tags sqlite_fts5 -o benmore .   # build
 go vet -tags sqlite_fts5 ./...            # static analysis (must pass)
-go test -tags sqlite_fts5 ./...           # tests
+go test -timeout 30m -tags sqlite_fts5 ./...   # tests (about ten minutes; Go stops a package at 10 by default)
 ./benmore test path/to/test-app --framework  # use an existing disposable fixture
 ```
 

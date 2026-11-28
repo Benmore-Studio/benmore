@@ -18,6 +18,7 @@ import (
 //   - `a++ / {{v}}`, where the tokenizer read the division as a regex;
 //   - srcdoc, whose value is decoded once and then parsed as a document.
 func TestMustacheContextMatchesBrowserParsing(t *testing.T) {
+	t.Parallel()
 	for _, tmpl := range []string{
 		`<!--><a href="{{u}}">x</a>`,
 		`<!---><a href="{{u}}">x</a>`,

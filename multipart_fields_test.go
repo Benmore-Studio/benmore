@@ -150,6 +150,7 @@ func TestMultipartPatchBodyErrors(t *testing.T) {
 // The text fields of one body are held to the form limit, and a file part's
 // bytes are read past without being kept.
 func TestReadMultipartTextFields(t *testing.T) {
+	t.Parallel()
 	r := uploadRequest(t, "PATCH", "/api/docs/1?title=from-query", "", map[string]string{"title": "from-body", "note": "n"},
 		uploadPart{"attachment", "scan.png", pngBytes}, uploadPart{"second", "b.png", pngBytes})
 	files, err := readMultipartTextFields(r)

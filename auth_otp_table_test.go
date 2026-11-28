@@ -8,6 +8,7 @@ import "testing"
 // lookup key, and expired codes are removed by the periodic cleanup instead of
 // staying forever.
 func TestOTPTableIndexedAndExpiredCodesRemoved(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	var idx int
 	if err := app.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_benmore_otp_email' AND tbl_name='_benmore_otp'").Scan(&idx); err != nil || idx != 1 {

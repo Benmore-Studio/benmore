@@ -64,6 +64,7 @@ func fakeEmailGateway(t *testing.T) func() []map[string]any {
 // The raw MIME builder (SMTP and attachment sends) writes the one-click
 // header only when asked: flow mail never asks.
 func TestListUnsubscribePostOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	for _, oneClick := range []bool{false, true} {
 		raw, err := buildRawMIMEMessage("from@example.com", "to@example.com", "", "s", "", "https://app.example.com/u", oneClick, "", "<p>x</p>", "",
 			[]EmailAttachment{{Filename: "a.txt", Content: "aGVsbG8="}})

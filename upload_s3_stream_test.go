@@ -93,6 +93,7 @@ func verifyS3StreamSignature(t *testing.T, r *http.Request) {
 }
 
 func TestS3FileUploadSignerNilAndTokenCompatibility(t *testing.T) {
+	t.Parallel()
 	for _, body := range [][]byte{nil, {}, []byte("payload")} {
 		r, err := http.NewRequest(http.MethodPut, "https://fixture.example/bucket/object", nil)
 		if err != nil {
@@ -137,6 +138,7 @@ func (f *s3StreamFailingFile) Read(p []byte) (int, error) {
 }
 
 func TestS3FileUploadInputErrorsRefuseBeforeHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		failSeek int
@@ -170,6 +172,7 @@ func TestS3FileUploadInputErrorsRefuseBeforeHTTP(t *testing.T) {
 }
 
 func TestS3FileUploadNonseekableCompatibility(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"", "payload"} {
 		reader := struct{ io.Reader }{strings.NewReader(payload)}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +233,7 @@ func TestS3FileUploadTransmissionReadError(t *testing.T) {
 }
 
 func TestS3FileUploadRemainingBytesAndMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path, contentType, disposition string
 		start                                int64
@@ -302,6 +306,7 @@ func TestS3FileUploadRemainingBytesAndMetadata(t *testing.T) {
 }
 
 func TestS3FileUploadReplaysRedirect(t *testing.T) {
+	t.Parallel()
 	for _, code := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			f, err := os.Create(filepath.Join(t.TempDir(), "upload"))

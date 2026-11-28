@@ -225,6 +225,7 @@ func TestSignupRoleAssignedByAHookIsHeldAndEnrollsFromThePage(t *testing.T) {
 // scaffolds link to /login.html and /signup.html, and the gate sent those
 // back to the setup page, whose only link was /login.html.
 func TestMFAEnrollmentStepRequestCoversSignInPageFileNames(t *testing.T) {
+	t.Parallel()
 	app := &App{Paths: DiscoverAuthPaths(nil), Design: &DesignConfig{Auth: map[string]string{"require_mfa_for_roles": "*"}}}
 	custom := &App{Paths: DiscoverAuthPaths(nil), Design: app.Design}
 	custom.Paths.Login = "/signin"

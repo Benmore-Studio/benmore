@@ -277,12 +277,6 @@ func RegisterSSERoutes(mux appRouteRegistrar, app *App) {
 	routeInfof(mux, "  sse: /sse/events (live component updates, server-side scoped)")
 }
 
-// BroadcastChange notifies SSE clients that a table changed (unscoped).
-// Retained for backward compatibility - callers should prefer Broadcast/BroadcastUnscoped.
-func BroadcastChange(app *App, table, action string) {
-	BroadcastChangeScoped(app, table, action, "", 0)
-}
-
 // BroadcastReload pushes an SSE "reload" event to every connected
 // client. Used by dev-mode HMR: when src/*.{jsx,tsx,ts,js} changes and
 // the bundle is recompiled, the framework tells every open browser

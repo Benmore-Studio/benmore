@@ -11,6 +11,7 @@ import (
 )
 
 func TestConnectorGuideExamplesParse(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("docs/agent/connector.md")
 	if err != nil {
 		t.Fatal(err)

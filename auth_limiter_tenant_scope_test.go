@@ -16,6 +16,7 @@ import (
 // password reset for that address at app B, and 30 token exchanges at A locked
 // the client IP out of B's token endpoint.
 func TestAuthLimitersAreScopedPerApp(t *testing.T) {
+	t.Parallel()
 	newApp := func() *App {
 		app, cleanup := newTestApp(t)
 		t.Cleanup(cleanup)

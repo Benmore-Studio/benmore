@@ -17,6 +17,7 @@ import (
 )
 
 func TestPrune_DropsExtraColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -86,6 +87,7 @@ func TestPrune_DropsExtraColumn(t *testing.T) {
 }
 
 func TestPrune_NoOpOnCleanSchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {

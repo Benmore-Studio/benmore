@@ -111,6 +111,7 @@ func TestCommandOwnedFieldsScopeCheckPrecedesOwnershipDisclosure(t *testing.T) {
 }
 
 func TestCommandOwnsRejectsColumnsGenericDeleteAndUpdateWrite(t *testing.T) {
+	t.Parallel()
 	columns := map[string]map[string]string{"work_items": {"id": "id", "status": "status", "deleted_at": "deleted_at", "updated_at": "updated_at"}}
 	for col, want := range map[string]string{"deleted_at": "written by generic DELETE", "Deleted_At": "written by generic DELETE", "updated_at": "written by every generic UPDATE"} {
 		_, err := ownedParse(t, "  owns: [work_items."+col+"]\n", columns)
@@ -124,6 +125,7 @@ func TestCommandOwnsRejectsColumnsGenericDeleteAndUpdateWrite(t *testing.T) {
 }
 
 func TestOwnedFieldCheckerResolvesOnceAndIsNoopWithoutOwnership(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	check := ownedFieldChecker(app, "tasks")
 	if check("status", "title") != nil {

@@ -13,6 +13,7 @@ import (
 // (fail open) and the documented `end_date > start_date` refused every valid
 // same-year range; "12abc" read as 12 and "10:30" as 10.
 func TestCrossFieldComparesWholeOperands(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		rule string
 		data map[string]any

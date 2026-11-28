@@ -14,6 +14,7 @@ import (
 // value is one recipient; only the author's template, or a value the author
 // marks `| recipients`, lists several.
 func TestFlowEmailRecipientValueCannotAddRecipients(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "ADMIN_EMAILS", "ops@fixturemail.net,oncall@fixturemail.net")
@@ -74,6 +75,7 @@ func TestFlowEmailRecipientValueCannotAddRecipients(t *testing.T) {
 }
 
 func TestHookEmailRecipientValueCannotAddRecipients(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	SetAppEnv(dir, "ADMIN_EMAILS", "ops@fixturemail.net,oncall@fixturemail.net")
 	row := map[string]any{

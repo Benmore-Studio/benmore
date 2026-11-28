@@ -201,6 +201,7 @@ const _sessionListeners = new Set();
 function resetSessionState(profile = undefined) {
   _authRevision++;
   _meCache = profile;
+  if (profile) _pushRebind();
   resetSessionQueries();
   const bus = _liveConns.get('__bus__');
   if (bus) bus.reconnect(profile !== null);
@@ -1293,6 +1294,114 @@ export const notifications = {
     return () => { active = false; _sessionListeners.delete(reset); stop(); };
   },
 };
+
+// =================================================================
+//  11b. Push - notifications on the device (push: in app.yaml)
+// =================================================================
+//
+//   if (bm.push.supported()) await bm.push.subscribe();   // from a click or tap
+//   await bm.push.status();     // { supported, enabled, permission, subscribed }
+//   await bm.push.unsubscribe();
+//
+// With `push: true` in app.yaml, every notification stored for the
+// user (bm.notifications) is also sent to the devices they subscribed.
+// subscribe() asks for the browser's notification permission, so call it
+// from a click or tap. iOS and iPadOS deliver push only to an app added to
+// the Home Screen. A device is bound to the session that subscribed it: it
+// stops receiving after sign-out, and bm.push binds it to the new session by
+// itself after the next sign-in (_pushRebind).
+
+const _pushSupported = () => typeof window !== 'undefined' && typeof navigator !== 'undefined'
+  && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+// The app's push key, or null when web push is off or nobody is signed in.
+async function _pushConfig() {
+  const res = await api.raw.get('/api/_push/config');
+  return res.ok && res.data && res.data.public_key ? res.data : null;
+}
+
+// The active service worker (the one the framework serves at /sw.js).
+async function _pushWorker() {
+  const existing = await navigator.serviceWorker.getRegistration();
+  if (!existing) await navigator.serviceWorker.register('/sw.js');
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('The service worker did not become active')), 10000)),
+  ]);
+}
+
+// A subscription made with another key (the app's key changed) cannot
+// receive: it is replaced. A browser that does not report the key is trusted.
+function _pushSameKey(sub, publicKey) {
+  const key = sub.options && sub.options.applicationServerKey;
+  return !key || _bufToB64u(key) === publicKey;
+}
+
+async function _pushSubscribeWith(reg, cfg) {
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !_pushSameKey(sub, cfg.public_key)) { await sub.unsubscribe(); sub = null; }
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: _b64uToBuf(cfg.public_key) });
+  }
+  return sub;
+}
+
+// Binds an already subscribed device to the current session. Runs when the
+// page loads and after a sign-in; does nothing (and asks nothing) unless the
+// permission was granted and the browser holds a subscription.
+function _pushRebind() {
+  if (!_pushSupported() || Notification.permission !== 'granted') return;
+  navigator.serviceWorker.getRegistration()
+    .then((reg) => reg && reg.pushManager.getSubscription().then(async (sub) => {
+      if (!sub) return;
+      const cfg = await _pushConfig();
+      if (!cfg || (cfg.bound && _pushSameKey(sub, cfg.public_key))) return;
+      const current = await _pushSubscribeWith(reg, cfg);
+      await api.raw.post('/api/_push/subscriptions', current.toJSON());
+    }))
+    .catch(() => {});
+}
+
+export const push = {
+  supported: _pushSupported,
+  async status() {
+    if (!_pushSupported()) return { supported: false, enabled: false, permission: 'unsupported', subscribed: false };
+    const cfg = await _pushConfig();
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    return { supported: true, enabled: !!cfg, permission: Notification.permission, subscribed: !!cfg && !!sub && Notification.permission === 'granted' };
+  },
+  async subscribe() {
+    if (!_pushSupported()) {
+      throw Object.assign(new Error('This browser does not support web push (on iOS and iPadOS, add the app to the Home Screen first)'), { code: 'push_unsupported' });
+    }
+    const cfg = await _pushConfig();
+    if (!cfg) {
+      throw Object.assign(new Error('Web push is not enabled for this app, or nobody is signed in'), { code: 'push_not_enabled' });
+    }
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') {
+      throw Object.assign(new Error('The notification permission was not granted'), { code: 'push_permission_' + permission });
+    }
+    const sub = await _pushSubscribeWith(await _pushWorker(), cfg);
+    await api.post('/api/_push/subscriptions', sub.toJSON());
+    return { subscribed: true };
+  },
+  async unsubscribe() {
+    if (!_pushSupported()) return { subscribed: false };
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      // The server row first: a browser that already forgot the
+      // subscription could no longer name it.
+      await request('DELETE', '/api/_push/subscriptions', { endpoint: sub.endpoint });
+      await sub.unsubscribe();
+    }
+    return { subscribed: false };
+  },
+};
+
+if (typeof window !== 'undefined') _pushRebind();
 
 // =================================================================
 //  12. Upload - multipart file upload
@@ -2510,7 +2619,7 @@ export const query = {
 const bm = {
   api, auth, users, table, live, room,
   flows, workflow, aggregate, aggregates, jobs,
-  notifications, upload, audit, permissions, signedUrl,
+  notifications, push, upload, audit, permissions, signedUrl,
   t, mfa, webrtc, broadcast, markdown, markdownBatch, presence, cache,
   createStore, query, html, raw, captureError, captureMessage, setTag,
 };

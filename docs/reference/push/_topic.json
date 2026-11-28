@@ -1,0 +1,17 @@
+{
+  "keys": [
+    "summary",
+    "enable",
+    "browser_sdk",
+    "endpoints",
+    "session_binding",
+    "generic_mode",
+    "payload",
+    "own_service_worker",
+    "platforms",
+    "endpoint_hosts",
+    "delivery",
+    "gotchas",
+    "see_also"
+  ]
+}

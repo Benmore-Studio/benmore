@@ -9,6 +9,7 @@ import (
 )
 
 func TestComputeCacheInvalidatesWhenContentChangesWithRestoredMtime(t *testing.T) {
+	t.Parallel()
 	staticDir := filepath.Join(t.TempDir(), "static")
 	if err := os.MkdirAll(staticDir, 0o755); err != nil {
 		t.Fatal(err)

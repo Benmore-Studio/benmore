@@ -14,6 +14,7 @@ import (
 // A request key that is not a plain identifier must never alter the
 // author's SQL text: only `:identifier` tokens found in the template bind.
 func TestInterpolateCtxSafeIgnoresNonIdentifierKeys(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	const q = "SELECT id FROM docs WHERE id = :id AND user_id = :user_id"
@@ -34,6 +35,7 @@ func TestInterpolateCtxSafeIgnoresNonIdentifierKeys(t *testing.T) {
 }
 
 func TestInterpolateCtxSafeKeepsNonParamColons(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{"id": "7", "ss": "x"}}
@@ -45,6 +47,7 @@ func TestInterpolateCtxSafeKeepsNonParamColons(t *testing.T) {
 
 // Mixed `{{ }}` refs and `:name` params must bind in placeholder order.
 func TestInterpolateCtxSafeBindsMixedStylesInOrder(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE docs (id INTEGER, user_id INTEGER)")
@@ -60,15 +63,6 @@ func TestInterpolateCtxSafeBindsMixedStylesInOrder(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("user 7 matched user 99's doc (count %d): owner check lost to arg reordering", n)
-	}
-}
-
-func TestSubstituteColonParamsIsTokenScoped(t *testing.T) {
-	p := map[string]string{"id": "42", "id x": "EVIL", "name": ":id"}
-	got := substituteColonParams("https://api.example.com:8443/items/:id?q=:name&v=:identity&c=a::b", p)
-	want := "https://api.example.com:8443/items/42?q=:id&v=:identity&c=a::b"
-	if got != want {
-		t.Fatalf("got %q want %q", got, want)
 	}
 }
 

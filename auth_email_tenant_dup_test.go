@@ -21,6 +21,7 @@ import (
 // of the lower-case variant was put back into the verified owner's tenant on
 // every request, with that member's tenant role.
 func TestUnverifiedSessionDoesNotInheritAnotherAccountsEmailTenant(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

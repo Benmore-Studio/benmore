@@ -49,6 +49,7 @@ var (
 // pages carry no recorder script and the beacon route does not exist. A
 // builder who writes `enabled: no` believes visitors are not recorded.
 func TestRecordingEnabledReadsEverySpellingOfNo(t *testing.T) {
+	t.Parallel()
 	for _, v := range switchOffSpellings {
 		// Dev mode records by default, and production has opted in: only
 		// `enabled` stands between a visitor and the recorder.
@@ -79,6 +80,7 @@ func TestRecordingEnabledReadsEverySpellingOfNo(t *testing.T) {
 // `recording.production` is the production opt-in: every spelling of "yes"
 // gives it, every spelling of "no" (and leaving it out) withholds it.
 func TestRecordingProductionReadsEverySpelling(t *testing.T) {
+	t.Parallel()
 	for _, v := range switchOnSpellings {
 		app := loadSwitchApp(t, "site_name: x\nrecording:\n  production: "+v+"\n", false)
 		if script, beacon := recorderServed(app); !strings.Contains(script, "sendBeacon") || beacon != http.StatusNoContent {
@@ -96,6 +98,7 @@ func TestRecordingProductionReadsEverySpelling(t *testing.T) {
 // `recording.mask_inputs` turns the input-name masking rule off only when it
 // says no; every other value keeps typed values masked.
 func TestRecordingMaskInputsReadsEverySpelling(t *testing.T) {
+	t.Parallel()
 	masks := func(v string) string {
 		script, _ := recorderServed(loadSwitchApp(t, "site_name: x\nrecording:\n  mask_inputs: "+v+"\n", true))
 		_, rest, _ := strings.Cut(script, "var maskInputs = ")
@@ -119,6 +122,7 @@ func TestRecordingMaskInputsReadsEverySpelling(t *testing.T) {
 // `ws_anonymous: {enabled: no}` opened /ws and /sse/events to anonymous
 // clients: any mapping counted as "on".
 func TestFeatureSwitchWrittenAsAMappingReadsEnabled(t *testing.T) {
+	t.Parallel()
 	switches := []string{"admin", "uploads", "exports", "sse", "ws", "docs", "testing", "feedback", "analytics", "account_settings", "sharing"}
 	features := func(value string) *App {
 		var b strings.Builder
@@ -201,6 +205,7 @@ func TestAppYAMLSwitchValuesNotReadAsWrittenWarn(t *testing.T) {
 // What each warning says is what the loaders do: the value named in a
 // warning leaves the app in the state the warning states.
 func TestAppYAMLSwitchWarningsStateWhatTheLoaderDoes(t *testing.T) {
+	t.Parallel()
 	app := loadSwitchApp(t, "site_name: x\nrecording:\n  enabled: disabled\n  mask_inputs: [password]\n"+
 		"features:\n  uploads: {enabled: no, max_mb: 5}\n  testing: {banner: amber}\n  ws_anonymous: {rooms: lobby}\n", true)
 	if script, _ := recorderServed(app); !strings.Contains(script, "var maskInputs = true;") {
@@ -216,6 +221,7 @@ func TestAppYAMLSwitchWarningsStateWhatTheLoaderDoes(t *testing.T) {
 // Every spelling a switch reads, and every value that means what it says, is
 // quiet.
 func TestAppYAMLSwitchValuesReadAsWrittenAreNotReported(t *testing.T) {
+	t.Parallel()
 	spellings := append(append(slices.Clone(switchOffSpellings), switchOnSpellings...), `""`, "")
 	for _, v := range spellings {
 		yaml := "recording:\n  enabled: " + v + "\n  production: " + v + "\n  mask_inputs: " + v + "\n"
@@ -287,6 +293,7 @@ func TestAuthIdentifierReadsEveryLetterCase(t *testing.T) {
 // An app that writes `identifier: Username` signs its accounts in by
 // username: the name is accepted and the address is not a sign-in name.
 func TestSignInByUsernameWhenIdentifierIsCapitalised(t *testing.T) {
+	t.Parallel()
 	app, _, call := tokenAuthFixture(t, "ada@example.com", fixturePassword, "198.51.100.71")
 	writeTestFile(t, app.Dir, "app.yaml", "site_name: x\nauth:\n  identifier: Username\n")
 	app.Design = LoadAppConfigYAML(app.Dir)

@@ -34,25 +34,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
-
-// annotateFullTextFromPrisma reads schema.prisma (if present) and
-// attaches the parsed @@fulltext column lists to the matching
-// Table.FullText slices. No-op when schema.prisma doesn't exist; ?q= is
-// ignored on tables without full-text metadata.
-func annotateFullTextFromPrisma(dir string, tables []Table) {
-	prismaPath := filepath.Join(dir, "schema.prisma")
-	data, err := os.ReadFile(prismaPath)
-	if err != nil {
-		return
-	}
-	annotateFullTextFromSource(data, tables)
-}
 
 func annotateFullTextFromSource(data []byte, tables []Table) {
 	models, err := ParsePrismaSchema(string(data))

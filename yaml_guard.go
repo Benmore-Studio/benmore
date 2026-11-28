@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 
@@ -28,10 +29,30 @@ const (
 // checkYAMLShape returns an error when data would cost too much to decode.
 // Malformed YAML is not its concern: the real decode reports syntax errors,
 // and parsing them is linear.
+//
+// The verdict is a function of the bytes, so it is kept by them
+// (source_memo.go): the measuring pass parses the document, which doubled the
+// cost of every decode of a file that had not changed since it last passed.
 func checkYAMLShape(data []byte) error {
 	if len(data) > yamlMaxBytes {
 		return fmt.Errorf("yaml document is %d bytes; the limit is %d", len(data), yamlMaxBytes)
 	}
+	if msg := yamlShapeMemo.get(func() string {
+		if err := measureYAMLShape(data); err != nil {
+			return err.Error()
+		}
+		return ""
+	}, string(data)); msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// yamlShapeMemo holds checkYAMLShape's verdicts: "" for a document within
+// the budget, else the refusal.
+var yamlShapeMemo = newSourceMemo[string](16384, 4<<20)
+
+func measureYAMLShape(data []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var comparisons int64
 	for {

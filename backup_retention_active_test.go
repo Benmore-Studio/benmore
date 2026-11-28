@@ -22,6 +22,7 @@ func (s *activeRetentionStore) Delete(key string) error {
 }
 
 func TestBackupRetentionDistinguishesActiveAndRemovedApps(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 	objects := []S3Object{
 		{Key: "active/2026-08-01-12.db.gz"},
@@ -40,6 +41,7 @@ func TestBackupRetentionDistinguishesActiveAndRemovedApps(t *testing.T) {
 }
 
 func TestBackupRetentionKeepsLastCandidateUntilReplacementExists(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	old := S3Object{Key: "active/2026-09-01-12.db.gz"}
 	active := map[string]bool{"active": true}
@@ -57,6 +59,7 @@ func TestBackupRetentionKeepsLastCandidateUntilReplacementExists(t *testing.T) {
 }
 
 func TestBackupRetentionUnknownInventoryNeverDeletes(t *testing.T) {
+	t.Parallel()
 	for _, failAt := range []int{1, 2} {
 		for _, unavailable := range []bool{false, true} {
 			store := &activeRetentionStore{objects: []S3Object{{Key: "removed/2000-01-01-00.db.gz"}}}
@@ -117,6 +120,7 @@ func TestBackupRetentionRechecksInventoryAndDryRun(t *testing.T) {
 }
 
 func TestBackupRetentionListingFailureNeverDeletes(t *testing.T) {
+	t.Parallel()
 	failure := errors.New("synthetic incomplete listing")
 	store := &activeRetentionStore{objects: []S3Object{{Key: "removed/2000-01-01-00.db.gz"}}, listErr: failure}
 	_, err := runRetentionSweep(store, func() (map[string]bool, error) { return map[string]bool{}, nil })

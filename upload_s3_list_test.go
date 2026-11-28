@@ -15,6 +15,7 @@ import (
 )
 
 func TestS3ListSignsEveryPageWithCanonicalToken(t *testing.T) {
+	t.Parallel()
 	var firstSignature string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -40,6 +41,7 @@ func TestS3ListSignsEveryPageWithCanonicalToken(t *testing.T) {
 }
 
 func TestS3ListCancellationDiscardsPriorPage(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +61,7 @@ func TestS3ListCancellationDiscardsPriorPage(t *testing.T) {
 }
 
 func TestS3ListBoundsPageAndChecksReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"oversized", "short-body"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +82,7 @@ func TestS3ListBoundsPageAndChecksReadErrors(t *testing.T) {
 }
 
 func TestS3ListCompletePages(t *testing.T) {
+	t.Parallel()
 	const next = "opaque+/= space&value"
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,6 +113,7 @@ func TestS3ListCompletePages(t *testing.T) {
 }
 
 func TestS3ListRefusesIncompleteInventory(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing-token", "repeated-token", "later-http", "later-xml", "wrong-root", "missing-truncation", "foreign-prefix", "redirect"} {
 		t.Run(kind, func(t *testing.T) {
 			var calls atomic.Int32

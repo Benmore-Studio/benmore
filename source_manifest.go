@@ -243,6 +243,35 @@ func SourceManifestContentHash(m SourceManifest) (string, error) {
 	return hashBytesSHA256(raw), nil
 }
 
+// secretFileName reports whether base, a file name already folded with
+// fsFoldName, names a secret file or the app's database and its sidecars.
+func secretFileName(base string) bool {
+	return base == "env.yaml" || base == "secrets.yaml" || base == ".env" || strings.HasPrefix(base, ".env.") ||
+		strings.HasPrefix(base, "data.db") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".pem")
+}
+
+// sourceSecretName reports whether rel (slash-separated; a directory when
+// isDir) is runtime state, a database or a secret file by its folded name
+// (fsFoldName): on a file system that ignores case, ENV.YAML is the app's
+// env.yaml and .BENMORE its state directory, and an exact comparison let a
+// deploy upload them. It covers only names whose content must not leave the
+// machine: the state directories .git and .benmore, a restore stage, and the
+// files secretFileName lists. Names that are left out for tidiness (uploads,
+// logs, node_modules, *.log, screenshots) stay exact, because under another
+// spelling they are ordinary source on the host, where names are compared
+// exactly: static/Uploads/ is a directory of an app's own images there.
+func sourceSecretName(rel string, isDir bool) bool {
+	folded := fsFoldName(rel)
+	if restoreStagePath(folded) {
+		return true
+	}
+	base := folded[strings.LastIndexByte(folded, '/')+1:]
+	if isDir {
+		return base == ".git" || base == ".benmore"
+	}
+	return secretFileName(base)
+}
+
 func sourceManifestExcluded(rel string, isDir bool) bool {
 	rel = filepath.ToSlash(strings.TrimPrefix(rel, "./"))
 	base := filepath.Base(rel)
@@ -251,6 +280,11 @@ func sourceManifestExcluded(rel string, isDir bool) bool {
 	}
 	// A restore's copies of a database (restore_stage.go).
 	if restoreStagePath(rel) {
+		return true
+	}
+	// State, databases and secrets under any spelling a file system that
+	// ignores case resolves to them. Everything below compares exactly.
+	if sourceSecretName(rel, isDir) {
 		return true
 	}
 	if isDir {

@@ -24,6 +24,7 @@ func mfaFactorAction(t *testing.T, mux *http.ServeMux, sid, action, code string)
 }
 
 func TestMFAEnrollmentSpendsActivationCode(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "enrollment@example.test", "", 1)
 	mux := http.NewServeMux()
@@ -87,6 +88,7 @@ func TestMFADisableFailureRollsBackCodeConsumption(t *testing.T) {
 }
 
 func TestMFAEnrollmentFailureRollsBackCodeConsumption(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	app.DB.SetMaxOpenConns(1)
 	uid := recoveryUser(t, app, "enrollment-rollback@example.test", "", 1)

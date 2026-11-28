@@ -34,6 +34,7 @@ func todayAt(t *testing.T, db *sql.DB, zone string) (string, error) {
 }
 
 func TestBenmoreTodayRegisteredOnFrameworkSQLiteDriver(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", filepath.Join(t.TempDir(), "today.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestBenmoreTodayRegisteredOnFrameworkSQLiteDriver(t *testing.T) {
 }
 
 func TestBenmoreTodayUsesIANAZoneAcrossUTCAndDSTBoundaries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, instant, want string
 	}{
@@ -87,6 +89,7 @@ func TestBenmoreTodayUsesIANAZoneAcrossUTCAndDSTBoundaries(t *testing.T) {
 }
 
 func TestBenmoreTodayRejectsMissingAndInvalidZones(t *testing.T) {
+	t.Parallel()
 	db := openTodayTestDB(t, time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC))
 	for _, zone := range []string{"", "   ", "Local", "Mars/Olympus_Mons"} {
 		t.Run(fmt.Sprintf("%q", zone), func(t *testing.T) {
@@ -98,6 +101,7 @@ func TestBenmoreTodayRejectsMissingAndInvalidZones(t *testing.T) {
 }
 
 func TestBenmoreTodayRejectsNullZone(t *testing.T) {
+	t.Parallel()
 	db := openTodayTestDB(t, time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC))
 	var date string
 	if err := db.QueryRow("SELECT benmore_today(NULL)").Scan(&date); err == nil {

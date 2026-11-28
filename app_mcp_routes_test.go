@@ -153,6 +153,7 @@ func TestAppMCPDatabaseBindingRejectsRetainedTableBeforeMigration(t *testing.T) 
 }
 
 func TestAppMCPEligibilityMatchesLiveSQLite(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	source := `CREATE TABLE notes (id INTEGER PRIMARY KEY);
@@ -294,6 +295,7 @@ func TestAppMCPRejectsAmbiguousDuplicateSchemaDeclarations(t *testing.T) {
 }
 
 func TestRegisteredPageInventoryUsesActualPatterns(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/notes", http.NotFound)
 	app := &App{Pages: map[string]*Page{
@@ -594,6 +596,7 @@ func TestAppMCPFailedLoadRetainsOwningEnvironment(t *testing.T) {
 }
 
 func TestAppMCPMigrationProjectionRejectsUnresolvedDDL(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"CREATE TABLE read_notes AS SELECT 1 AS id;",
 		"CREATE TABLE main.read_notes (id INTEGER);",
@@ -620,6 +623,7 @@ func TestAppMCPMigrationProjectionRejectsUnresolvedDDL(t *testing.T) {
 }
 
 func TestAppMCPPrismaDropRejectedBeforeMigration(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	previous := "model Removed {\n id Int @id\n}\n"
@@ -638,6 +642,7 @@ func TestAppMCPPrismaDropRejectedBeforeMigration(t *testing.T) {
 }
 
 func TestAppMCPSchemaProjectionRejectsRouteChangingDDL(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	writeTestFile(t, app.Dir, "schema.sql", "CREATE TABLE helper (id INTEGER); ALTER TABLE helper RENAME TO read_notes;")

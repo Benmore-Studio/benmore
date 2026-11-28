@@ -67,6 +67,7 @@ func TestFlowValueExpressionsUseTheConditionGrammar(t *testing.T) {
 
 // The same expression gives the same answer as a value and as an `if:`.
 func TestFlowValueExpressionMatchesIfCondition(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{Data: map[string]any{"id": "7", "empty": "", "zero": "0", "n": 10, "role": "admin"}, Params: map[string]string{}}
 	for _, expr := range []string{
 		"params.id && 'yes' || 'no'",
@@ -169,6 +170,7 @@ jobs:
 // `&&`, `!` and comparisons: the sql_dynamic request guard, the env-only
 // shortcut of URLs and email HTML, and pre-encoded URL values.
 func TestFlowValueExpressionRefsReachTaintAnalysis(t *testing.T) {
+	t.Parallel()
 	refs := flowExprRefPaths("ok.v && params.evil || 'x'")
 	if !slices.Contains(refs, "evil") || !slices.Contains(refs, "ok.v") {
 		t.Fatalf("refs of an expression = %v", refs)
@@ -271,6 +273,7 @@ jobs:
 // choose the host of a call that carries credentials. Author-chosen hosts
 // (env values picked by a comparison) still work.
 func TestFlowValueExpressionCannotPutRequestInputInACredentialedHost(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "USE_CUSTOM", "1")
@@ -291,6 +294,7 @@ func TestFlowValueExpressionCannotPutRequestInputInACredentialedHost(t *testing.
 // In an email's inline html: an env-only value is written as is; an
 // expression that can pick a request value is escaped like any other value.
 func TestFlowValueExpressionInEmailHTMLIsEscaped(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "SHOW_NOTE", "1")
@@ -307,6 +311,7 @@ func TestFlowValueExpressionInEmailHTMLIsEscaped(t *testing.T) {
 // runtime guard does: request input behind `&&` is refused when the file is
 // written, not only when the flow runs.
 func TestSQLDynamicWriteGateReadsRefsInsideExpressions(t *testing.T) {
+	t.Parallel()
 	flow := func(expr string) string {
 		return `on:
   request:
@@ -337,6 +342,7 @@ jobs:
 // one there either, or sql_dynamic could inline request text the taint check
 // never saw.
 func TestQuotedOrInPipeArgReadsNoRef(t *testing.T) {
+	t.Parallel()
 	flat := map[string]any{"blank": "", "evil": "x' OR 1=1 --", "name": "Ada"}
 	expr := `blank | trim:"||evil||" || !1`
 	if flowTemplateRefsKey("SELECT '{{"+expr+"}}'", "evil") {
@@ -365,6 +371,7 @@ func TestQuotedOrInPipeArgReadsNoRef(t *testing.T) {
 // escaped instead: a public form could otherwise mail arbitrary markup from
 // the app's domain.
 func TestEmailHTMLSoleRequestValueIsEscaped(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := outboundURLCtx(map[string]any{"message": `<a href="https://evil.example">Reset your password</a>`}, "message")
@@ -376,5 +383,41 @@ func TestEmailHTMLSoleRequestValueIsEscaped(t *testing.T) {
 	built.App = app
 	if got := interpolateCtxHTML("{{ doc }}", built); got != "<p>built by a step</p>" {
 		t.Fatalf("a sole computed value = %q, want the document as is", got)
+	}
+}
+
+// A relay flow forwards the caller's own markup: `html:` is one reference to
+// a request field. Ended with `| raw`, the step sends the markup unchanged;
+// without it the value is escaped and the recipient sees the tags. These are
+// the two ways out the write-time warning gives
+// (validators_email_html_request_text.go).
+func TestEmailHTMLSoleRequestValueMarkedRawIsSentAsIs(t *testing.T) {
+	t.Parallel()
+	app, cleanup := newTestApp(t)
+	defer cleanup()
+	const markup = `<p>Hi <a href="https://example.com">x</a></p>`
+	const built = `<h1>Receipt</h1><p>for &lt;b&gt;</p>`
+	send := func(html string) string {
+		// `build` is a step that read the request and returned a document.
+		ctx := outboundURLCtx(map[string]any{"html": markup, "build": map[string]any{"html": built}}, "html", "build")
+		ctx.markComputed("build")
+		ctx.App = app
+		// As the loader reads the step, then as the step renders its body.
+		got, _, err := resolveEmailBody(ctx, withToEmail(map[string]any{"to": "a@example.com", "subject": "hi", "html": html}))
+		if err != nil {
+			t.Fatalf("%s: %v", html, err)
+		}
+		return got
+	}
+	if got := send("${{ params.html | default:'' | raw }}"); got != markup {
+		t.Fatalf("a sole request value marked raw = %q, want the markup unchanged", got)
+	}
+	got := send("${{ params.html | default:'' }}")
+	if strings.Contains(got, "<p>") || strings.Contains(got, "<a ") || !strings.Contains(got, "&lt;p&gt;Hi &lt;a href=") {
+		t.Fatalf("a sole request value without raw = %q, want it escaped", got)
+	}
+	// The other way out: a document a step built is the body as it is.
+	if got := send("${{ steps.build.outputs.html }}"); got != built {
+		t.Fatalf("a sole step output = %q, want the document unchanged", got)
 	}
 }

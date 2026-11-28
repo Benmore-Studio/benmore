@@ -444,6 +444,11 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 	for _, problem := range append(valueProblems, transactionalSends...) {
 		warn.printf("WARNING: %s: %s", path, problem)
 	}
+	// An email whose HTML body is only a value the caller sends is escaped
+	// when it runs, so the mail shows its tags: a warning at write time too.
+	for _, problem := range flowEmailHTMLRequestTextProblems(file) {
+		warn.printf("WARNING: %s: %s", path, problem)
+	}
 	// A respond that answers something other than it reads as (no `with:`,
 	// two bodies, a body YAML does not read as text): a warning at write
 	// time too.
@@ -688,6 +693,7 @@ var flowRunTypes = map[string]bool{
 	"parallel": true, "compute": true, "if": true, "for_each": true,
 	"serve_file": true, "delete_upload": true, "purge_current_user": true, "transcribe": true,
 	"inspect_private_upload": true, "render_pdf_signatures": true, "extract_text": true,
+	"convert_to_pdf": true, "export_docx": true,
 	"revoke_user_sessions": true,
 	"broadcast":            true,
 	"notify":               true,
@@ -922,6 +928,9 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 			if k, ok := s.With["kind"].(string); ok {
 				fs.InspectPrivateUpload.Kind = strings.ToLower(strings.TrimSpace(k))
 			}
+			if v, ok := s.With["record"]; ok {
+				fs.UploadRecord = ghaUploadRecord(v)
+			}
 		case "extract_text":
 			fs.Type = "extract_text"
 			fs.ExtractText = &FlowExtractText{}
@@ -934,6 +943,20 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 			if v, ok := s.With["record"]; ok {
 				fs.UploadRecord = ghaUploadRecord(v)
 			}
+		case "convert_to_pdf", "export_docx":
+			fs.Type = ghaStepRunType(s)
+			conversion := &FlowPrivateConversion{}
+			if p, ok := s.With["source_path"].(string); ok {
+				conversion.SourcePath = normalizeGHARefs(p)
+			}
+			if v, ok := s.With["record"]; ok {
+				fs.UploadRecord = ghaUploadRecord(v)
+			}
+			if fs.Type == "convert_to_pdf" {
+				fs.ConvertToPDF = conversion
+			} else {
+				fs.ExportDOCX = conversion
+			}
 		case "render_pdf_signatures":
 			fs.Type = "render_pdf_signatures"
 			fs.RenderPDFSignatures = &FlowRenderPDFSignatures{}
@@ -945,6 +968,12 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 			}
 			if p, ok := s.With["placements_json"].(string); ok {
 				fs.RenderPDFSignatures.PlacementsJSON = normalizeGHARefs(p)
+			}
+			if f, ok := s.With["flatten"].(bool); ok {
+				fs.RenderPDFSignatures.Flatten = f
+			}
+			if v, ok := s.With["record"]; ok {
+				fs.UploadRecord = ghaUploadRecord(v)
 			}
 		case "purge_current_user":
 			fs.Type = "purge_current_user"
@@ -1601,22 +1630,6 @@ func respondScalarBody(v any) string {
 		}
 	}
 	return ""
-}
-
-// stringMap coerces a generic YAML map to map[string]string, stringifying
-// scalars and applying GHA-ref normalization to string values.
-// yamlSerializeArgs converts a YAML-decoded value (map/slice/scalar)
-// to a JSON string. Used by the `compute` step parser when the
-// agent inlined a nested object literal as `args:` instead of an
-// interpolation expression - we preserve the value verbatim by
-// serialising to JSON, the runtime parses it back into the native
-// shape before passing to JS.
-func yamlSerializeArgs(v any) (string, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }
 
 func stringMap(in map[string]any) map[string]string {

@@ -134,6 +134,7 @@ const ingStyles = `<styleSheet ` + ingNS + `>` +
 // ---- CSV -------------------------------------------------------------------
 
 func TestIngestCSVQuotingBOMCRLF(t *testing.T) {
+	t.Parallel()
 	in := "\xEF\xBB\xBFname,note\r\n\"Smith, J\",\"say \"\"hi\"\"\"\r\n\"multi\nline\",00123\r\n"
 	res, err := IngestCSV(strings.NewReader(in), DefaultIngestLimits())
 	if err != nil || !res.Complete {
@@ -161,6 +162,7 @@ func TestIngestCSVQuotingBOMCRLF(t *testing.T) {
 }
 
 func TestIngestCSVErrors(t *testing.T) {
+	t.Parallel()
 	lim := DefaultIngestLimits()
 	lim.MaxFieldBytes = 10
 	cases := []struct {
@@ -201,6 +203,7 @@ func ingExpectFailed(t testing.TB, name string, res IngestResult) {
 }
 
 func TestIngestCSVCellLimitIsExact(t *testing.T) {
+	t.Parallel()
 	row := func(n int) string { return strings.TrimSuffix(strings.Repeat("v,", n), ",") + "\n" }
 	// 1000 rows x 100 columns = 100,000 cells.
 	ok := strings.Repeat(row(100), 1000)
@@ -217,6 +220,7 @@ func TestIngestCSVCellLimitIsExact(t *testing.T) {
 // ---- XLSX ------------------------------------------------------------------
 
 func TestIngestXLSXValues(t *testing.T) {
+	t.Parallel()
 	o := ingWB{
 		styles: ingStyles,
 		sst:    []string{`<t>Alpha</t>`, `<r><t>Hel</t></r><r><t xml:space="preserve">lo </t></r><rPh sb="0" eb="1"><t>IGNORED</t></rPh>`},
@@ -295,6 +299,7 @@ func TestIngestXLSXValues(t *testing.T) {
 }
 
 func TestIngestXLSXDate1904(t *testing.T) {
+	t.Parallel()
 	o := ingWB{styles: ingStyles, date1904: true, sheets: []ingSheet{{"S", "", `<row r="1"><c r="A1" s="1"><v>0</v></c><c r="B1" s="1"><v>43538</v></c></row>`}}}
 	res, err := ingRun(t, o.build(t), DefaultIngestLimits())
 	if err != nil {
@@ -309,6 +314,7 @@ func TestIngestXLSXDate1904(t *testing.T) {
 }
 
 func TestIngestXLSMAndExternalLinksFlagged(t *testing.T) {
+	t.Parallel()
 	o := ingOne(`<row r="1"><c r="A1"><v>1</v></c></row>`)
 	o.mainCT = ingestCTXLSM
 	o.vba = true
@@ -329,6 +335,7 @@ func TestIngestXLSMAndExternalLinksFlagged(t *testing.T) {
 }
 
 func TestIngestXLSXCellLimitIsExact(t *testing.T) {
+	t.Parallel()
 	rows := func(cells int) string {
 		var b strings.Builder
 		for r := 1; cells > 0; r++ {
@@ -359,6 +366,7 @@ func ingOLE(extra string) []byte {
 }
 
 func TestIngestXLSXErrorPaths(t *testing.T) {
+	t.Parallel()
 	good := ingOne(`<row r="1"><c r="A1"><v>1</v></c></row>`).build(t)
 	sheetXML := func(body string) []byte {
 		return ingZip(t, ingEntries(t, ingOne(""), "xl/worksheets/sheet1.xml", `<worksheet `+ingNS+`>`+body)...)
@@ -469,6 +477,7 @@ func ingEntries(t testing.TB, o ingWB, name, body string) []ingEntry {
 // A header that understates the size must be rejected: Go's zip reader refuses
 // to inflate past the declared size (ErrFormat) and our byte budget backs it up.
 func TestIngestXLSXLyingHeaderCannotInflatePastBudget(t *testing.T) {
+	t.Parallel()
 	data := ingOne(strings.Repeat("<row/>", 300_000)).build(t) // ~1.8 MB of sheet XML
 	// Patch the central-directory uncompressed size of sheet1.xml to 10 bytes so
 	// the declared-size and ratio pre-checks pass.
@@ -497,6 +506,7 @@ func TestIngestXLSXLyingHeaderCannotInflatePastBudget(t *testing.T) {
 }
 
 func TestIngestDefaultLimitsFrozen(t *testing.T) {
+	t.Parallel()
 	d := DefaultIngestLimits()
 	if d.MaxFileBytes != 25<<20 || d.MaxCells != 100_000 {
 		t.Fatalf("per-file defaults changed: %+v", d)
@@ -507,6 +517,7 @@ func TestIngestDefaultLimitsFrozen(t *testing.T) {
 }
 
 func TestVerifySpan(t *testing.T) {
+	t.Parallel()
 	res, err := ingRun(t, ingWB{sheets: []ingSheet{{"S", "", `<row r="1"><c r="B2" t="inlineStr"><is><t>42 units</t></is></c></row>`}}}.build(t), DefaultIngestLimits())
 	if err != nil {
 		t.Fatal(err)
@@ -529,6 +540,7 @@ func TestVerifySpan(t *testing.T) {
 }
 
 func TestBudgetReaderFailsInsteadOfEOF(t *testing.T) {
+	t.Parallel()
 	var total int64
 	br := &budgetReader{r: bytes.NewReader(make([]byte, 100)), maxEntry: 40, total: &total, maxTotal: 1000}
 	_, err := io.ReadAll(br)

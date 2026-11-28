@@ -184,6 +184,7 @@ encrypted:
 }
 
 func TestNativeRowDecoderRequiresConfiguredSourceContext(t *testing.T) {
+	t.Parallel()
 	key := bytes.Repeat([]byte{7}, 32)
 	otherKey := bytes.Repeat([]byte{9}, 32)
 	seal := func(key []byte, table, column string) string {

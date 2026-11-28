@@ -18,6 +18,7 @@ import (
 // admin-only management surfaces they now need IsAdminConsole: an admin on an
 // unscoped credential. A scoped admin token gets what its scope allows.
 func TestScopedAdminTokenDoesNotReadWholeSchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

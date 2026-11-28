@@ -47,6 +47,7 @@
     "sdk_naming",
     "reusable_fragments",
     "email_step",
+    "email_html_request_text",
     "broadcast_step",
     "notify_step",
     "realtime_events",

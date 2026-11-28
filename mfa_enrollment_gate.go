@@ -54,8 +54,8 @@ func mfaEnrollmentConfigured(app *App) bool {
 // mfaSetupPagePath is where a held browser is sent: auth.mfa_setup_redirect,
 // default /mfa-setup.
 func mfaSetupPagePath(app *App) string {
-	if app != nil && app.Design != nil {
-		if v := strings.TrimSpace(app.Design.Auth["mfa_setup_redirect"]); v != "" {
+	if design := app.designConfig(); design != nil {
+		if v := strings.TrimSpace(design.Auth["mfa_setup_redirect"]); v != "" {
 			return v
 		}
 	}

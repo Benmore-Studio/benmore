@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseCreateTablesMetadataMatchesSQLite(t *testing.T) {
+	t.Parallel()
 	fixtures := []struct {
 		name string
 		sql  string
@@ -78,6 +79,7 @@ CREATE TABLE metadata_composite (
 }
 
 func TestParseColumnDefaultRemainsExecutable(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if _, err := app.DB.Exec("CREATE TABLE default_roundtrip (id INTEGER)"); err != nil {
@@ -100,6 +102,7 @@ func TestParseColumnDefaultRemainsExecutable(t *testing.T) {
 }
 
 func TestSetDefaultActionsPreserveColumnDefault(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if _, err := app.DB.Exec(`PRAGMA foreign_keys=ON`); err != nil {
@@ -142,6 +145,7 @@ func TestSetDefaultActionsPreserveColumnDefault(t *testing.T) {
 }
 
 func TestAdjacentCheckNotNullMetadataDoesNotRebuild(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	const schema = `CREATE TABLE adjacency_sample (id INTEGER PRIMARY KEY, value TEXT CHECK(length(value)>0)NOT NULL, fallback TEXT DEFAULT('x') NOT NULL, literal TEXT DEFAULT 'CHECK NOT NULL')`
@@ -184,6 +188,7 @@ func TestAdjacentCheckNotNullMetadataDoesNotRebuild(t *testing.T) {
 }
 
 func TestParseNumericDefaultRemainsExecutable(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	cases := []struct {

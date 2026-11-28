@@ -526,6 +526,7 @@ func TestAccountAuditEventsUnderHIPAAAppendOnly(t *testing.T) {
 // Every account event writes under a table whose audit rows a database
 // restore carries forward, and every action has one.
 func TestAccountAuditEventsAreCarriedByRestore(t *testing.T) {
+	t.Parallel()
 	carried := restoreAuditTables()
 	for action, table := range accountAuditEventTables {
 		if !slices.Contains(carried, table) {

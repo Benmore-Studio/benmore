@@ -95,6 +95,7 @@ func TestAuditAbsentValuesAreNull(t *testing.T) {
 
 // Every writer shares one insert, the impersonated branch included.
 func TestAuditWritersStoreNullForAbsentRow(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureAuditLogTable(app.DB)

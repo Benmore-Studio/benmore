@@ -48,6 +48,7 @@ func TestStageBMSDKPackageUsesCanonicalRuntime(t *testing.T) {
 }
 
 func TestBMSDKPackageExportsESMWithGenericTypes(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("packages/bm/package.json")
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,7 @@ func TestBMSDKPackageExportsESMWithGenericTypes(t *testing.T) {
 }
 
 func TestBMSDKDeclarationsCoverCanonicalRuntime(t *testing.T) {
+	t.Parallel()
 	jsBytes, err := os.ReadFile("embedded/bm.js")
 	if err != nil {
 		t.Fatal(err)

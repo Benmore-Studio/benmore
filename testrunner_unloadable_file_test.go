@@ -231,6 +231,7 @@ func TestCheckWarnsOnATestFileTheRunnerCannotLoad(t *testing.T) {
 // fixture, which CI runs through the real binary). Fixture CI reads `benmore
 // test --app --json`, where a dropped file was invisible.
 func TestFixtureAppTestFilesLoadOrAreExpectedNotTo(t *testing.T) {
+	t.Parallel()
 	apps, err := filepath.Glob(filepath.Join("testdata", "*", "tests"))
 	if err != nil || len(apps) < 20 {
 		t.Fatalf("found %d fixture apps with tests/ (%v)", len(apps), err)

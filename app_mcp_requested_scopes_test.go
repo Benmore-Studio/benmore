@@ -5,6 +5,7 @@ import "testing"
 // A role holding x:read and x:write must not make a consented `x:write` grant
 // carry an extra, unadvertised `x:read` (which the approve step refused).
 func TestAppMCPRequestedScopeTokensDropsImpliedScopes(t *testing.T) {
+	t.Parallel()
 	grant := "app:read leads:write"
 	role := "app:read leads:read leads:write tasks:write"
 	got := appMCPRequestedScopeTokens(intersectScopes(grant, role), grant)

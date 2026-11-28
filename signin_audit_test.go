@@ -175,6 +175,7 @@ func TestSignInTrailUnderHIPAA(t *testing.T) {
 // The switch is an auth: flag: every spelling of true turns it on, a value
 // that is no boolean and a misspelt key are refused when app.yaml is written.
 func TestSignInAuditSwitchInAppYAML(t *testing.T) {
+	t.Parallel()
 	for _, on := range []string{"true", "yes", "on", "1"} {
 		raw, _, err := parseAppConfigDocument([]byte("site_name: x\nauth:\n  sign_in_audit: " + on + "\n"))
 		if err != nil {

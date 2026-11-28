@@ -15,6 +15,7 @@ import (
 // bodies here are sent as text/plain, the shape a cross-site page can post
 // without a CORS preflight.
 func TestFrameworkMutationEndpointsRequireCSRF(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureUsersTable(app.DB)

@@ -11,6 +11,7 @@ import (
 // ResolveGroupID ordered by rowid, which a view or a WITHOUT ROWID membership
 // table does not have: the query failed and every user resolved to no tenant.
 func TestResolveGroupIDWithoutRowID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

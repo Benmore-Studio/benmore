@@ -14,6 +14,7 @@ import (
 // field is gone (the guard has no opt-out) and the error names the supported
 // alternative instead.
 func TestSQLDynamicGuardHasNoTrustedEscapeHatch(t *testing.T) {
+	t.Parallel()
 	if _, ok := reflect.TypeOf(FlowStep{}).FieldByName("Trusted"); ok {
 		t.Fatal("FlowStep.Trusted must not exist: sql_dynamic's request-taint guard has no opt-out")
 	}
@@ -48,6 +49,7 @@ func TestSQLDynamicGuardHasNoTrustedEscapeHatch(t *testing.T) {
 // is real: a request-chosen sort column selected from fixed literals inside a
 // parameterized `run: sql` step orders rows and cannot inject.
 func TestSQLDynamicGuardAlternativeWorks(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)

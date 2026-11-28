@@ -9,6 +9,7 @@ import "testing"
 // allowlist must recognize them so a correct app.yaml isn't rejected at
 // write time (v2.7.207 drift fix).
 func TestValidateAppYAMLRecognizesOAuthOnlyAndAllowEmails(t *testing.T) {
+	t.Parallel()
 	good := `site_name: "X"
 auth:
   identifier: email

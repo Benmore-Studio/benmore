@@ -142,6 +142,7 @@ func TestAppMCPApprovalsOffPageNamesTheApp(t *testing.T) {
 // A title is up to 80 runes; the sealed record caps approval_reason at 256
 // BYTES, so the reason must never carry the title (70 CJK runes = 210 bytes).
 func TestAppMCPApprovalReasonFitsTheRecord(t *testing.T) {
+	t.Parallel()
 	for _, r := range []string{"This kind of change always needs your approval", "Auto-approve is turned off for this app",
 		"This connection was not allowed to auto-approve this kind of change",
 		"The app's tools changed since you connected; reconnect the assistant to re-enable auto-approve",
@@ -162,6 +163,7 @@ func TestAppMCPApprovalReasonFitsTheRecord(t *testing.T) {
 }
 
 func TestAppMCPReviewShowsClearedFieldsAndExactData(t *testing.T) {
+	t.Parallel()
 	view := map[string]any{"Heading": "Edit", "Preview": "{\n  \"name\": \"Acme\",\n  \"notes\": \"\"\n}",
 		"Changes": []appMCPReviewChange{{Label: "Name", After: "Acme"}, {Label: "Notes", After: ""}}}
 	var b strings.Builder
@@ -218,6 +220,7 @@ func TestAppMCPReviewPageRendersHumanFields(t *testing.T) {
 }
 
 func TestAppMCPPageThemeRejectsInjectedColours(t *testing.T) {
+	t.Parallel()
 	themed := func(brand string) string {
 		return string(appMCPPageThemeCSS(&App{Design: &DesignConfig{Colors: map[string]string{"_brand": brand}}}))
 	}
@@ -251,6 +254,7 @@ func TestAppMCPPageThemeRejectsInjectedColours(t *testing.T) {
 }
 
 func TestAppMCPPageFaviconOnlySameOrigin(t *testing.T) {
+	t.Parallel()
 	page := func(favicon string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		writeAppMCPCannotShow(rec, &App{Design: &DesignConfig{SEO: map[string]string{"favicon": favicon}}})
@@ -312,6 +316,7 @@ func TestAppMCPWorkspacePickerShowsNamesAndSkipsForOne(t *testing.T) {
 }
 
 func TestGroupLabelConfigIsValidated(t *testing.T) {
+	t.Parallel()
 	base := "name: x\ngroups:\n  table: members\n  key: org_id\n  user_field: email\n"
 	gc := parseGroupConfig([]byte(base + "  label:\n    table: orgs\n    field: name\n"))
 	if gc == nil || gc.Label == nil || *gc.Label != (GroupLabelConfig{Table: "orgs", Key: "id", Field: "name"}) {

@@ -22,6 +22,7 @@ import (
 // above a hosted app's 768 MB memory limit, so one anonymous request could
 // get the process killed. The transform must be refused before decoding.
 func TestImageTransformRefusesOversizedResampleBuffer(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	var b bytes.Buffer
 	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 1000, 40000))); err != nil {
@@ -50,6 +51,7 @@ func TestImageTransformRefusesOversizedResampleBuffer(t *testing.T) {
 // for a 40 MP landscape photo and a 12 MP portrait phone photo scaled to the
 // 2000 px maximum width, and for a 40 MP photo re-encoded at full size.
 func TestImageTransformWorkingBytesAdmitsCommonPhotos(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cfg  image.Config

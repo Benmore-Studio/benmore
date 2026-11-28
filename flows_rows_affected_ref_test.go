@@ -15,6 +15,7 @@ import (
 // `x_affected`, which never resolved: the documented count of a write could
 // not be read, and an `if:` on it was always false.
 func TestGHAOutputsRowsAliasIsAWholeSegment(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"${{ steps.x.outputs.rows }}":               "{{x}}",
 		"${{ steps.x.outputs.rows[0].id }}":         "{{x.0.id}}",

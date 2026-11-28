@@ -19,6 +19,7 @@ func reviewFieldsTool(edit func(*AppMCPTool)) AppMCPTool {
 }
 
 func TestAppMCPReviewFieldsValidation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		edit func(*AppMCPTool)
 		want string // empty: accepted
@@ -70,6 +71,7 @@ func TestAppMCPReviewFieldsValidation(t *testing.T) {
 }
 
 func TestAppMCPReviewFieldsBindings(t *testing.T) {
+	t.Parallel()
 	preview := &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{
 		"status": {Type: "string"}, "field": {Type: "string", Enum: []any{"priority"}}, "old_value": {Type: "string"}, "new_value": {Type: "string"}, "count": {Type: "integer"}}}
 	command := &FlowCommand{PreviewSchema: preview}
@@ -104,6 +106,7 @@ func TestAppMCPReviewFieldsBindings(t *testing.T) {
 // A manifest that declares no review fields must keep the digest it was
 // reviewed under; this value was computed by the code before the fields existed.
 func TestAppMCPReviewFieldsKeepOldDigest(t *testing.T) {
+	t.Parallel()
 	const before = "c73fe72cf81a786bdb2bca6fd9ec3e68a37ca44a355684e88833899dde8c7f17"
 	m := commandManifest()
 	if got, err := appMCPContractDigest(m); err != nil || got != before {
@@ -131,6 +134,7 @@ func TestAppMCPReviewFieldsKeepOldDigest(t *testing.T) {
 }
 
 func TestAppMCPReviewFieldsYAMLRoundTrip(t *testing.T) {
+	t.Parallel()
 	m := commandManifest()
 	m.Tools[0].Title, m.Tools[0].ReviewSummary = "Complete an item", "Marks one item done."
 	m.Tools[0].Labels = map[string]string{"id": "Item"}
@@ -150,6 +154,7 @@ func TestAppMCPReviewFieldsYAMLRoundTrip(t *testing.T) {
 }
 
 func TestAppMCPReviewDisplayText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   any
 		want string
@@ -178,6 +183,7 @@ func TestAppMCPReviewDisplayText(t *testing.T) {
 }
 
 func TestAppMCPReviewChangesRows(t *testing.T) {
+	t.Parallel()
 	schema := &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{
 		"lead_name": {Type: "string"}, "field": {Type: "string"}, "old_value": {Type: "string"}, "new_value": {Type: "string"},
 		"project_status": {Type: "string"}, "paid": {Type: "boolean"},

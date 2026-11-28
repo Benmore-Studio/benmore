@@ -401,6 +401,7 @@ func TestRestoreLeavesWorkTheLiveDatabaseNeverHad(t *testing.T) {
 // has an older one than the live database, so `every 24h` fired again as soon
 // as the app started although it had run an hour before the restore.
 func TestRestoreKeepsLiveCronLastFire(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	app := queueFixtureApp(t, dir)
 	if err := ensureCronStateTable(app); err != nil {

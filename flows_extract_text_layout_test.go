@@ -97,6 +97,11 @@ func TestExtractTextNativePagesKeepLinesAndBlocks(t *testing.T) {
 	if result.truncated {
 		t.Error("a small result is marked truncated")
 	}
+	for i := range want {
+		if result.pageOCR[i] || result.pageConfidence[i] != nil {
+			t.Errorf("native page %d: ocr=%v confidence=%v, want false and nil", i+1, result.pageOCR[i], result.pageConfidence[i])
+		}
+	}
 }
 
 // Tesseract 5 TSV for a scanned page of two paragraphs of two lines each
@@ -160,6 +165,17 @@ func TestExtractTextOCRPagesKeepLinesAndParagraphs(t *testing.T) {
 			result := newExtractTextResult(parsed)
 			if len(result.pages) != 2 || result.pages[0] != "Cover sheet\nfor the scan" || result.pages[1] != tc.want {
 				t.Fatalf("pages = %q, want second page %q", result.pages, tc.want)
+			}
+			// Page 1 is native (no OCR, no confidence); page 2 carries the
+			// mean of its 19 word confidences, rounded to two places.
+			if result.pageOCR[0] || result.pageConfidence[0] != nil || !result.pageOCR[1] || result.pageConfidence[1] == nil || *result.pageConfidence[1] != 95.43 {
+				t.Fatalf("per-page OCR = %v, page 2 confidence = %v, want [false true] and 95.43", result.pageOCR, result.pageConfidence[1])
+			}
+			ctx := &FlowContext{Data: map[string]any{}, Params: map[string]string{}}
+			publishExtractTextOutput(ctx, "doc", "uploads/private/x.pdf", result)
+			pages := ctx.Data["doc"].(map[string]any)["pages"].([]map[string]any)
+			if pages[0]["ocr"] != false || pages[0]["confidence"] != nil || pages[1]["ocr"] != true || pages[1]["confidence"] != 95.43 {
+				t.Fatalf("published pages = %v", pages)
 			}
 		})
 	}
@@ -242,5 +258,24 @@ func TestExtractTextKeepsLinesIntegration(t *testing.T) {
 	text := result.pages[0]
 	if !strings.HasPrefix(text, first+"\n") || !strings.HasSuffix(text, "\n"+second) || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, first), second)) != "" {
 		t.Fatalf("page text = %q, want %q and %q on separate lines", text, first, second)
+	}
+}
+
+// A page OCR ran on but found no words (handwriting, a faint fax) is an OCR
+// page with no confidence, not a typed page.
+func TestExtractTextOCRPageWithNoWordsStaysOCR(t *testing.T) {
+	result := newExtractTextResult(appMCPPDFResult{Complete: true, ParserVersion: appMCPPDFParserVersion, PageCount: 2, OCRPages: []bool{false, true}, OCRRotation: []int{0, 180}, Engine: appMCPPDFEngine{Pdftotext: "22.12.0"}})
+	if result.pageOCR[0] || !result.pageOCR[1] || result.pageConfidence[1] != nil || result.pages[1] != "" {
+		t.Fatalf("pageOCR = %v, confidence = %v, pages = %q", result.pageOCR, result.pageConfidence, result.pages)
+	}
+	ctx := &FlowContext{Data: map[string]any{}, Params: map[string]string{}}
+	publishExtractTextOutput(ctx, "doc", "uploads/private/x.pdf", result)
+	engine := ctx.Data["doc"].(map[string]any)["engine"].(map[string]any)
+	if engine["pdftotext"] != "22.12.0" || engine["tesseract"] != nil {
+		t.Fatalf("engine output = %v", engine)
+	}
+	pages := ctx.Data["doc"].(map[string]any)["pages"].([]map[string]any)
+	if pages[1]["ocr"] != true || pages[1]["confidence"] != nil || pages[0]["rotation"] != 0 || pages[1]["rotation"] != 180 {
+		t.Fatalf("published pages = %v", pages)
 	}
 }

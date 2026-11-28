@@ -10,6 +10,7 @@ import "testing"
 // sent the text "invite.token", and `${{ steps.doc.outputs.owner_id !=
 // user.id }}` compared the owner with the text "user.id" (always unequal).
 func TestFlowConditionRightSideRefIsARef(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		Data: map[string]any{
 			"invite": []map[string]any{{"token": "s3cret"}},

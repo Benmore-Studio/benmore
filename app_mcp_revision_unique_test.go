@@ -57,6 +57,7 @@ func appMCPRevisionUniqueRoadmapSnapshot(t *testing.T, db *sql.DB) []string {
 }
 
 func TestAppMCPRevisionLegacyTriggerBodiesMatchPredecessor(t *testing.T) {
+	t.Parallel()
 	want := map[string]string{
 		"_benmore_mcp_rev_ab5aa97074c454a0_insert":      "47278d4cdf2c32d37e6c357c9898ad71c45ff86b8df5bc426e39fa22b2efad4d",
 		"_benmore_mcp_rev_ab5aa97074c454a0_update_same": "4a43287e80cf5ae3b58fb4862c5f937179a6344fde429d11518f0c874e4fd63a",
@@ -81,6 +82,7 @@ func TestAppMCPRevisionLegacyTriggerBodiesMatchPredecessor(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueReplaceTracksEveryVictim(t *testing.T) {
+	t.Parallel()
 	for _, recursive := range []int{0, 1} {
 		t.Run(fmt.Sprintf("recursive_triggers_%d", recursive), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "revisions.db")
@@ -239,6 +241,7 @@ func TestAppMCPRevisionUniqueReplaceTracksEveryVictim(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueUpdateReplaceAndConflictControls(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`PRAGMA recursive_triggers=0; CREATE TABLE unique_rows (id INTEGER PRIMARY KEY, email TEXT, group_id INTEGER, code TEXT); CREATE UNIQUE INDEX unique_email_group ON unique_rows(email,group_id); CREATE UNIQUE INDEX unique_code ON unique_rows(code); INSERT INTO unique_rows VALUES (4,'editor',40,'edit-code'),(5,'target',50,'target-code'),(6,'plain',60,'plain-code')`); err != nil {
 		t.Fatal(err)
@@ -310,6 +313,7 @@ func TestAppMCPRevisionUniqueUpdateReplaceAndConflictControls(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueRollbackAndReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "revision.db")
 	db, err := sql.Open("sqlite3_benmore", path)
 	if err != nil {
@@ -358,6 +362,7 @@ func TestAppMCPRevisionUniqueRollbackAndReopen(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueOverflowAbortsWholeReplace(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`CREATE TABLE unique_rows (id INTEGER PRIMARY KEY, email TEXT UNIQUE, value TEXT); INSERT INTO unique_rows VALUES(1,'victim','before')`); err != nil {
 		t.Fatal(err)
@@ -390,6 +395,7 @@ func TestAppMCPRevisionUniqueOverflowAbortsWholeReplace(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueMainLookupAndRepair(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`INSERT INTO main.notes VALUES(1,'same'); CREATE TEMP TABLE notes (id INTEGER PRIMARY KEY, title TEXT)`); err != nil {
 		t.Fatal(err)
@@ -445,6 +451,7 @@ func TestAppMCPRevisionUniqueMainLookupAndRepair(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueEnhancedTriggerTamperRequiresRepair(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`CREATE TABLE unique_rows(id INTEGER PRIMARY KEY,email TEXT UNIQUE); INSERT INTO unique_rows VALUES(1,'old')`); err != nil {
 		t.Fatal(err)
@@ -489,6 +496,7 @@ func TestAppMCPRevisionUniqueEnhancedTriggerTamperRequiresRepair(t *testing.T) {
 }
 
 func TestAppMCPRevisionUniqueIndexAdmissionAndE1ConflictShape(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, ddl string }{
 		{"expression", `CREATE TABLE candidate(id INTEGER PRIMARY KEY, value TEXT); CREATE UNIQUE INDEX uq_expr ON candidate(lower(value))`},
 		{"partial", `CREATE TABLE candidate(id INTEGER PRIMARY KEY, value TEXT); CREATE UNIQUE INDEX uq_partial ON candidate(value) WHERE value IS NOT NULL`},

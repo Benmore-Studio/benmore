@@ -288,6 +288,7 @@ func TestAppMCPResourceDiscoveryIsPrivate(t *testing.T) {
 }
 
 func TestCompileWidgetBundleContainmentAndShape(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "secret.json", `{"key":"outside-secret-value"}`)
 	writeTestFile(t, dir, "static/ok.ts", "import { App } from '@modelcontextprotocol/ext-apps';\nexport const app = new App({name:'x',version:'1'});\ndocument.title = 'a';\n")
@@ -319,6 +320,7 @@ func TestCompileWidgetBundleContainmentAndShape(t *testing.T) {
 }
 
 func TestAppMCPDeepLinkUsesDeclaredFieldsOnly(t *testing.T) {
+	t.Parallel()
 	manifest := mustParseManifest(t, componentManifest(strings.Replace(componentResourceFixture, "deep_link: /notes/{id}", "deep_link: /notes/{id}?title={title}", 1)))
 	tool := &manifest.Tools[0]
 	for name, tc := range map[string]struct {
@@ -375,6 +377,7 @@ document.body.dataset.marker = label;
 // one self-contained module, so a remote import (static or dynamic) refuses
 // the build instead of publishing code the closure hash does not cover.
 func TestCompileWidgetBundleRefusesRemoteImports(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	static := filepath.Join(dir, "static")
 	for name, source := range map[string]string{

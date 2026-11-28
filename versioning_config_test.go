@@ -160,6 +160,7 @@ func TestVersionedConfigMalformedBeforeStartupOrReloadEffects(t *testing.T) {
 }
 
 func TestVersionedConfigCapturedYAMLSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "app.yaml", "versioned: [unreviewed]\n")
 	app := &App{Dir: dir, MCP: &AppMCPManifest{}, sourceFiles: map[string][]byte{"app.yaml": []byte("versioned: ['documents'] # captured\n")}}

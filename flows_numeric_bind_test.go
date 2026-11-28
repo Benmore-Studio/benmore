@@ -14,6 +14,7 @@ package main
 import "testing"
 
 func TestSQLBindValue(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want any
@@ -48,6 +49,7 @@ func TestSQLBindValue(t *testing.T) {
 // request param against a SUM(). Pre-fix the TEXT bind made the guard
 // pass for ANY param value; now 5000 >= 10515 is correctly false.
 func TestInterpolateCtxSafe_NumericGuardFires(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -83,6 +85,7 @@ func TestInterpolateCtxSafe_NumericGuardFires(t *testing.T) {
 // bind path: pipe results stringify by design, so `{{ rows | length }}`
 // arrives as "2" - it must get the same numeric treatment as :params.
 func TestInterpolateCtxSafe_PipeResultBindsNumerically(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -110,6 +113,7 @@ func TestInterpolateCtxSafe_PipeResultBindsNumerically(t *testing.T) {
 // other direction: identifier-shaped values with leading zeros must
 // keep comparing byte-for-byte against TEXT columns.
 func TestInterpolateCtxSafe_TextParamsStillMatchTextColumns(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 

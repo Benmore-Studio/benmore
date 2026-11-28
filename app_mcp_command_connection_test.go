@@ -1590,6 +1590,7 @@ func TestAppMCPCommandNativeMetadataRestorationFaultDisposesAfterRollback(t *tes
 }
 
 func TestAppMCPCommandNativeMetadataAuthorizerIsClosed(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		op       appMCPCommandMetadataOp

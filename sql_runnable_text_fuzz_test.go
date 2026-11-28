@@ -55,6 +55,7 @@ func genRunnableText(r *rand.Rand) string {
 // marker row when the marker statement is its last one must give the same row
 // when an empty statement is appended and the whole goes through the helper.
 func TestSQLRunnableTextDifferential(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(t.TempDir(), "data.db"), t.TempDir()))
 	if err != nil {
 		t.Fatal(err)

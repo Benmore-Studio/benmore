@@ -46,6 +46,7 @@ func TestWorkflowTransitionHonorsGlobalRoleGrant(t *testing.T) {
 // table the tenant key bounds and not on one without it (only a global grant
 // does there), exactly as tableModeAllowed counts a `role:` gate.
 func TestWorkflowRoleGrantFollowsTheTenantBound(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	app.Group = &GroupConfig{Table: "members", Key: "org_id", UserField: "user_id"}
 	authzTable(t, app, "members", "CREATE TABLE members (id INTEGER PRIMARY KEY, org_id TEXT, user_id INTEGER)")

@@ -10,6 +10,7 @@ import (
 
 // serve_file must not follow a link under uploads/ to bytes outside it.
 func TestServeFileRefusesSymlinkOutOfUploads(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	app := &App{Dir: filepath.Join(root, "app")}
 	if err := os.MkdirAll(filepath.Join(app.Dir, "uploads"), 0o755); err != nil {
@@ -36,6 +37,7 @@ func TestServeFileRefusesSymlinkOutOfUploads(t *testing.T) {
 // A deployment that mounts uploads/ from another volume (uploads is itself a
 // symlink) must keep serving its files.
 func TestServeFileAllowsSymlinkedUploadsRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	app := &App{Dir: filepath.Join(root, "app")}
 	real := filepath.Join(root, "volume", "uploads")

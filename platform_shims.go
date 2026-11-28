@@ -23,7 +23,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"net/http"
 )
 
@@ -44,37 +43,6 @@ func protoOf(r *http.Request) string {
 		return v
 	}
 	return "http"
-}
-
-// humanDuration formats a build duration for the "Built with Benmore" badge.
-// (Mirror of build_time.go.)
-func humanDuration(seconds int) string {
-	if seconds < 1 {
-		return "moments"
-	}
-	if seconds < 60 {
-		return fmt.Sprintf("%ds", seconds)
-	}
-	if seconds < 3600 {
-		mins := seconds / 60
-		secs := seconds % 60
-		if secs == 0 {
-			if mins == 1 {
-				return "1 minute"
-			}
-			return fmt.Sprintf("%d minutes", mins)
-		}
-		return fmt.Sprintf("%dm %ds", mins, secs)
-	}
-	hours := seconds / 3600
-	mins := (seconds % 3600) / 60
-	if mins == 0 {
-		if hours == 1 {
-			return "1 hour"
-		}
-		return fmt.Sprintf("%d hours", hours)
-	}
-	return fmt.Sprintf("%dh %dm", hours, mins)
 }
 
 // isInternalTable reports whether a table is a framework-internal table that

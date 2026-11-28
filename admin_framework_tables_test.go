@@ -327,6 +327,7 @@ func TestAdminPanelStillWritesAppTables(t *testing.T) {
 // The rule is the name: every _benmore_ table but the users table, in any
 // letter case, and nothing an app can name.
 func TestAdminReadOnlyKindIsDerivedFromTheName(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{"_benmore_permissions", "_benmore_jobs", "_benmore_scheduled_tasks", "_benmore_migrations",
 		"_benmore_not_written_yet", "_BENMORE_WEBHOOKS", "_Benmore_Locks", "_benmore_users_archive", "_benmore_"} {
 		if adminReadOnlyKind(table) == "" {

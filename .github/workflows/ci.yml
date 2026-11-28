@@ -11,6 +11,7 @@ permissions:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       # Third-party code in this workflow is pinned to full commit SHAs (the
       # comment names the release), so a moved tag cannot change what runs.
@@ -32,5 +33,7 @@ jobs:
         run: go vet -tags sqlite_fts5 ./...
       - name: Build
         run: go build -tags sqlite_fts5 -o benmore .
+      # The suite is one test binary and takes about ten minutes on a hosted
+      # runner, which is Go's default limit for a whole package.
       - name: Test
-        run: go test -tags sqlite_fts5 ./...
+        run: go test -timeout 30m -tags sqlite_fts5 ./...

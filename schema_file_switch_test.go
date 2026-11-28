@@ -212,6 +212,7 @@ func TestFeatureInstallNeverChangesTheSchemaFileAnAppLoads(t *testing.T) {
 // app: a pack with files only installs, and a pack that carries schema.prisma
 // as a file is refused like one with models, whatever replace says.
 func TestFeatureInstallIntoSchemaSQLAppByPackShape(t *testing.T) {
+	t.Parallel()
 	newApp := func(t *testing.T) (string, map[string]string) {
 		dir := schemaSwitchApp(t, map[string]string{"schema.sql": schemaSwitchNoteSQL, "static/old.tsx": "old"})
 		return dir, schemaSwitchBytes(t, dir)

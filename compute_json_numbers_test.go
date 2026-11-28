@@ -98,6 +98,7 @@ jobs:
 }
 
 func TestComputeJSONNumbersNestedContainersAndBounds(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "numbers.ts", `export function inspect(x){ return {kind:typeof x.value, value:x.value, finite:Number.isFinite(x.value), safe:Number.isSafeInteger(x.value)}; }`)
 	for _, tc := range []struct {
 		raw   string

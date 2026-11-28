@@ -34,7 +34,6 @@ package main
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -85,23 +84,6 @@ func StripeConfigured(appDir string, app *App) bool {
 		}
 	}
 	return GetEnv(appDir, apiKeyVar) != "" && GetEnv(appDir, webhookSecretVar) != ""
-}
-
-// ConfiguredOAuthProviders returns the names of OAuth providers whose
-// <NAME>_CLIENT_ID + <NAME>_CLIENT_SECRET env vars are BOTH set -
-// i.e., the providers whose /auth/<name> routes will actually register
-// at app startup (matches the gate at oauth.go:138). Sorted for
-// deterministic output.
-func ConfiguredOAuthProviders(appDir string) []string {
-	out := []string{}
-	for name := range oauthProviders {
-		upper := strings.ToUpper(name)
-		if GetEnv(appDir, upper+"_CLIENT_ID") != "" && GetEnv(appDir, upper+"_CLIENT_SECRET") != "" {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // ProviderGapWarnings returns human-readable warnings for every

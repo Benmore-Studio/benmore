@@ -19,6 +19,7 @@ func (failingWebhookTransport) RoundTrip(*http.Request) (*http.Response, error) 
 }
 
 func TestPostWebhookClassifiesDeliveryOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status    int
 		wantFail  bool
@@ -57,6 +58,7 @@ func TestPostWebhookClassifiesDeliveryOutcomes(t *testing.T) {
 }
 
 func TestPostWebhookTransportFailureIsUnknownAndFinal(t *testing.T) {
+	t.Parallel()
 	client := &http.Client{Transport: failingWebhookTransport{}}
 	req, err := http.NewRequest(http.MethodPost, "https://hooks.example.test", strings.NewReader("{}"))
 	if err != nil {
@@ -73,6 +75,7 @@ func TestPostWebhookTransportFailureIsUnknownAndFinal(t *testing.T) {
 }
 
 func TestPostWebhookDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
 	var targetCalls atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		targetCalls.Add(1)
@@ -94,6 +97,7 @@ func TestPostWebhookDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestWebhookHostForLogOmitsURLCredentialsAndQuery(t *testing.T) {
+	t.Parallel()
 	if got := webhookHostForLog("https://alice:secret@example.test/hook?token=private"); got != "example.test" {
 		t.Fatalf("logged host = %q, want hostname only", got)
 	}

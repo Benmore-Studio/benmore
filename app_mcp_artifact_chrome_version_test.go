@@ -29,6 +29,7 @@ func artifactChromeVersionFixture(t *testing.T, body string) string {
 }
 
 func TestAppMCPArtifactChromeVersionColdStart(t *testing.T) {
+	t.Parallel()
 	chrome := artifactChromeVersionFixture(t, "printf 'Chromium 130.0.6723.91\\n'\nexec /bin/sleep 4")
 	version, err := appMCPProbeArtifactChromeVersion(context.Background(), chrome)
 	if err != nil || version != "Chromium 130.0.6723.91" {
@@ -79,6 +80,7 @@ func TestAppMCPArtifactChromeVersionProbeTimeout(t *testing.T) {
 }
 
 func TestAppMCPArtifactChromeVersionInvalidProvider(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string

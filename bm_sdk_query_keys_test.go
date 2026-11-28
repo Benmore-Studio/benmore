@@ -73,6 +73,7 @@ func bmQueryVM(t *testing.T) *goja.Runtime {
 // with no error. tableKey now answers the key table() caches under, for the
 // same arguments.
 func TestBMQueryTableKeyIsTheKeyTableCachesUnder(t *testing.T) {
+	t.Parallel()
 	vm := bmQueryVM(t)
 	roomRun(t, vm, `
 var spec = { where: { team_id: 7 }, order_by: [{ col: 'position' }], limit: 50 };
@@ -102,6 +103,7 @@ query.table('team_cards', spec).then(function (rows) { result = rows; });
 // The subscriber found through tableKey also receives what live invalidation
 // refetches: a change event for the table reaches the same cache entry.
 func TestBMQueryTableKeySubscriberFollowsLiveInvalidation(t *testing.T) {
+	t.Parallel()
 	vm := bmQueryVM(t)
 	roomRun(t, vm, `
 var spec = { where: { team_id: 7 } };
@@ -124,6 +126,7 @@ query.table('team_cards', spec);
 // tableKey answers it for the same options, and the key is not sent to the
 // server.
 func TestBMQueryTableKeyAnswersACustomKey(t *testing.T) {
+	t.Parallel()
 	vm := bmQueryVM(t)
 	roomRun(t, vm, `
 var opts = { where: { team_id: 7 }, key: 'board' };
@@ -144,6 +147,7 @@ query.table('team_cards', opts);
 // of the cache key, and never applied, so the read counted as activity and a
 // subscriber to the same read without the option watched another entry.
 func TestBMQueryTableBackgroundIsAClientOption(t *testing.T) {
+	t.Parallel()
 	vm := bmQueryVM(t)
 	roomRun(t, vm, `
 var backgroundRuns = 0;

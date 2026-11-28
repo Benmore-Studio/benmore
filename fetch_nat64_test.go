@@ -12,6 +12,7 @@ import (
 // NAT64 addresses carry an IPv4 destination; the outbound policy must judge
 // that embedded address, while public IPv4 reached through NAT64 still works.
 func TestBlockedOutboundIPJudgesNAT64EmbeddedAddress(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"64:ff9b::a9fe:a9fe":     true,  // 169.254.169.254 (instance metadata)
 		"64:ff9b::7f00:1":        true,  // 127.0.0.1

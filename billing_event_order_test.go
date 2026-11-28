@@ -65,6 +65,7 @@ func subscriptionStatus(t *testing.T, app *App) string {
 // customer.subscription.deleted that ended the subscription must not
 // reactivate it.
 func TestBillingLateUpdateDoesNotReactivateCanceledSubscription(t *testing.T) {
+	t.Parallel()
 	app, _, send := newBillingEventTestApp(t)
 	base := time.Now().Unix() - 600
 
@@ -88,6 +89,7 @@ func TestBillingLateUpdateDoesNotReactivateCanceledSubscription(t *testing.T) {
 // A redelivered event is applied once: replaying an old event id must not
 // overwrite what newer events set.
 func TestBillingReplayedEventIsNotReapplied(t *testing.T) {
+	t.Parallel()
 	app, _, send := newBillingEventTestApp(t)
 	base := time.Now().Unix() - 600
 
@@ -112,6 +114,7 @@ func TestBillingReplayedEventIsNotReapplied(t *testing.T) {
 // Newer events still apply in order, and an existing row without an event
 // time (written by an older runtime) accepts the first event.
 func TestBillingEventsApplyInOrderAndUpgradeLegacyRows(t *testing.T) {
+	t.Parallel()
 	app, _, send := newBillingEventTestApp(t)
 	if _, err := app.DB.Exec(`INSERT INTO _benmore_subscriptions (user_id, stripe_customer_id, stripe_subscription_id, status, plan) VALUES (7, 'cus_order', 'sub_order', 'active', '')`); err != nil {
 		t.Fatal(err)
@@ -135,6 +138,7 @@ func TestBillingEventsApplyInOrderAndUpgradeLegacyRows(t *testing.T) {
 // A paid invoice must not fall back to open when its earlier
 // invoice.finalized event is delivered after invoice.payment_succeeded.
 func TestBillingLateInvoiceEventDoesNotRegressPaidInvoice(t *testing.T) {
+	t.Parallel()
 	app, _, send := newBillingEventTestApp(t)
 	base := time.Now().Unix() - 600
 	inv := func(id, typ string, created int64, status string) string {
@@ -154,6 +158,7 @@ func TestBillingLateInvoiceEventDoesNotRegressPaidInvoice(t *testing.T) {
 // The ordering column and the processed-event table are added to databases
 // created before them, and adding them twice is harmless.
 func TestBillingTablesUpgradeIdempotently(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

@@ -6,6 +6,7 @@ path: /employees
 actions:
   - {do: click, selector: "[data-testid=employee-add]"}
   - {do: fill, selector: "[data-testid=employee-name]", text: "Ada Lovelace"}
+  - {do: select, selector: "[data-testid=employee-department]", value: "engineering"}
   - {do: click, selector: "[data-testid=employee-save]"}
 assertions:
   - {visible: "[data-testid=employee-list]"}

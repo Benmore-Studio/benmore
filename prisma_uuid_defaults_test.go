@@ -25,6 +25,7 @@ const uuidDefaultSchema = `model Item {
 }`
 
 func TestPrismaUUID4GeneratedSQL(t *testing.T) {
+	t.Parallel()
 	models, err := ParsePrismaSchema(uuidDefaultSchema)
 	if err != nil {
 		t.Fatal(err)

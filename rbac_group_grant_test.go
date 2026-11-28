@@ -15,6 +15,7 @@ import (
 // .../roles went on listing its permissions. It is now refused with 400; an
 // app with groups: still takes it.
 func TestRoleGrantWithGroupNeedsGroupsConfig(t *testing.T) {
+	t.Parallel()
 	for _, withGroups := range []bool{false, true} {
 		t.Run(fmt.Sprintf("groups_%t", withGroups), func(t *testing.T) {
 			app := authzApp(t)

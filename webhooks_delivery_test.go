@@ -25,6 +25,7 @@ func webhookTestJobPayload(t *testing.T, app *App) map[string]any {
 // queued (or whose owner lost admin) receives nothing, including retries.
 // The job carries neither the signing secret nor hidden columns.
 func TestWebhookDeliveryRechecksSubscriptionAndStripsSecrets(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	EnsureUsersTable(app.DB)
@@ -92,6 +93,7 @@ func TestWebhookDeliveryRechecksSubscriptionAndStripsSecrets(t *testing.T) {
 // secret in the job, no hidden columns (or their old_* deltas) in the
 // delivery row, and hidden columns recorded in the audit log as changed only.
 func TestTransactionalUpdateStripsSecretsFromDeliveryAndAudit(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	EnsureUsersTable(app.DB)

@@ -66,6 +66,7 @@ func TestDetectSchemaDriftSkipsBlindIndexSibling(t *testing.T) {
 // _benmore_custom_fields, not in schema.prisma; dropping it would delete the
 // field's data behind the custom-fields API.
 func TestDetectSchemaDriftSkipsCustomFields(t *testing.T) {
+	t.Parallel()
 	db := openTestDriftDB(t)
 	defer db.Close()
 	crudScopeMustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, priority INTEGER, stray TEXT)`)

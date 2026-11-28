@@ -6,6 +6,7 @@ import "testing"
 // in .benmore, and the restore and PITR stages older releases made at the top
 // of the instance directory.
 func TestRestoreStagePathNamesBothPlaces(t *testing.T) {
+	t.Parallel()
 	stages := []struct{ rel, stage, kind string }{
 		{".restore-3354974491", ".restore-3354974491", "restore"},
 		{".restore-3354974491/source.db", ".restore-3354974491", "restore"},

@@ -9,6 +9,7 @@ import (
 )
 
 func TestErrorReportingStatusTracksCurrentDelivery(t *testing.T) {
+	t.Parallel()
 	m := &sentryMuteState{}
 	if got := m.status(); got != "configured" {
 		t.Fatal(got)

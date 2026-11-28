@@ -762,12 +762,6 @@ func memberOfTenantKeyed(app *App, table string) bool {
 	return app.Group != nil && app.Group.Key != "" && hasColumn(app, table, app.Group.Key)
 }
 
-// memberOfHas reports whether the session is a member of the specific
-// parent row identified by joinVal (used for create/update-time checks
-// where the row doesn't exist yet, so the EXISTS predicate can't run).
-func memberOfHas(app *App, rule *memberOfRule, joinVal any, session *Session) bool {
-	return memberOfHasWith(app.DB, app, rule, joinVal, session)
-}
 func memberOfHasWith(db mutationQuerier, app *App, rule *memberOfRule, joinVal any, session *Session) bool {
 	q := fmt.Sprintf("SELECT 1 FROM main.%s WHERE %s = ? AND %s = ?%s LIMIT 1",
 		quoteIdent(rule.Table), quoteColumn(rule.Table, rule.JoinCol), quoteColumn(rule.Table, rule.UserCol),
@@ -829,14 +823,6 @@ func memberOfCreateDenialWith(db mutationQuerier, app *App, table string, sessio
 	return nil
 }
 
-// memberOfRepointDenial enforces membership in the NEW parent when an
-// update re-points the join column (PATCHing a message's room_id to a
-// different room) - the row-scope WHERE only proves membership in the
-// row's CURRENT parent. newVal is the submitted value for a column (""
-// when not being updated). Returns nil when the update may proceed.
-func memberOfRepointDenial(app *App, table string, session *Session, newVal func(string) string) *memberOfDenial {
-	return memberOfRepointDenialWith(app.DB, app, table, session, newVal)
-}
 func memberOfRepointDenialWith(db mutationQuerier, app *App, table string, session *Session, newVal func(string) string) *memberOfDenial {
 	rule := memberOfFor(app, table, OpUpdate)
 	if rule == nil || session == nil || session.IsAdminBypass() {
@@ -1013,17 +999,6 @@ func memberOfAutoJoins(app *App, table string, rule *memberOfRule) bool {
 	return ok && col == "id"
 }
 
-// memberOfAutoJoin inserts the creator's founding membership row after
-// a parent-table create (see handleCreate). Best-effort population of
-// common membership-table shapes: the join + user columns always, plus
-// the app's group key and a user_id column when present - covering the
-// `room_members(room_id, member_id, company_id)` shapes multi-tenant
-// apps actually declare - and the initial state of a workflow on the
-// membership table. Membership tables with other NOT NULL columns
-// lacking defaults will error; the caller logs + surfaces it.
-func memberOfAutoJoin(app *App, rule *memberOfRule, rowID any, session *Session) error {
-	return memberOfAutoJoinWith(app.DB, app, rule, rowID, session)
-}
 func memberOfAutoJoinWith(db sqlExecutor, app *App, rule *memberOfRule, rowID any, session *Session) error {
 	member := rule.userValue(session)
 	if member == nil {

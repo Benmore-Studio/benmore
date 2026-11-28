@@ -17,6 +17,10 @@ expected_failed_requests:
   - {method: GET, path: /admin, status: 403}
 actions:
   - {do: click, selector: "button[type=submit]"}
+  # Every action a journey file takes, with select and empty values: api(at:"qa.journey_actions").
+  # - {do: select, selector: "[data-testid=order-size]", value: "large"}
+  # A file for an <input type="file">, inline or from a workspace fixture: api(at:"qa.uploads").
+  # - {do: upload, selector: "[data-testid=import-file]", file: {path: tests/fixtures/report.csv, type: text/csv}}
 # Optional only when a later target appears or is replaced after an earlier action.
 sequential_actions: true
 assertions:

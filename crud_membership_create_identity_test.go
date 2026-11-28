@@ -239,6 +239,7 @@ func TestMembershipCreateWritableIdentityStillNamesAnyone(t *testing.T) {
 // other members used to load one row per line under the importing admin. CSV
 // and a declared column list already refuse the protected column.
 func TestImportMembershipRowNamingAnotherMemberIsRefused(t *testing.T) {
+	t.Parallel()
 	load := func(t *testing.T, id, format, content string) (error, int) {
 		t.Helper()
 		app, cleanup := newImportTestApp(t)

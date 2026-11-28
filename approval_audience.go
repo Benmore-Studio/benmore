@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -221,8 +223,8 @@ func approvalNotifiesRequester(app *App, id string) bool {
 	if err := app.DB.QueryRow("SELECT requested_by, table_name, row_id FROM _benmore_approvals WHERE id = ?", id).Scan(&requestedBy, &table, &rowID); err != nil {
 		return false
 	}
-	requester := approvalAccountIdentity(app, requestedBy, approvalTableName(app, table), rowID, "")
-	if requester == nil {
+	requester, err := approvalAccountIdentity(app, requestedBy, approvalTableName(app, table), rowID, "")
+	if err != nil || requester == nil {
 		return false
 	}
 	mine, args := approvalRequesterSQL(app, requester)
@@ -240,23 +242,66 @@ func approvalApproverSQL(app *App, s *Session) (string, []any) {
 	return "(" + assigned + " AND " + audience + ")", append(args, audienceArgs...)
 }
 
-// approvalBindApprover records account userID as the approver of the request
-// just stored (approvalID, on table/rowID, by a requester in requesterTenant)
-// when the request is that account's to decide, and reports whether it did.
-// Only then is the account notified. It applies approvalApproverSQL, the
-// test the list and /decide apply, to the stored row.
-func approvalBindApprover(app *App, approvalID, userID int64, table, rowID, requesterTenant string) (bool, error) {
-	approver := approvalAccountIdentity(app, userID, table, rowID, requesterTenant)
-	if approver == nil {
-		return false, nil
+// approvalBinding is an approver account resolved for one request: the
+// predicate "this _benmore_approvals row is this account's to decide"
+// (approvalApproverSQL, the test the list and /decide apply) and its
+// arguments.
+type approvalBinding struct {
+	userID int64
+	mine   string
+	args   []any
+}
+
+// approvalApproverBinding resolves account userID as the approver of a
+// request on table/rowID by a requester in requesterTenant. Every read the
+// binding needs happens here, before the request is stored: a read that
+// fails stores nothing. nil when the account is gone.
+func approvalApproverBinding(app *App, userID int64, table, rowID, requesterTenant string) (*approvalBinding, error) {
+	approver, err := approvalAccountIdentity(app, userID, table, rowID, requesterTenant)
+	if err != nil || approver == nil {
+		return nil, err
 	}
 	mine, args := approvalApproverSQL(app, approver)
-	res, err := app.DB.Exec("UPDATE _benmore_approvals SET approver_id = ? WHERE id = ? AND "+mine, append([]any{userID, approvalID}, args...)...)
+	return &approvalBinding{userID: userID, mine: mine, args: args}, nil
+}
+
+// approvalNotice is a notification stored in a transaction, announced to
+// the recipient's live streams once the transaction has committed.
+type approvalNotice struct {
+	id, userID int64
+	kind       string
+}
+
+// approvalNoticeTitle is the title of the notification an approver gets.
+const approvalNoticeTitle = "Approval requested"
+
+// bind records the account as the approver of approvalID, in tx, when the
+// stored row is that account's to decide and names no approver yet, and
+// stores the account's notification in the same transaction. The request,
+// who it is bound to and that person's notification are therefore stored
+// together or not at all: a failure here leaves no request behind for a
+// retry to find half done. An account outside the record's tenant (for a
+// label, the requester's) is not bound or notified, and nil is returned.
+func (b *approvalBinding) bind(ctx context.Context, tx *sql.Tx, approvalID int64, title string) (*approvalNotice, error) {
+	res, err := tx.ExecContext(ctx, "UPDATE _benmore_approvals SET approver_id = ? WHERE id = ? AND approver_id IS NULL AND "+b.mine,
+		append([]any{b.userID, approvalID}, b.args...)...)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return nil, err
+	}
+	id, kind, err := insertNotification(ctx, tx, b.userID, approvalNoticeTitle, approvalNotificationText(title), "info", "")
+	if errors.Is(err, errNotificationRecipientMissing) {
+		// The account went away after it was looked up: the request waits
+		// for whoever proves the address, as one naming no account does.
+		_, err = tx.ExecContext(ctx, "UPDATE _benmore_approvals SET approver_id = NULL WHERE id = ?", approvalID)
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &approvalNotice{id: id, userID: b.userID, kind: kind}, nil
 }
 
 // approvalAccountIdentity is account userID as a request by it would be
@@ -265,13 +310,19 @@ func approvalBindApprover(app *App, approvalID, userID int64, table, rowID, requ
 // when it is decided). Its tenant is the one the request belongs to
 // (approvalTenant) when the account holds a live membership there, the check
 // behind a tenant switch and the per-request revalidation of a session's
-// tenant (getSession), and none otherwise. nil when the account is gone.
-func approvalAccountIdentity(app *App, userID int64, table, rowID, labelTenant string) *Session {
+// tenant (getSession), and none otherwise. nil when the account is gone. The
+// error is a read that failed: who the account is, or whether it is in the
+// tenant, was not decided, and the caller must not take that for "outside
+// the tenant".
+func approvalAccountIdentity(app *App, userID int64, table, rowID, labelTenant string) (*Session, error) {
 	s := &Session{UserID: userID}
 	var verified, grandfathered int
 	if err := app.DB.QueryRow("SELECT COALESCE(email,''), COALESCE(role,'user'), COALESCE(verified,0), COALESCE(email_grandfathered,0) FROM _benmore_users WHERE id = ?", userID).
 		Scan(&s.Email, &s.Role, &verified, &grandfathered); err != nil {
-		return nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	s.Verified, s.EmailGrandfathered = verified == 1, grandfathered == 1
 	s.GlobalAdmin = s.Role == "admin"
@@ -282,14 +333,23 @@ func approvalAccountIdentity(app *App, userID int64, table, rowID, labelTenant s
 		// A request by the account would be in that tenant: a live
 		// membership row, or the tenant its proven address resolves to (a
 		// membership column that holds addresses under another name).
-		if tenant := approvalTenant(app, table, rowID, labelTenant); tenant != "" && tenant != "0" &&
-			(groupMembershipLive(app.DB, g, s, tenant) ||
-				sessionGrantEmail(s) != "" && ResolveGroupID(app.DB, g, s.Email) == tenant) {
-			s.GroupID = tenant
+		if tenant := approvalTenant(app, table, rowID, labelTenant); tenant != "" && tenant != "0" {
+			live, err := groupMembershipLive(app.DB, g, s, tenant)
+			if err == nil && !live && sessionGrantEmail(s) != "" {
+				var resolved string
+				resolved, err = resolveGroupIDByEmail(app.DB, g, s.Email)
+				live = resolved == tenant
+			}
+			if err != nil {
+				return nil, err
+			}
+			if live {
+				s.GroupID = tenant
+			}
 		}
 	}
 	s.Roles = LoadSessionRoles(app.DB, userID, s.Role, s.EffectiveGroupID())
-	return applySessionRoleScopes(app, s)
+	return applySessionRoleScopes(app, s), nil
 }
 
 // approvalTenant is the tenant a request on table/rowID belongs to: the

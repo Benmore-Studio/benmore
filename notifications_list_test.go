@@ -61,6 +61,7 @@ func TestNotificationsListHonorsSDKParameters(t *testing.T) {
 // Change events carry no row data, so onNew can't hand the callback ev.row;
 // it fetches what is new instead, with the parameters the server reads.
 func TestNotificationsSDKDoesNotReadEventRows(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("embedded/bm.js")
 	if err != nil {
 		t.Fatal(err)

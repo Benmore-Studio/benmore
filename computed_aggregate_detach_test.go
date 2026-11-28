@@ -12,6 +12,7 @@ import (
 // `null` through /api/_transaction - left it counted on the parent it had
 // left; re-attaching it elsewhere then counted it twice.
 func TestComputedAggregateRecalculatesWhenChildIsDetached(t *testing.T) {
+	t.Parallel()
 	db, cleanup := newComputedTestDB(t)
 	defer cleanup()
 	for _, stmt := range []string{

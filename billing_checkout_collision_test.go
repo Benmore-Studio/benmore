@@ -20,6 +20,7 @@ import (
 // empty-string subscription key, so the second buyer inherited the first
 // buyer's row.
 func TestBillingOneTimeCheckoutsDoNotShareSubscriptionRow(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	const secret = "whsec_billing_collision_test"

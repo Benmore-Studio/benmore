@@ -11,6 +11,7 @@ import (
 // the viewer's context - not through plain braces, and not through the NUL-
 // delimited markers that protect <fetch> inner content.
 func TestStoredValuesAreNotReRendered(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	page := &Page{Route: "/wall", RawHTML: `<query sql="SELECT body FROM notes ORDER BY id" as="notes">{{#notes}}<p>{{body}}</p>{{/notes}}</query>`}
 
@@ -43,6 +44,7 @@ func TestStoredValuesAreNotReRendered(t *testing.T) {
 // with the server's own database handle, and a stored <fetch> or
 // <transitions> expanded server-side.
 func TestRawStoredValueIsNotRunAsFrameworkTag(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	page := &Page{Route: "/wall", RawHTML: `<query sql="SELECT body FROM notes ORDER BY id" as="notes">{{#notes}}<div>{{{{body}}}}</div>{{/notes}}</query>`}
 	stored := []string{

@@ -285,6 +285,7 @@ func TestPanicIsRecordedInRequestLog(t *testing.T) {
 // What an error text may carry is cut to one bounded line and stripped of
 // credential-shaped text before it reaches the request log or the journal.
 func TestServerErrorTextIsOneBoundedRedactedLine(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		`Get "https://api.example.com/v1/items?api_key=abc123&x=1": dial tcp: timeout`:              "https://api.example.com/v1/items?[redacted]",
 		"upstream said: Authorization: Bearer eyJhbGciOi.abcdefghijk.lmnopqrstuv was refused":       "Authorization: [redacted]",

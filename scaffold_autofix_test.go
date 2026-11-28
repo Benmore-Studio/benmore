@@ -78,6 +78,7 @@ func autoFixAddedLines(before, after string) string {
 var htmlScaffoldPages = []string{"static/index.html", "static/login.html", "static/signup.html", "app.yaml", "AGENTS.md", "tests/journeys/home.yaml"}
 
 func TestScaffoldFilesNeedNoWriteTimeAutoFix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		write func(dir string) error
@@ -106,6 +107,7 @@ func TestScaffoldFilesNeedNoWriteTimeAutoFix(t *testing.T) {
 // browser submits a form with no method as GET, putting the password in the
 // URL, and with it the auto-fix has nothing to add.
 func TestScaffoldAuthFormsDeclarePOST(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "fixture-app")
 	if err := writeHTMLScaffoldFiles(dir, "", false); err != nil {
 		t.Fatal(err)

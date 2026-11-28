@@ -16,6 +16,7 @@ import (
 // it. The check itself (the write gate's) is exercised with a real database
 // in feature_install_table_drop_platform_test.go.
 func TestFeatureInstallPlanListsDataDropsAndBlocksWithoutConsent(t *testing.T) {
+	t.Parallel()
 	const existing = "model Note {\n  id Int @id @default(autoincrement())\n}\n\nmodel Tag {\n  id Int @id @default(autoincrement())\n}\n"
 	const replacement = "model Note {\n  id Int @id @default(autoincrement())\n}\n"
 	newTarget := func(t *testing.T) string {

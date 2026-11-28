@@ -132,6 +132,7 @@ func TestExpectRowsDeclaredTwiceWithDifferentValuesDoesNotRun(t *testing.T) {
 // refused in both; an empty value is no assertion in both (and refused at
 // write time).
 func TestExpectRowsPositionsReadTheSame(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		yaml  string
 		valid bool

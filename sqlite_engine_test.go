@@ -63,6 +63,7 @@ func engineText(t *testing.T, db *sql.DB, query string) string {
 // before an empty trailing one. Both are why sqlRunnableText stays in front of
 // every text the framework did not write (sql_scan.go).
 func TestSQLiteDriverAnswersEmptyStatementWithEmptyResult(t *testing.T) {
+	t.Parallel()
 	db := newEngineTestDB(t)
 	mustExec(t, db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
 	for _, q := range []string{
@@ -107,6 +108,7 @@ func TestSQLiteDriverAnswersEmptyStatementWithEmptyResult(t *testing.T) {
 // subquery matched several rows for one outer row, a page began too early and a
 // page past the end still held rows. Fixed upstream in 3.53.1.
 func TestSQLiteEngineExistsWithOffsetSkipsResultRows(t *testing.T) {
+	t.Parallel()
 	db := newEngineTestDB(t)
 	mustExec(t, db, `CREATE TABLE orders (id INTEGER PRIMARY KEY, org_id INTEGER, status TEXT)`)
 	mustExec(t, db, `CREATE TABLE items (id INTEGER PRIMARY KEY, order_id INTEGER, sku TEXT)`)
@@ -140,6 +142,7 @@ func TestSQLiteEngineExistsWithOffsetSkipsResultRows(t *testing.T) {
 // the first OR branch that failed the other condition. Fixed upstream in
 // 3.53.1. The shapes are the upstream regression cases.
 func TestSQLiteEngineExistsOverIndexedOr(t *testing.T) {
+	t.Parallel()
 	db := newEngineTestDB(t)
 	mustExec(t, db, `CREATE TABLE t (n INTEGER, parent INTEGER)`)
 	mustExec(t, db, `CREATE INDEX idx_t_parent ON t(parent)`)
@@ -168,6 +171,7 @@ func TestSQLiteEngineExistsOverIndexedOr(t *testing.T) {
 // printf('%s'). (A double read by Go was never rounded: 4.35*100 arrives as
 // 434.99999999999994 either way.)
 func TestSQLiteEngineWritesDoublesSoTheyReadBack(t *testing.T) {
+	t.Parallel()
 	db := newEngineTestDB(t)
 	for _, c := range []struct{ expr, want string }{
 		// no shorter text reads back as the same double

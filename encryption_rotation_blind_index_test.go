@@ -5,7 +5,6 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -333,62 +332,6 @@ func TestBlindIndexBackfillEndpointIndexesEveryRow(t *testing.T) {
 	// A second run finds every row already indexed and writes nothing.
 	if again := f.post(t, "/api/_internal/blind/backfill", map[string]any{"table": "patients", "column": "ssn", "confirm": true}); again["rows"] != float64(3) || again["changed"] != float64(0) {
 		t.Errorf("repeat backfill: %v", again)
-	}
-}
-
-// RebuildAllBlindIndices recomputes every blind column under the current key
-// in one transaction, or changes nothing.
-func TestRebuildAllBlindIndicesRebuildsStaleRows(t *testing.T) {
-	f := newBlindRotationFixture(t)
-	f.seed(t)
-	want := f.blindValues(t)
-	appEncryptionRotationMustExec(t, f.app.DB, `UPDATE patients SET ssn_blind=CASE WHEN ssn_blind<>'' THEN 'stale' ELSE ssn_blind END, salary_blind=CASE WHEN salary IS NOT NULL THEN 'stale' END, updated_at=?`, blindRotationPast)
-	appEncryptionRotationMustExec(t, f.app.DB, `DELETE FROM patients_history`)
-	before := f.rowState(t)
-
-	n, err := RebuildAllBlindIndices(f.app)
-	if err != nil || n != 6 {
-		t.Fatalf("RebuildAllBlindIndices = %d, %v; want 6", n, err)
-	}
-	if got := f.blindValues(t); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("rebuilt indexes differ from the write-path ones:\n got %v\nwant %v", got, want)
-	}
-	f.expectFound(t, "after rebuild")
-	if after := f.rowState(t); fmt.Sprint(after) != fmt.Sprint(before) {
-		t.Errorf("rebuild changed row state:\nbefore %v\nafter  %v", before, after)
-	}
-	if audit := f.lastAudit(t, "blind_index_rebuilt"); audit["rows_rebuilt"] != float64(6) {
-		t.Errorf("rebuild audit: %v", audit)
-	}
-
-	// A value the key cannot open fails the whole rebuild loudly, instead of
-	// indexing the decryption-failure mask, and rolls back the columns it had
-	// already rebuilt (ssn is rebuilt before salary).
-	appEncryptionRotationMustExec(t, f.app.DB, `UPDATE patients SET ssn_blind='stale', updated_at=? WHERE ssn_blind<>''`, blindRotationPast)
-	tx, err := f.app.DB.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	versionTriggers, err := suspendVersioningTriggers(tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encryptionTriggers, err := suspendEncryptionTriggers(tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`UPDATE patients SET salary='enc:v2:corrupt', updated_at=? WHERE id=4`, blindRotationPast); err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(restoreEncryptionTriggers(tx, encryptionTriggers), restoreVersioningTriggers(tx, versionTriggers), tx.Commit()); err != nil {
-		t.Fatal(err)
-	}
-	n, err = RebuildAllBlindIndices(f.app)
-	if err == nil || !strings.Contains(err.Error(), "patients.salary") || !strings.Contains(err.Error(), "row 4") {
-		t.Fatalf("rebuild over an unreadable value = %d, %v; want an error naming patients.salary row 4", n, err)
-	}
-	if got := f.blindValues(t)["1/ssn"]; got != "stale" {
-		t.Errorf("failed rebuild kept a partial write: 1/ssn = %q", got)
 	}
 }
 

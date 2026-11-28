@@ -759,22 +759,32 @@ var committedSecretRes = []struct {
 
 // validateNoCommittedSecrets rejects a write whose content embeds a literal
 // credential, pointing the author at `benmore env`. Returns "" when clean.
+// The answer depends on the content and the file's base name only, so it is
+// kept by both (source_memo.go): a check that walks every file of an app ran
+// each pattern over all of them again, 2.9 s on an 89 MB app.
 func validateNoCommittedSecrets(path, content string) string {
-	for _, p := range committedSecretRes {
-		m := p.re.FindString(content)
-		if m == "" {
-			continue
+	base := filepath.Base(path)
+	return committedSecretMemo.get(func() string {
+		for _, p := range committedSecretRes {
+			m := p.re.FindString(content)
+			if m == "" {
+				continue
+			}
+			// Redact: keep just enough of the prefix to be recognizable.
+			red := m
+			if len(red) > 10 {
+				red = red[:8] + "…"
+			}
+			return fmt.Sprintf("[secrets] a %s appears to be hardcoded in %s (matched `%s`). Committed secrets leak into the per-app git history. Move it out: `benmore env <app> set KEY=VALUE` and reference it as ${{ env.KEY }} (flows/hooks) - never a literal key in a pushed file.",
+				p.name, base, red)
 		}
-		// Redact: keep just enough of the prefix to be recognizable.
-		red := m
-		if len(red) > 10 {
-			red = red[:8] + "…"
-		}
-		return fmt.Sprintf("[secrets] a %s appears to be hardcoded in %s (matched `%s`). Committed secrets leak into the per-app git history. Move it out: `benmore env <app> set KEY=VALUE` and reference it as ${{ env.KEY }} (flows/hooks) - never a literal key in a pushed file.",
-			p.name, filepath.Base(path), red)
-	}
-	return ""
+		return ""
+	}, base, content)
 }
+
+// committedSecretMemo holds validateNoCommittedSecrets' answers: "" or the
+// refusal, which quotes at most 8 characters of the match.
+var committedSecretMemo = newSourceMemo[string](16384, 4<<20)
 
 // writeRejectionFooter is appended to every validator rejection. Tells
 // the agent how to recover correctly. Past sessions showed agents
@@ -891,13 +901,6 @@ func validateTSConfig(content string) string {
 		return "tsconfig.json: `\"baseUrl\"` was removed in TypeScript 7. Drop it and keep `paths` entries relative to the project root (e.g. `\"bm\": [\"./src/bm.d.ts\"]`)."
 	}
 	return ""
-}
-
-// validateGotmplParse is the legacy entry point - callers that don't
-// know the app directory get partial loading via path heuristics.
-// Prefer validateGotmplParseIn.
-func validateGotmplParse(path, content string) string {
-	return validateGotmplParseIn("", path, content)
 }
 
 // validateEngineMixup catches the most common engine-mode confusion:

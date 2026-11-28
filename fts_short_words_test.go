@@ -192,6 +192,7 @@ func TestSearchRefusesTooManyShortWords(t *testing.T) {
 }
 
 func TestPlanFTSQuery(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		q           string
 		long, short []string
@@ -222,6 +223,7 @@ func TestPlanFTSQuery(t *testing.T) {
 // unfiltered by accident; a search of only control characters has no words
 // either.
 func TestAppMCPNativeListRefusesWordlessSearch(t *testing.T) {
+	t.Parallel()
 	columns := []Column{{Name: "id", PK: true}, {Name: "title", Type: "TEXT"}}
 	app := &App{Tables: []Table{{Name: "tasks", Columns: columns, FullText: [][]string{{"title"}}}}}
 	tool := &AppMCPTool{Handler: AppMCPHandler{Operation: "table.list", Table: "tasks"}}

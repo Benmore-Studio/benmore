@@ -35,6 +35,7 @@ func TestFlowRespondBodyTypeComesFromTemplate(t *testing.T) {
 
 // A body made only of refs keeps the rendered type unless it would be HTML.
 func TestRespondBodyContentTypeRefOnlyBodies(t *testing.T) {
+	t.Parallel()
 	for rendered, want := range map[string]string{
 		"%PDF-1.7 ...":             "application/pdf",
 		"ISA*00*~GS*HS*~":          "text/plain",

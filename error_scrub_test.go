@@ -10,6 +10,7 @@ import (
 )
 
 func TestErrorScrubEventAndEnvironmentRefresh(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	storeAppEnv(app.Dir, map[string]string{"CUSTOM": "upstream-value", "LONG": "upstream-value-long"})
 	message := "upstream-value-long alice@example.com 123456789012 sk_live_" + strings.Repeat("0", 24)
@@ -70,6 +71,7 @@ func TestErrorScrubEscapedAndRuntimeSecrets(t *testing.T) {
 }
 
 func TestErrorReportingEnvValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		key, value string
 		valid      bool

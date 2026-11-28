@@ -41,6 +41,7 @@ func templateRootLink(t *testing.T, appDir, name, target string) {
 // os.ReadFile and became a routable page holding the target's bytes. It is now
 // unreadable, which fails the load the way a dangling link always has.
 func TestLoadPagesRefusesPageSymlinkedOutOfApp(t *testing.T) {
+	t.Parallel()
 	for name, target := range map[string]func(outside string) string{
 		"absolute": func(outside string) string { return filepath.Join(outside, "secret.html") },
 		"relative": func(string) string { return "../outside/secret.html" },
@@ -65,6 +66,7 @@ func TestLoadPagesRefusesPageSymlinkedOutOfApp(t *testing.T) {
 // A link that stays inside the app still loads, and a dangling link fails the
 // load with the same error shape as before.
 func TestLoadPagesKeepsInAppSymlinkAndDanglingLinkError(t *testing.T) {
+	t.Parallel()
 	_, appDir := templateRootFixture(t)
 	writeTestFile(t, appDir, "index.html", "<h1>home</h1>")
 	writeTestFile(t, appDir, "shared/about-body.html", "<h1>about-in-app</h1>")
@@ -96,6 +98,7 @@ func templateRootRender(t *testing.T, app *App, page *Page) string {
 // out of the app; the page then rendered inside the target's bytes. A refused
 // layout renders like a missing one: the page without a layout.
 func TestLayoutSymlinkedOutOfAppIsNotRendered(t *testing.T) {
+	t.Parallel()
 	outside, appDir := templateRootFixture(t)
 	templateRootLink(t, appDir, "layouts/leak.html", filepath.Join(outside, "secret.html"))
 	templateRootLink(t, appDir, "layouts/leak-rel.html", "../../outside/secret.html")
@@ -123,6 +126,7 @@ func TestLayoutSymlinkedOutOfAppIsNotRendered(t *testing.T) {
 // A name that climbs out of the app is now not found; one that stays inside
 // the app still resolves there.
 func TestPageLayoutValueCannotClimbOutOfApp(t *testing.T) {
+	t.Parallel()
 	_, appDir := templateRootFixture(t)
 	writeTestFile(t, appDir, "climb.html", `<page layout="../../outside/secret"><p>page-body</p></page>`)
 	writeTestFile(t, appDir, "inside.html", `<page layout="../shared/shell"><p>page-body</p></page>`)
@@ -147,6 +151,7 @@ func TestPageLayoutValueCannotClimbOutOfApp(t *testing.T) {
 // (not from the loaded partial map), so a kit linked outside the app was
 // rendered on every such page; so was any kit under a linked partials/.
 func TestKitSymlinkedOutOfAppIsNotInjected(t *testing.T) {
+	t.Parallel()
 	for name, link := range map[string]func(t *testing.T, outside, appDir string){
 		"kit file": func(t *testing.T, outside, appDir string) {
 			templateRootLink(t, appDir, "partials/kit.html", filepath.Join(outside, "secret.html"))
@@ -179,6 +184,7 @@ func TestKitSymlinkedOutOfAppIsNotInjected(t *testing.T) {
 // head.html and theme.css are written into the <head> of every server-rendered
 // shell; both followed a symlink out of the app.
 func TestHeadAndThemeSymlinkedOutOfAppAreNotRendered(t *testing.T) {
+	t.Parallel()
 	outside, appDir := templateRootFixture(t)
 	writeTestFile(t, outside, "theme.css", "/* theme-"+templateRootSecret+" */")
 	templateRootLink(t, appDir, "head.html", filepath.Join(outside, "secret.html"))
@@ -209,6 +215,7 @@ func TestHeadAndThemeSymlinkedOutOfAppAreNotRendered(t *testing.T) {
 // then read through the link. A refused template is "not found", as a missing
 // one is.
 func TestFlowEmailTemplateSymlinkedOutOfAppIsNotFound(t *testing.T) {
+	t.Parallel()
 	outside, appDir := templateRootFixture(t)
 	templateRootLink(t, appDir, "emails/leak.html", filepath.Join(outside, "secret.html"))
 	writeTestFile(t, appDir, "shared/welcome.html", "<p>welcome-in-app</p>")
@@ -236,6 +243,7 @@ func TestFlowEmailTemplateSymlinkedOutOfAppIsNotFound(t *testing.T) {
 // through the link. A refused template falls back to the literal template
 // text, as a missing one does.
 func TestHookEmailTemplateSymlinkedOutOfAppIsNotRead(t *testing.T) {
+	t.Parallel()
 	outside, appDir := templateRootFixture(t)
 	templateRootLink(t, appDir, "emails/leak.html", filepath.Join(outside, "secret.html"))
 	writeTestFile(t, appDir, "shared/welcome.html", "<p>welcome-in-app</p>")
@@ -262,6 +270,7 @@ func TestHookEmailTemplateSymlinkedOutOfAppIsNotRead(t *testing.T) {
 // robots.txt, llms.txt): for an app without a reviewed mcp.yaml it reads
 // through the app root; a reviewed app keeps reading its captured bytes.
 func TestReadSourceFileStaysInsideAppDir(t *testing.T) {
+	t.Parallel()
 	outside, appDir := templateRootFixture(t)
 	writeTestFile(t, appDir, "app.yaml", "name: fixture\n")
 	writeTestFile(t, appDir, "static/llms.txt", "in-app")

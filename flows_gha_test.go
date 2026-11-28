@@ -19,6 +19,7 @@ import (
 )
 
 func TestNormalizeGHARefs(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		// steps.X.outputs.Y → X.Y
 		`${{ steps.access.outputs.user_id }}`: `{{access.user_id}}`,
@@ -76,6 +77,7 @@ func TestNormalizeGHARefs(t *testing.T) {
 //
 // All three now produce evaluator-compatible output.
 func TestGhaIfToFlowCondition(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		// `==` with a literal rhs - must NOT wrap the literal.
 		`${{ steps.gate.outputs.is_rejected }} == 1`: `gate.is_rejected = 1`,
@@ -101,6 +103,7 @@ func TestGhaIfToFlowCondition(t *testing.T) {
 }
 
 func TestLoadFlowsGHA_HappyPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -176,6 +179,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_ShorthandQuery(t *testing.T) {
+	t.Parallel()
 	// `query:` alone is shorthand for `run: sql; with: { query: ... }`.
 	dir := t.TempDir()
 	yamlBody := `
@@ -205,6 +209,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_BodyAsJSON(t *testing.T) {
+	t.Parallel()
 	// respond's `with.body` can be a map → JSON response.
 	dir := t.TempDir()
 	yamlBody := `
@@ -237,6 +242,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_ScheduleTrigger(t *testing.T) {
+	t.Parallel()
 	// `on: schedule: cron: ...` produces a cron-typed FlowTrigger.
 	dir := t.TempDir()
 	yamlBody := `
@@ -267,6 +273,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_EventTrigger(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -293,6 +300,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_ForEach(t *testing.T) {
+	t.Parallel()
 	// for_each iterates over a previous step's rows; `as:` names the
 	// loop variable.
 	dir := t.TempDir()
@@ -336,6 +344,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_OnError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -368,6 +377,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_GracefulMiss(t *testing.T) {
+	t.Parallel()
 	// A flows.yaml in the legacy shape should NOT be parsed by the GHA
 	// loader - return nil so the legacy loader gets a turn.
 	dir := t.TempDir()
@@ -397,6 +407,7 @@ old_flow:
 // whole-object/array refs (.first, .rows, rows[0]) came back null because the
 // compute resolver wasn't normalizing refs like the rest of the framework.
 func TestResolveComputeArgsNative(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{Data: map[string]any{
 		"forecast": []map[string]any{{"ppa_rate_per_mwh": 75.0}},
 		"costs":    []map[string]any{{"amount": 50000.0}, {"amount": 25000.0}},
@@ -436,6 +447,7 @@ func TestResolveComputeArgsNative(t *testing.T) {
 // could never receive a configured secret (found signing a Sign in with
 // Apple client secret: every spelling arrived empty).
 func TestResolveComputeArgsEnv(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "COMPUTE_ENV_KEY", "configured-value")
@@ -466,6 +478,7 @@ func TestResolveComputeArgsEnv(t *testing.T) {
 
 // TestEvaluateFlowConditionEnv: a bare `if:` on an env value sees the env.
 func TestEvaluateFlowConditionEnv(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "COND_FEATURE", "on")
@@ -490,6 +503,7 @@ func TestEvaluateFlowConditionEnv(t *testing.T) {
 // handler and silently resolved to nothing on SELECT (only `.rows[0]` worked),
 // which bound NULLs / halted template_unresolved despite the docs promising it.
 func TestTranslateGHAExpr_FirstAlias(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"steps.q.outputs.first.group_id": "q.0.group_id",        // the bug: now resolves to row 0
 		"steps.q.outputs.first":          "q.0",                 // bare .first → row 0
@@ -511,6 +525,7 @@ func TestTranslateGHAExpr_FirstAlias(t *testing.T) {
 // flattening them to a map[string]string. This is the regression test for
 // (Modern Treasury routing_details / account_details arrays).
 func TestLoadFlowsGHA_APIJSONNestedArrays(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -631,6 +646,7 @@ jobs:
 // and `continue`d BEFORE the generic retry/timeout/expect_rows mapping,
 // so even step-level `timeout:` was dropped from gated steps.
 func TestLoadFlowsGHA_APITimeout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:

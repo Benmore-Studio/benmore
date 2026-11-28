@@ -19,6 +19,7 @@ import (
 // reached the client. The detail now reaches the request log server-side and
 // never the response.
 func TestRenderErrorDetailStaysServerSide(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

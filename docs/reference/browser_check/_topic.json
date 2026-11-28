@@ -4,6 +4,8 @@
     "actions",
     "console",
     "egress",
+    "limits",
+    "replays",
     "example"
   ]
 }

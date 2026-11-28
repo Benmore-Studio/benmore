@@ -183,6 +183,7 @@ func TestLitestreamJunkKeys(t *testing.T) {
 // S3Storage lists the bucket's top-level prefixes (delimiter "/") and
 // refuses one that is not under the asked prefix.
 func TestS3ListPrefixes(t *testing.T) {
+	t.Parallel()
 	// A key starting with "/" makes S3 list the common prefix "/": skipped
 	// (and logged), never a failure of the whole listing.
 	body := `<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>blog/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>shop/</Prefix></CommonPrefixes></ListBucketResult>`

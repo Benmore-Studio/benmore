@@ -16,23 +16,11 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
-
-// LoadFlows reads flows.yaml from the app directory.
-func LoadFlows(dir string) []Flow {
-	path := filepath.Join(dir, "flows.yaml")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	return parseFlows(string(data))
-}
 
 // flowParallelHasSQL reports whether a `parallel` step has any SQL
 // (sql / sql_dynamic) step nested anywhere beneath it. Used to reject
@@ -207,22 +195,37 @@ func RegisterFlows(mux appRouteRegistrar, app *App, flows []Flow) map[string]str
 }
 
 // FireFlowsForEvent triggers all data-event flows for a given table/event.
+//
+// Each flow runs on a goroutine of its own, up to flowsEventFanoutLimit at a
+// time in the process. Past that a flow runs on the caller's goroutine, the
+// request that wrote the row: the write waits for its own flow, which is the
+// backpressure that keeps a burst of writes from starting an unbounded number
+// of runs.
+//
+// A flow that holds a document step (flowHoldsFileWorkStep) takes neither
+// path: it is queued in its app's document lane (flows_event_documents.go),
+// and the write neither runs it nor waits for it.
 func FireFlowsForEvent(app *App, event, table string, row map[string]any) {
 	app.mu.RLock()
 	flows := append([]Flow(nil), app.Flows...)
 	app.mu.RUnlock()
 	for _, flow := range flows {
-		if flow.Trigger.Type == event && flow.Trigger.Table == table {
-			f := flow
-			select {
-			case flowsEventSem <- struct{}{}:
-				safeGo("flows.event:"+f.Name, func() {
-					defer func() { <-flowsEventSem }()
-					runFlowEvent(app, f, row)
-				})
-			default:
+		if flow.Trigger.Type != event || flow.Trigger.Table != table {
+			continue
+		}
+		f := flow
+		if flowHoldsFileWorkStep(f.Steps) {
+			enqueueFlowDocEvent(app, f, table, row)
+			continue
+		}
+		select {
+		case flowsEventSem <- struct{}{}:
+			safeGo("flows.event:"+f.Name, func() {
+				defer func() { <-flowsEventSem }()
 				runFlowEvent(app, f, row)
-			}
+			})
+		default:
+			runFlowEvent(app, f, row)
 		}
 	}
 }
@@ -230,6 +233,40 @@ func FireFlowsForEvent(app *App, event, table string, row map[string]any) {
 const flowsEventFanoutLimit = 32
 
 var flowsEventSem = make(chan struct{}, flowsEventFanoutLimit)
+
+// flowHoldsFileWorkStep reports a step, at any depth, that waits for the app's
+// file-work slot and then runs a parser or a worker child: `run:
+// extract_text`, `run: convert_to_pdf`, `run: export_docx`, `run:
+// inspect_private_upload`, `run: render_pdf_signatures`.
+func flowHoldsFileWorkStep(steps []FlowStep) bool {
+	for i := range steps {
+		step := &steps[i]
+		switch step.Type {
+		case "extract_text", "convert_to_pdf", "export_docx", "inspect_private_upload", "render_pdf_signatures":
+			return true
+		}
+		if flowHoldsFileWorkStep(step.Steps) || flowHoldsFileWorkStep(step.ElseSteps) || flowHoldsFileWorkStep(step.OnError) {
+			return true
+		}
+	}
+	return false
+}
+
+// flowEventNotStarted records a data-event flow with a document step whose
+// run was refused because its app's backlog of such runs was full
+// (enqueueFlowDocEvent): a counter, a log line and an error report naming the
+// flow, the table and the row, never the row's values.
+func flowEventNotStarted(app *App, f Flow, table string, row map[string]any, waiting, waitingBytes int) {
+	total := flowDocEventsNotStarted.Add(1)
+	id := ""
+	if v, ok := row["id"]; ok && v != nil {
+		id = valueText(v)
+	}
+	message := fmt.Sprintf("data-event flow %q was not started for %s row %q: the backlog of event flows with a document step is full (%d runs and %d bytes of rows are waiting for this app; at most %d runs and %d bytes wait per app, %d bytes in the process). These flows run one at a time per app, in the order the rows were written. Enqueue an async flow from the event flow, or pick up unprocessed rows on a schedule.", f.Name, table, id, waiting, waitingBytes, flowDocEventBacklogEntries, flowDocEventBacklogBytes, flowDocEventProcessBytes)
+	log.Printf("FLOW ERROR [%s] %s (%d not started since this process started)", f.Name, message, total)
+	reportError(app, errorEvent{Source: "server", Kind: "flow", Level: "error", Type: "event_flow_not_started", Message: message, Handled: true,
+		Tags: map[string]string{"flow": f.Name, "table": table, "row_id": id}})
+}
 
 func runFlowEvent(app *App, f Flow, row map[string]any) {
 	runFlowEventWith(app, f, row, nil)

@@ -292,9 +292,24 @@ func (rl *RateLimiter) cleanupShared() {
 	)
 }
 
-// RateLimitMiddleware wraps an HTTP handler with rate limiting.
-// Uses user ID when authenticated (Bearer or cookie), falls back to IP for anonymous.
+// RateLimitMiddleware wraps an HTTP handler with a per-client-address budget.
+// For a front door with no single app (benmore host); an app's own chain uses
+// appRateLimitMiddleware.
 func RateLimitMiddleware(rl *RateLimiter, next http.Handler) http.Handler {
+	return appRateLimitMiddleware(nil, rl, nil, next)
+}
+
+// appRateLimitMiddleware charges each non-static request to the signed-in
+// account when the request presents a credential the app validates, and to
+// the client address otherwise. Everyone behind one office NAT shares an
+// address, so keying signed-in users on it capped a whole office at one
+// user's budget. The limiter is per app, so the account key needs no app name.
+//
+// runner, when not nil, is the app's browser-runner limiter
+// (ratelimit_runner.go): a request carrying the router's runner token for
+// this app is charged to its one shared bucket there instead, and to nothing
+// in rl. It is still a budget: past it the runner is refused like anyone.
+func appRateLimitMiddleware(app *App, rl, runner *RateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Don't count static asset / internal-library serving against the
 		// rate limit. A single page load fires 10-30 of these (the compiled
@@ -308,41 +323,57 @@ func RateLimitMiddleware(rl *RateLimiter, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		// H-17: NEVER key the bucket on the raw, attacker-supplied
-		// bearer/session value. This middleware runs before (and without
-		// access to app.DB for) token validation, so it cannot tell a
-		// real principal from a forged one. Keying on the raw credential
-		// let an attacker mint a fresh bucket per request simply by
-		// sending a random Bearer token each time - bypassing the anon
-		// limit entirely and growing the visitor map without bound.
-		//
-		// The only principal we can RESOLVE without trusting unvalidated
-		// input is the source IP, so we always key on the host here.
-		// Per-user fairness for *validated* principals is enforced
-		// downstream where the session is actually authenticated; this
-		// budget is the fail-closed anti-abuse floor. RemoteAddr (not
-		// X-Forwarded-For, which is spoofable) is authoritative.
-		//
-		// Key on the HOST only, never the ip:PORT pair: RemoteAddr's
-		// ephemeral port differs every TCP connection, so keying on the
-		// whole thing gave a connection that reconnects per request its
-		// own fresh bucket. SplitHostPort drops the port; fall back to the
-		// raw value if it has no port.
-		key := "ip:" + rateLimitClientHost(r)
-
-		if ok, retry, _ := rl.Check(key); !ok {
+		limiter, key := rl, ""
+		if runner != nil && browserRunnerRequest(app, r) {
+			limiter, key = runner, browserRunnerBucket
+		} else {
+			key = appRateLimitKey(app, r)
+		}
+		if ok, retry, _ := limiter.Check(key); !ok {
 			refuseRateLimited(w, r, retry)
 			return
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }
 
-// StrictRateLimiter for auth endpoints (5 requests per minute).
-func AuthRateLimiter() *RateLimiter {
-	return NewRateLimiter(5, time.Minute)
+// appRateLimitKey is the bucket a request is charged to.
+//
+// H-17: NEVER key on the raw, attacker-supplied bearer/session value: a
+// random token per request would mint a fresh bucket each time. Only a
+// credential getSession resolves to a live account earns an account bucket
+// ("user:<id>"); a forged or expired one costs a session lookup and is
+// charged to its address like any anonymous request. getSession answers the
+// later gates and the handler from the per-request session cache, so a real
+// session is resolved once per request.
+//
+// The address key is the HOST only, never ip:PORT (a reconnecting client
+// would get a fresh bucket per connection), resolved from trusted peers only
+// (client_ip.go), never a raw forwarded header.
+//
+// Why nothing is checked before the lookup. A request with a junk credential
+// costs one session read (indexed, on the read pool) before it is charged to
+// its address, also when that address is already over its budget. Sparing
+// that read needs a way to tell a junk credential from a live one without
+// the database, and there is none that is correct. A session credential is
+// whatever string a _benmore_sessions row was stored for: a row written with
+// an id of another shape (an import, an operator) is accepted and rekeyed
+// (auth_session_keys.go), so no length or alphabet is impossible, and a
+// caller who wants to cost reads sends 64 hex digits like a generated token
+// anyway. Refusing on the address budget alone would bring back what the
+// account key removed: a signed-in user refused for what others at their
+// address did (TestAppRateLimitKeyIsTheAccountOnlyForALiveCredential). The
+// one credential that needs no read, a value in stored form, already gets
+// none (presentedSessionKey). The hosted front door bounds these reads per
+// address (router_ratelimit.go); a self-hosted server pays one indexed read
+// per such request, as for any anonymous request that reads the database.
+func appRateLimitKey(app *App, r *http.Request) string {
+	if app != nil && app.DB != nil && requestSessionCredential(r) != "\x00" {
+		if s := getSession(app, r); s != nil && s.UserID > 0 {
+			return "user:" + strconv.FormatInt(s.UserID, 10)
+		}
+	}
+	return "ip:" + rateLimitClientHost(r)
 }
 
 // SharedAuthRateLimiter creates a SQLite-backed auth rate limiter for cluster mode.

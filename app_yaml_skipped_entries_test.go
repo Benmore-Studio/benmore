@@ -76,6 +76,7 @@ oauth:
 // made and nobody is enrolled. The write gate refuses it, an empty entry
 // included, and names the form that takes every default.
 func TestAutoMembershipEntryThatIsNotAMappingIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []string{"channel_members", "true", "[channel_members]", "", "~"} {
 		appYAML := "site_name: x\nauto_memberships:\n  channels: " + entry + "\n"
 		dir := t.TempDir()
@@ -111,6 +112,7 @@ func TestAutoMembershipEntryThatIsNotAMappingIsRefused(t *testing.T) {
 // name that is no preset selects none. The write gate refuses it with the
 // presets the stylesheet has.
 func TestUnknownNavThemeIsRefusedAtWriteTime(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"chartreuse", "Blue", "[blue]", "7"} {
 		appYAML := "site_name: x\nnav:\n  theme: " + value + "\n"
 		dir := t.TempDir()
@@ -153,6 +155,7 @@ func TestUnknownNavThemeIsRefusedAtWriteTime(t *testing.T) {
 // kept the admin panel on. The write gate accepts 0 and 1 and refuses any
 // other number, a list and a mapping whose `enabled:` is no switch value.
 func TestFeatureSwitchWrittenAsANumberIsRead(t *testing.T) {
+	t.Parallel()
 	onByDefault := []string{"admin", "uploads", "exports", "sse", "ws", "docs", "analytics", "account_settings", "sharing"}
 	offByDefault := []string{"testing", "feedback"}
 	features := func(value string) *App {

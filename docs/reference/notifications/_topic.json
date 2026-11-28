@@ -3,6 +3,7 @@
     "retention",
     "session_boundary",
     "live_delivery",
+    "push_delivery",
     "summary",
     "flow_step",
     "flow_sql_insert",

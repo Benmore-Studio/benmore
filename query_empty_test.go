@@ -11,6 +11,7 @@ import (
 )
 
 func TestGroupedQueryColdStartReturnsEmptyArray(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

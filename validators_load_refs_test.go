@@ -232,6 +232,7 @@ func TestSchemaWriteRefusedWhenItOrphansLoadReferences(t *testing.T) {
 // The post-write check of a batch write files errors about the batch's later
 // files as warnings: each is judged when it is written.
 func TestDeferPendingFindings(t *testing.T) {
+	t.Parallel()
 	report := CheckReport{Findings: []CheckFinding{
 		{Severity: "error", File: "encrypted.yaml", Message: "a"},
 		{Severity: "error", File: "flows/x.yaml", Message: "b"},

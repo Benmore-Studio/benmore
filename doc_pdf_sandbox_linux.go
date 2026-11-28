@@ -106,7 +106,7 @@ func appMCPPDFHelperMain() bool {
 	// Everything exec needs is built before the limits: see appMCPPDFLimitAndExec.
 	path, pathErr := syscall.BytePtrFromString(binary)
 	argv, argvErr := syscall.SlicePtrFromStrings(append([]string{binary}, args[3:]...))
-	envv, envErr := syscall.SlicePtrFromStrings([]string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "TMPDIR=" + tempDir})
+	envv, envErr := syscall.SlicePtrFromStrings([]string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "TMPDIR=" + tempDir, "OMP_THREAD_LIMIT=1"})
 	if pathErr != nil || argvErr != nil || envErr != nil {
 		os.Exit(appMCPPDFWorkerSetupExit)
 	}
@@ -200,7 +200,7 @@ func appMCPPDFWorkerExit(runDir, appDir, operation string) int {
 	}
 	if workerErr != nil {
 		// Do not return parser internals or document bytes to logs.
-		_, _ = os.Stderr.Write([]byte("pdf_stamp_failed\n"))
+		_, _ = os.Stderr.Write([]byte(pdfWorkerFailureLine + ":" + pdfWorkerFailureCode(workerErr) + "\n"))
 		return 2
 	}
 	return 0
@@ -664,6 +664,18 @@ func appMCPPDFRestrictedPDFCommand(ctx context.Context, runDir, appDir, mode str
 	cmd.Dir = runDir
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "TMPDIR=" + runDir}
 	return cmd, nil
+}
+
+// appMCPPDFResourceKill reports a child the CPU limit (SIGXCPU, then SIGKILL at
+// the hard limit) or the kernel's out-of-memory killer ended. The run's own
+// deadline is told apart by the caller, which checks its context first.
+func appMCPPDFResourceKill(err error) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && (status.Signal() == syscall.SIGKILL || status.Signal() == unix.SIGXCPU)
 }
 
 func appMCPPDFWorkerFailure(err error) bool {

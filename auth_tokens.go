@@ -5,6 +5,7 @@ package main
 // Persistent API token storage, authentication, and management handlers.
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -46,6 +47,14 @@ func hashToken(token string) string {
 // GetSessionFromAPIToken resolves a Bearer token as a persistent API token.
 // Returns nil if not found or expired.
 func GetSessionFromAPIToken(db *sql.DB, rawToken string) *Session {
+	return GetSessionFromAPITokenContext(context.Background(), db, rawToken)
+}
+
+// GetSessionFromAPITokenContext is GetSessionFromAPIToken under ctx: a
+// request's lookup stops when the request does, and answers no session
+// (auth_session_ctx.go).
+func GetSessionFromAPITokenContext(ctx context.Context, sqlDB *sql.DB, rawToken string) *Session {
+	db := newCtxQuerier(ctx, sqlDB)
 	tokenHash := hashToken(rawToken)
 
 	var userID int64
@@ -85,6 +94,14 @@ func GetSessionFromAPIToken(db *sql.DB, rawToken string) *Session {
 	// Update last_used_at (fire-and-forget)
 	_, _ = db.Exec("UPDATE _benmore_api_tokens SET last_used_at = datetime('now') WHERE token_hash = ? AND (last_used_at IS NULL OR datetime(last_used_at) < datetime('now', '-5 minutes'))", tokenHash)
 
+	globalAdmin := role == "admin"
+	if !globalAdmin && userID != 0 {
+		globalAdmin, _ = userHasGlobalAdminGrantWith(db, userID)
+	}
+	roles, _ := loadSessionRolesWith(db, userID, role, "")
+	if ctx.Err() != nil {
+		return nil
+	}
 	return &Session{
 		ID:                 fmt.Sprintf("apitoken:%s", tokenHash[:16]),
 		UserID:             userID,
@@ -95,8 +112,8 @@ func GetSessionFromAPIToken(db *sql.DB, rawToken string) *Session {
 		CredentialScopes:   scopes,
 		Verified:           verified == 1,
 		EmailGrandfathered: grandfathered == 1,
-		GlobalAdmin:        role == "admin" || UserHasGlobalAdminGrant(db, userID),
-		Roles:              LoadSessionRoles(db, userID, role, ""),
+		GlobalAdmin:        globalAdmin,
+		Roles:              roles,
 	}
 }
 

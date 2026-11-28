@@ -16,6 +16,7 @@ import (
 )
 
 func TestPrismaIndexSortQualifier(t *testing.T) {
+	t.Parallel()
 	src := `
 model LeadTouchpoint {
   id         Int      @id @default(autoincrement())
@@ -42,6 +43,7 @@ model LeadTouchpoint {
 }
 
 func TestParsePrismaColumnListSorts(t *testing.T) {
+	t.Parallel()
 	cols, sorts := parsePrismaColumnListSorts("@@index([projectId, occurredAt(sort: Desc), name(length: 10)])")
 	wantCols := []string{"project_id", "occurred_at", "name"}
 	wantSorts := []string{"", "DESC", ""}
@@ -61,6 +63,7 @@ func TestParsePrismaColumnListSorts(t *testing.T) {
 }
 
 func TestFailedMigrationDedup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Same diff emitted twice with different timestamps/names - the
 	// bodies match once comments are stripped.

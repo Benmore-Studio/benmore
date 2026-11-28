@@ -74,6 +74,7 @@ func TestFlowConditionsThatCanHoldAreAccepted(t *testing.T) {
 
 // A file already deployed with such a condition still loads.
 func TestFlowWithDeadConditionStillLoads(t *testing.T) {
+	t.Parallel()
 	step := "      - if: \"${{ contains(params.role, 'admin') }}\"\n        steps:\n          - run: respond\n            with: { status: 403, body: { error: no } }\n"
 	flows, err := parseGHAFlowFile("flows/x.yaml", []byte(deadConditionFlow(step)))
 	if err != nil || len(flows) != 1 {

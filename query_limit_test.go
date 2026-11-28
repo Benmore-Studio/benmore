@@ -16,6 +16,7 @@ import (
 // fall back to the 200-row default, so asking for more rows returned fewer:
 // limit 1000 gave 1000 rows and limit 5000 gave 200.
 func TestQueryLimitClampsToMaximum(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestQueryLimitClampsToMaximum(t *testing.T) {
 // Report sources share the clamp. overflow: error keeps refusing a limit
 // outside 1..1000 at authoring time, so its cap is never the clamped value.
 func TestReportSourceLimitSharesQueryClamp(t *testing.T) {
+	t.Parallel()
 	for limit, want := range map[int]int{0: 200, -1: 200, 1: 1, 1000: 1000, 1001: 1000, 5000: 1000} {
 		if got := queryResultLimit(limit); got != want {
 			t.Errorf("queryResultLimit(%d) = %d, want %d", limit, got, want)

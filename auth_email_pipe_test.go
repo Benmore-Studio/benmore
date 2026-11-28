@@ -14,6 +14,7 @@ import (
 // shared rule (validAuthEmail) did not, and OAuth sign-in applied no rule at
 // all unless the app set auth.domain.
 func TestValidAuthEmailRefusesPipeAndInvisibleCharacters(t *testing.T) {
+	t.Parallel()
 	for _, email := range []string{
 		"victim@corp.example|x",
 		"a|b@corp.example",

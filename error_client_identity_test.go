@@ -8,6 +8,7 @@ import (
 )
 
 func TestErrorClientMetadataDistinct(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	event := func(name, published string) map[string]any {
 		storeAppEnv(app.Dir, map[string]string{"BENMORE_APP_NAME": name, "BENMORE_PUBLISHED_AT": published, "SENTRY_ENVIRONMENT": "production"})

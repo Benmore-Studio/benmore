@@ -264,6 +264,8 @@ func openDBChecked(dir string, appEnv map[string]string, lease *appMCPAuthorityL
 		if dev, ino, err := dbFileDevIno(dbPath); err == nil {
 			check.openedDev, check.openedIno, check.openedKnown = dev, ino, true
 		}
+		// Reads that must not queue behind writers (db_read_pool.go).
+		registerReadPool(db, cfg.DriverName, cfg.DSN)
 	}
 
 	return db, check, nil
@@ -1650,22 +1652,6 @@ func registerDeviceRoutes(mux appRouteRegistrar, app *App) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"removed"}`))
 	})
-}
-
-// GetUserDeviceTokens returns all device tokens for a user (for push notification flows).
-func GetUserDeviceTokens(db *sql.DB, userID int64) []map[string]string {
-	rows, _ := db.Query("SELECT token, platform FROM _benmore_devices WHERE user_id = ?", userID)
-	if rows == nil {
-		return nil
-	}
-	defer rows.Close()
-	var devices []map[string]string
-	for rows.Next() {
-		var token, platform string
-		rows.Scan(&token, &platform)
-		devices = append(devices, map[string]string{"token": token, "platform": platform})
-	}
-	return devices
 }
 
 // EnsureIdempotencyTable creates the dedup table for idempotent mutations.

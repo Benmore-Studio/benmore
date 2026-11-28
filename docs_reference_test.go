@@ -35,6 +35,7 @@ func docsAnswerForTest(t *testing.T, args ...string) map[string]any {
 // its keys, and --full the whole of it. The printed JSON is what `benmore
 // api <app> <topic>` prints for the same answer.
 func TestDocsReadsEveryReferenceTopicInThisEdition(t *testing.T) {
+	t.Parallel()
 	whole, indexed := 0, 0
 	for _, topic := range apiRecipeTopics() {
 		args := []string{topic}
@@ -92,6 +93,7 @@ func TestDocsReadsEveryReferenceTopicInThisEdition(t *testing.T) {
 // `benmore docs <topic>.<key>` reads every key of every topic, and a dotted
 // path walks into a nested map.
 func TestDocsReadsEveryKeyByAddress(t *testing.T) {
+	t.Parallel()
 	keys := 0
 	for _, topic := range apiRecipeTopics() {
 		for key, value := range topicRecipes[topic] {
@@ -125,6 +127,7 @@ func TestDocsReadsEveryKeyByAddress(t *testing.T) {
 // An address that names no key answers with the nearest names and the keys
 // that exist, and exits 1: a typo cannot pass for an empty answer.
 func TestDocsUnknownKeyNamesTheNearestAndFails(t *testing.T) {
+	t.Parallel()
 	code, _, stdout, _ := docsForTest(t, "flows.step_key")
 	var answer map[string]any
 	if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
@@ -148,6 +151,7 @@ func TestDocsUnknownKeyNamesTheNearestAndFails(t *testing.T) {
 // keys across all topics or inside one, as api(at:"index") and
 // api(search:"...") do.
 func TestDocsIndexAndSearch(t *testing.T) {
+	t.Parallel()
 	index := docsAnswerForTest(t, "index")
 	topics, _ := index["topics"].([]any)
 	if len(topics) != len(topicRecipes) || index["count"] != float64(len(topicRecipes)) {
@@ -191,6 +195,7 @@ func TestDocsIndexAndSearch(t *testing.T) {
 // that is a reference topic, an alias of one or a retired name reads the
 // reference; a name only the build guide covers prints that guide.
 func TestDocsNamePrecedence(t *testing.T) {
+	t.Parallel()
 	for _, guideName := range AgentDocsTopics() {
 		code, guide, stdout, stderr := docsForTest(t, guideName)
 		if code != 0 || guide != guideName || stdout != AgentDocs(guideName) {
@@ -264,6 +269,7 @@ func TestDocsNamePrecedence(t *testing.T) {
 
 // A usage error stops before anything is read, with exit 2.
 func TestDocsUsageErrors(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"flows", "auth"},
 		{"--search"},
@@ -301,6 +307,7 @@ func TestDocsUsageErrors(t *testing.T) {
 // A reference lookup is answered from the binary, so the command's start-up
 // sends nothing for it; a guide keeps what it did before.
 func TestDocsReferenceLookupsAreOffline(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"flows"}, {"flows.summary"}, {"flows", "--full"}, {"harness", "--reference"}, {"harness.guide"},
 		{"index"}, {"--search", "rate limit"}, {"flows", "--search", "x"}, {"auth"}, {"pages"}, {"edges"},

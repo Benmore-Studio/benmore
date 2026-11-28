@@ -120,6 +120,7 @@ func loaderReadsWithKey(t *testing.T, runType, key string) bool {
 
 // The table has a row for every step type the loader converts, and no other.
 func TestFlowStepKeyTableCoversEveryRunType(t *testing.T) {
+	t.Parallel()
 	for runType := range flowRunTypes {
 		if _, ok := flowStepKeyTable[runType]; !ok {
 			t.Errorf("flowRunTypes has %q but flowStepKeyTable has no row for it: list the keys convertGHASteps reads for it", runType)
@@ -165,6 +166,7 @@ func stepKeyMappedNotRun(runType, key string) bool {
 // fails here until its row lists it, and a row that lists a key the loader
 // does not read fails too.
 func TestFlowStepKeyTableMatchesLoaderAtTheStepRoot(t *testing.T) {
+	t.Parallel()
 	for key := range flowStepKeys {
 		if _, ok := stepKeyRootProbes[key]; !ok && key != "run" && key != "with" {
 			t.Fatalf("FlowStepGHA has a new key %q: add a probe value for it to stepKeyRootProbes and decide its row in flowStepKeyTable", key)
@@ -223,6 +225,7 @@ func stepKeyWithUniverse() []string {
 
 // Every `with:` key, on every step type: read exactly when the table says so.
 func TestFlowStepKeyTableMatchesLoaderUnderWith(t *testing.T) {
+	t.Parallel()
 	for _, runType := range slices.Sorted(maps.Keys(flowStepKeyTable)) {
 		row := flowStepKeyTable[runType]
 		for _, key := range stepKeyWithUniverse() {
@@ -241,6 +244,7 @@ func TestFlowStepKeyTableMatchesLoaderUnderWith(t *testing.T) {
 // flows_gha.go. It must be in some row of the table, which puts it in the
 // probe universe above, where the per-type check then holds it to its row.
 func TestFlowStepKeyTableKnowsEveryWithKeyTheLoaderNames(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("flows_gha.go")
 	if err != nil {
 		t.Fatal(err)
@@ -269,6 +273,7 @@ func TestFlowStepKeyTableKnowsEveryWithKeyTheLoaderNames(t *testing.T) {
 // The gate reports a key the table does not list, at either position, and
 // stays quiet for one it does.
 func TestFlowStepKeyProblemsFollowTheTable(t *testing.T) {
+	t.Parallel()
 	problems := func(step map[string]any) (refused, ignored []string) {
 		doc := map[string]any{
 			"on":   map[string]any{"request": map[string]any{"method": "POST", "path": "/api/p"}},

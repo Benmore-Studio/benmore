@@ -14,6 +14,7 @@ import (
 )
 
 func TestInlineSourceMap(t *testing.T) {
+	t.Parallel()
 	prefix := "//# sourceMappingURL=data:application/json;base64,"
 	data := []byte(`{"version":3,"sources":[],"mappings":""}`)
 	bundle := []byte(prefix + "bad\nconsole.log(1);\n" + prefix + base64.StdEncoding.EncodeToString(data) + "\n")
@@ -61,6 +62,7 @@ func errorMapFixture(t *testing.T) (*App, string, *tsxCacheEntry, int, int) {
 }
 
 func TestSymbolicateCachedTSX(t *testing.T) {
+	t.Parallel()
 	app, entryPath, entry, line, col := errorMapFixture(t)
 	data, ok := inlineSourceMap(entry.body)
 	if !ok {
@@ -95,6 +97,7 @@ func TestSymbolicateCachedTSX(t *testing.T) {
 }
 
 func TestSourceMapColumnsAndUnmappedSegments(t *testing.T) {
+	t.Parallel()
 	sm := &rawSourceMap{Version: 3, Sources: []string{"a.ts"}, Names: []string{"a"}, Mappings: "AAAAA,KACA,K"}
 	data, err := json.Marshal(sm)
 	if err != nil {

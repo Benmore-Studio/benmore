@@ -42,6 +42,7 @@ var _ = httptest.NewServer
 // Parser-level: a `with.params:` map lands in fs.SQLParams with refs
 // already normalized.
 func TestLoadFlowsGHA_SQLWithParams(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -95,6 +96,7 @@ jobs:
 // the GHA step's RawParams field captures step-root params: and the SQL
 // converter routes them into SQLParams. This test locks that in.
 func TestLoadFlowsGHA_ShorthandQueryBindsSiblingParams(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -134,6 +136,7 @@ jobs:
 // branch in executeFlowHTTP is exercised separately via integration
 // tests (a unit test would need a full per-app worker + DB stack).
 func TestLoadFlowsGHA_AsyncMode(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -165,6 +168,7 @@ jobs:
 // must not change. This is the regression net for everyone who
 // doesn't opt in.
 func TestLoadFlowsGHA_DefaultSync(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -197,6 +201,7 @@ jobs:
 // a query string into itself. This test asserts the substitution
 // produces an executable statement and the result lands in ctx.Data.
 func TestExecStepSQLDynamic_TextInterpolatesAndExecutes(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
@@ -231,6 +236,7 @@ func TestExecStepSQLDynamic_TextInterpolatesAndExecutes(t *testing.T) {
 // way the safe step does, so cross-step bindings still work even when
 // the query itself is text-interpolated.
 func TestExecStepSQLDynamic_HonoursWithParams(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
@@ -259,6 +265,7 @@ func TestExecStepSQLDynamic_HonoursWithParams(t *testing.T) {
 // Runtime: a scalar `with.params:` value resolves through the flow
 // context (prior step output) and binds via `:name` in the query.
 func TestExecStepSQL_WithParams_Scalar(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -303,6 +310,7 @@ func TestExecStepSQL_WithParams_Scalar(t *testing.T) {
 // in the query, leaving the trailing `rt` literal in the SQL after
 // the `?` placeholder was inserted.
 func TestInterpolateCtxSafe_ParamWordBoundary(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -343,6 +351,7 @@ func TestInterpolateCtxSafe_ParamWordBoundary(t *testing.T) {
 // now: != against the empty string still means "has a value" (NULL
 // counts as empty there), and a column absent from the row is NULL.
 func TestEvaluateCondition_MissingKeyNotEqualEmpty(t *testing.T) {
+	t.Parallel()
 	app := newWhenTestApp(t)
 	for _, c := range []struct {
 		row  map[string]any
@@ -374,6 +383,7 @@ func TestEvaluateCondition_MissingKeyNotEqualEmpty(t *testing.T) {
 // this; agents either send every key as empty string (verbose) or
 // every optional field crashes the flow.
 func TestResolveBindExpr_DefaultPipeShortCircuit(t *testing.T) {
+	t.Parallel()
 	flatData := map[string]any{"present": "yes"}
 
 	// Present ref: regular resolution.
@@ -409,6 +419,7 @@ func TestResolveBindExpr_DefaultPipeShortCircuit(t *testing.T) {
 // hit this because CTEs are the natural way to express multi-step
 // computations.
 func TestExecStepSQL_CTECapturesOutputs(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -456,6 +467,7 @@ func TestExecStepSQL_CTECapturesOutputs(t *testing.T) {
 // Runtime: a slice value in with.params is JSON-encoded automatically,
 // so SQLite's json_each() can consume it without a `| json` pipe.
 func TestExecStepSQL_WithParams_AutoJSONSlice(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -503,6 +515,7 @@ func TestExecStepSQL_WithParams_AutoJSONSlice(t *testing.T) {
 
 // Runtime: a map value in with.params is also JSON-encoded.
 func TestExecStepSQL_WithParams_AutoJSONMap(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -539,6 +552,7 @@ func TestExecStepSQL_WithParams_AutoJSONMap(t *testing.T) {
 // Runtime: with.params doesn't clobber pre-existing ctx.Params (path
 // or query params) - it shadows them for the step and restores after.
 func TestExecStepSQL_WithParams_PathParamShadowing(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -582,6 +596,7 @@ func TestExecStepSQL_WithParams_PathParamShadowing(t *testing.T) {
 // (status, header, body) inputs and produces the same envelope shape
 // the runtime stores under step.Name.
 func TestBuildAPIResponseEnvelope_JSONBody(t *testing.T) {
+	t.Parallel()
 	hdr := http.Header{}
 	hdr.Set("Content-Type", "application/json")
 	hdr.Set("X-Custom", "yes")
@@ -635,6 +650,7 @@ func TestBuildAPIResponseEnvelope_JSONBody(t *testing.T) {
 
 // Non-JSON body: .body still resolves; .json key is absent.
 func TestBuildAPIResponseEnvelope_NonJSONBody(t *testing.T) {
+	t.Parallel()
 	hdr := http.Header{}
 	hdr.Set("Content-Type", "text/plain")
 	body := []byte("hello world")
@@ -654,6 +670,7 @@ func TestBuildAPIResponseEnvelope_NonJSONBody(t *testing.T) {
 
 // Multi-value headers preserve the slice; single-value headers flatten.
 func TestBuildAPIResponseEnvelope_MultiValueHeader(t *testing.T) {
+	t.Parallel()
 	hdr := http.Header{}
 	hdr.Add("Set-Cookie", "a=1")
 	hdr.Add("Set-Cookie", "b=2")
@@ -681,6 +698,7 @@ func TestBuildAPIResponseEnvelope_MultiValueHeader(t *testing.T) {
 // Pin: parsing a flow with `with.sign.headers` populates api.Sign and
 // the ${{ env.X }} refs inside get normalized to mustache form.
 func TestLoadFlowsGHA_SignHeadersBearer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -746,6 +764,7 @@ jobs:
 // that references it. Common pattern when the env var isn't named
 // API_TOKEN (where the built-in bearer_token recipe would apply).
 func TestLoadFlowsGHA_SignComputeAndHeaders(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -788,6 +807,7 @@ jobs:
 
 // Built-in recipe form: `sign.recipe: <name>` + bindings.
 func TestLoadFlowsGHA_SignBuiltinRecipe(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -826,6 +846,7 @@ jobs:
 // interpolateJSONValues only understands mustache `{{…}}`, so any
 // `${{…}}` came through to the client as a literal string.
 func TestLoadFlowsGHA_RespondBodyMapNormalizesRefs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -880,6 +901,7 @@ jobs:
 // adding server-side defense-in-depth filters that wouldn't have been
 // necessary.
 func TestLoadFlowsGHA_WithQueryParsed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -922,6 +944,7 @@ jobs:
 
 // Runtime: with.query: values are appended as ?k=v and URL-escaped.
 func TestExecStepAPI_AppendsQueryParams(t *testing.T) {
+	t.Parallel()
 	var seenURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenURL = r.URL.String()
@@ -983,52 +1006,6 @@ func TestExecStepAPI_AppendsQueryParams(t *testing.T) {
 
 // --- A3: hooks accept :param syntax (not just {{key}}) ----------------
 
-// Pre-v2.5.9 the agent's hook SQL using standard `:id` named-parameter
-// syntax silently no-op'd (NULL bind → 0 rows updated). Pin: both
-// `{{id}}` and `:id` substitute correctly.
-func TestInterpolateRowSafe_AcceptsColonParam(t *testing.T) {
-	row := map[string]any{"id": 42, "email": "a@b.com"}
-	tmpl := "UPDATE x SET email = :email WHERE id = :id"
-	sql, args := interpolateRowSafe(tmpl, row, "")
-	if sql != "UPDATE x SET email = ? WHERE id = ?" {
-		t.Errorf("sql = %q", sql)
-	}
-	if len(args) != 2 || args[0] != "a@b.com" || args[1] != 42 {
-		t.Errorf("args = %v", args)
-	}
-}
-
-// Inside string literals, :name should NOT substitute (SQLite treats
-// :name inside a string as literal text).
-func TestInterpolateRowSafe_ColonParamInStringPreserved(t *testing.T) {
-	row := map[string]any{"id": 42}
-	tmpl := "SELECT ':id' AS marker WHERE id = :id"
-	sql, args := interpolateRowSafe(tmpl, row, "")
-	if !strings.Contains(sql, "':id'") {
-		t.Errorf("sql should preserve ':id' inside string literal: %q", sql)
-	}
-	if !strings.Contains(sql, "WHERE id = ?") {
-		t.Errorf("sql should substitute :id outside string: %q", sql)
-	}
-	if len(args) != 1 {
-		t.Errorf("args = %v (expected 1)", args)
-	}
-}
-
-// Unknown :name passes through unchanged so SQLite errors loudly
-// instead of silently binding NULL (a prior failure mode).
-func TestInterpolateRowSafe_UnknownColonParamPassesThrough(t *testing.T) {
-	row := map[string]any{"id": 1}
-	tmpl := "UPDATE x SET y = :missing WHERE id = :id"
-	sql, args := interpolateRowSafe(tmpl, row, "")
-	if !strings.Contains(sql, ":missing") {
-		t.Errorf("unknown :missing should pass through verbatim (loud SQLite error > silent NULL): %q", sql)
-	}
-	if len(args) != 1 {
-		t.Errorf("args = %v", args)
-	}
-}
-
 // --- A5: if: evaluator stops interpolating LHS ------------------------
 
 // Pre-v2.5.9 evaluateFlowCondition interpolated the whole condition
@@ -1036,6 +1013,7 @@ func TestInterpolateRowSafe_UnknownColonParamPassesThrough(t *testing.T) {
 // resolved the LHS to the value, then looked up `row["abc"]` (nonexistent)
 // → `<nil> != ""` → always true.
 func TestEvaluateFlowCondition_TemplatedLHS_FindsValue(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1052,6 +1030,7 @@ func TestEvaluateFlowCondition_TemplatedLHS_FindsValue(t *testing.T) {
 }
 
 func TestEvaluateFlowCondition_TemplatedLHS_EmptyValue(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1075,6 +1054,7 @@ func TestEvaluateFlowCondition_TemplatedLHS_EmptyValue(t *testing.T) {
 // the no_account branch even when the row was present, producing a
 // fresh Stripe Connect account on every click.
 func TestEvaluateFlowCondition_PipeOnLHS_AccountPresent(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1092,6 +1072,7 @@ func TestEvaluateFlowCondition_PipeOnLHS_AccountPresent(t *testing.T) {
 }
 
 func TestEvaluateFlowCondition_PipeOnLHS_NoAccount(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1108,6 +1089,7 @@ func TestEvaluateFlowCondition_PipeOnLHS_NoAccount(t *testing.T) {
 // Verify the legacy hook-style condition (bare row-key on LHS) still
 // works - flows.yaml has `when: status = 'won'` shapes in the wild.
 func TestEvaluateFlowCondition_LegacyBareKey(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1129,6 +1111,7 @@ func TestEvaluateFlowCondition_LegacyBareKey(t *testing.T) {
 // ”`). Pre-fix the no-op path matched no row key, ran no pipe/`||`, and
 // rendered the bare token to ITSELF - a non-empty string → always truthy.
 func TestEvaluateFlowCondition_OptionalParam_NoOp(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 
@@ -1241,6 +1224,7 @@ func TestExecStepParallel_ErrorPropagates(t *testing.T) {
 // GHA shape: `run: parallel` + `steps:` parses into a FlowStep with
 // Type=parallel and the children translated.
 func TestLoadFlowsGHA_ParallelStep(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -1282,6 +1266,7 @@ jobs:
 // it inline so the agent's `body: { rows: ${{ steps.x.outputs.rows_json }} }`
 // produces a real array, not a string.
 func TestInterpolateJSONValues_DecodesJSONString(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1304,6 +1289,7 @@ func TestInterpolateJSONValues_DecodesJSONString(t *testing.T) {
 
 // JSON objects also decode (not just arrays).
 func TestInterpolateJSONValues_DecodesJSONObject(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1324,6 +1310,7 @@ func TestInterpolateJSONValues_DecodesJSONObject(t *testing.T) {
 
 // Non-JSON strings pass through untouched (no false-positive decoding).
 func TestInterpolateJSONValues_NonJSONStringPassthrough(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{
@@ -1343,6 +1330,7 @@ func TestInterpolateJSONValues_NonJSONStringPassthrough(t *testing.T) {
 // Pre-v2.5.9 `params:` at the step root (sibling to `query:` shorthand)
 // was silently dropped - only `with.params:` was honored.
 func TestLoadFlowsGHA_StepRootParamsWithShorthandQuery(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -1385,6 +1373,7 @@ jobs:
 // every CRUD call. An earlier app build wrote `scopes: ["*"]` and
 // got locked out of their own admin endpoints.
 func TestLoadRolesConfig_ListScopes_AcceptedAndJoined(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	appYAML := `roles:
   admin:
@@ -1414,6 +1403,7 @@ func TestLoadRolesConfig_ListScopes_AcceptedAndJoined(t *testing.T) {
 
 // Bare-string form continues to work for back-compat.
 func TestLoadRolesConfig_StringScopes_Unchanged(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	appYAML := `roles:
   admin:
@@ -1435,54 +1425,6 @@ func TestLoadRolesConfig_StringScopes_Unchanged(t *testing.T) {
 // flows_validator_test.go (platform build).
 
 // --- A10: auto-CRUD on tables without an `id` column ----------------
-
-// Pre-v2.5.12 applyAPIFilters always appended `ORDER BY id DESC`,
-// which 500'd for any table whose primary key isn't named `id` -
-// system_state (TEXT key PRIMARY KEY) was a real-world case. Now we
-// only emit ORDER BY id when the column actually exists, and accept
-// orderBy=col:dir to override.
-func TestApplyAPIFilters_NoIDColumn_NoCrash(t *testing.T) {
-	req, _ := http.NewRequest("GET", "/api/system_state?key=seed_customers_at", nil)
-	allowed := map[string]bool{"key": true, "value": true, "updated_at": true}
-	sql, args := applyAPIFilters("SELECT * FROM system_state", req, "system_state", allowed)
-	if strings.Contains(sql, "ORDER BY id") {
-		t.Errorf("must not emit ORDER BY id when table has no id column: %s", sql)
-	}
-	if !strings.Contains(sql, `WHERE "system_state"."key" = ?`) {
-		t.Errorf("where[key]= or key= filter should land in WHERE: %s", sql)
-	}
-	if len(args) != 1 || args[0] != "seed_customers_at" {
-		t.Errorf("args = %v, want [seed_customers_at]", args)
-	}
-}
-
-// `?where[col]=val` syntax (the documented form, what bm.js's useTable emits)
-// is now unwrapped to a plain column filter. Pre-fix the bracketed key
-// failed isValidColumnName + got silently dropped → full table scan.
-func TestApplyAPIFilters_WhereBracketSyntax(t *testing.T) {
-	req, _ := http.NewRequest("GET", "/api/things?where[status]=active&where[price__gte]=100", nil)
-	allowed := map[string]bool{"id": true, "status": true, "price": true}
-	sql, args := applyAPIFilters("SELECT * FROM things", req, "things", allowed)
-	if !strings.Contains(sql, `"things"."status" = ?`) {
-		t.Errorf("where[status] should produce status = ?: %s", sql)
-	}
-	if !strings.Contains(sql, `"things"."price" >= ?`) {
-		t.Errorf("where[price__gte] should produce price >= ?: %s", sql)
-	}
-	if len(args) != 2 {
-		t.Errorf("expected 2 args (status + price), got %d: %v", len(args), args)
-	}
-}
-
-// orderBy=col:dir shorthand (the bm.js-emitted form) is parsed.
-func TestApplyAPIFilters_OrderByShorthand(t *testing.T) {
-	req, _ := http.NewRequest("GET", "/api/things?orderBy=name:desc", nil)
-	allowed := map[string]bool{"id": true, "name": true}
-	sql, _ := applyAPIFilters("SELECT * FROM things", req, "things", allowed)
-	if !strings.Contains(sql, `ORDER BY "things"."name" DESC`) {
-		t.Errorf("orderBy=name:desc should produce ORDER BY name DESC: %s", sql)
-	}
-}
 
 // --- helper: replicate net/url escaping for the with.query test ------
 
@@ -1577,6 +1519,7 @@ groups:
 
 // ResolveGroupID returns a string value for a TEXT-keyed tenant table.
 func TestResolveGroupID_TextKey_ReturnsString(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE customers (id TEXT PRIMARY KEY, customer_email TEXT)`)
@@ -1596,6 +1539,7 @@ func TestResolveGroupID_TextKey_ReturnsString(t *testing.T) {
 
 // Session.HasGroup is true for non-empty / non-"0" GroupID, false otherwise.
 func TestSessionHasGroup(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		gid  string
 		want bool
@@ -1694,6 +1638,7 @@ func mustExec(t *testing.T, db *sql.DB, q string) {
 }
 
 func TestIsTruthyCondition(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		v    any
 		want bool
@@ -1721,6 +1666,7 @@ func TestIsTruthyCondition(t *testing.T) {
 }
 
 func TestIsTruthyConditionEmptyCollections(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		v    any
 		want bool
@@ -1742,6 +1688,7 @@ func TestIsTruthyConditionEmptyCollections(t *testing.T) {
 }
 
 func TestResolveBindExprOrFallback(t *testing.T) {
+	t.Parallel()
 	flat := map[string]any{"present": "hi", "blank": "", "emptyrows": []any{}}
 	cases := []struct {
 		expr, want string

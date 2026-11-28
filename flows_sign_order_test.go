@@ -12,6 +12,7 @@ import (
 )
 
 func TestGHAInlineSigningPreservesComputeOrder(t *testing.T) {
+	t.Parallel()
 	const bindings = `  ts: "1700000000"
   sig: "{{ params.secret | hmac_sha256:'{{ts}}.{{body}}' | hex }}"
 `

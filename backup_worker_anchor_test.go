@@ -106,6 +106,7 @@ func TestScheduledBackupSurvivesHotReloads(t *testing.T) {
 }
 
 func TestScheduledBackupDelay(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 	interval := 10 * time.Minute
 	cases := []struct {
@@ -174,6 +175,7 @@ func TestScheduledBackupDelay(t *testing.T) {
 // wait for the old worker). The second must see the first one's backup and
 // wait, not take another under the same timestamp name.
 func TestScheduledBackupTakenOncePerInterval(t *testing.T) {
+	t.Parallel()
 	app, _ := newTestApp(t)
 	t.Cleanup(app.Shutdown)
 	mustExec(t, app.DB, `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)`)

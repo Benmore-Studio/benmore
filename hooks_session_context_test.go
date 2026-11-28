@@ -15,6 +15,7 @@ import (
 // with no tenant could otherwise name one, and a stepped-in admin saw their
 // native tenant instead of the one they act as.
 func TestInjectSessionContextOwnsGroupID(t *testing.T) {
+	t.Parallel()
 	row := map[string]any{"user_group_id": "victim-tenant"}
 	injectSessionContext(row, &Session{UserID: 7, Email: "u@example.com", Role: "user"})
 	if v, ok := row["user_group_id"]; ok {
@@ -35,6 +36,7 @@ func TestInjectSessionContextOwnsGroupID(t *testing.T) {
 }
 
 func TestInjectSessionContextOwnsActAsAndAdminBypass(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		session      *Session

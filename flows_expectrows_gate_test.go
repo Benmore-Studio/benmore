@@ -118,6 +118,7 @@ func TestExpectRowsWriteGate(t *testing.T) {
 // A `run: sql` reference is a bound parameter at run time, so the write gate
 // classifies the statement with every reference replaced by `?`.
 func TestFlowSQLStaticText(t *testing.T) {
+	t.Parallel()
 	got := flowSQLStaticText("UPDATE t SET a = ${{ steps.returning.outputs.x | default:'a;b' }}, b = '{{ insert.id }}' WHERE id = :id")
 	if want := "UPDATE t SET a = ?, b = '?' WHERE id = :id"; got != want {
 		t.Fatalf("flowSQLStaticText = %q, want %q", got, want)

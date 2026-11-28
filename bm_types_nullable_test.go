@@ -14,6 +14,7 @@ import (
 // create/update take Partial<Row>, so they still accept omitting it or
 // sending null.
 func TestBMTypesNullableColumnsAreNullNotOptional(t *testing.T) {
+	t.Parallel()
 	app := &App{Tables: []Table{
 		{
 			Name: "events",

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPprofRefusesNonLoopbackAddresses(t *testing.T) {
+	t.Parallel()
 	for _, addr := range []string{":6060", "0.0.0.0:6060", "[::]:6060", "10.0.0.5:6060", "192.168.1.2:6060", "example.com:6060", "127.0.0.1", ""} {
 		if err := pprofAddrAllowed(addr); err == nil {
 			t.Errorf("%q accepted", addr)
@@ -37,6 +38,7 @@ func TestPprofRefusesNonLoopbackAddresses(t *testing.T) {
 }
 
 func TestPprofRequiresToken(t *testing.T) {
+	t.Parallel()
 	token := strings.Repeat("s", 32)
 	h := pprofHandler(token)
 	for name, auth := range map[string]string{

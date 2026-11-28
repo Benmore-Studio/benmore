@@ -20,6 +20,7 @@ import (
 // member's oldest tenant, and a script that "switched" to tenant B before
 // writing put its rows into tenant A, where A's members read them.
 func TestSwitchGroupRefusesCredentialsWithoutASessionRow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {
@@ -127,6 +128,7 @@ func itoaInt(n int64) string {
 // text. It now answers JSON - the new tenant on success, {"error"} on a
 // refusal - while a browser form post keeps the redirect.
 func TestSwitchGroupAnswersJSONToJSONClients(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

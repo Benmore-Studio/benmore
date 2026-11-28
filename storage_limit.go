@@ -67,7 +67,13 @@ var dbStorageFrozenLogged sync.Map
 // setDBStorageLimit registers the byte limit for one database file. limit <= 0
 // records that the database is explicitly unlimited.
 func setDBStorageLimit(dbPath string, limit int64) {
-	key := canonicalDBPath(dbPath)
+	setDBStorageLimitCanonical(canonicalDBPath(dbPath), limit)
+}
+
+// setDBStorageLimitCanonical is setDBStorageLimit for a caller that already
+// holds the registry key and must not have the path resolved for it (the
+// router, for a tenant's database: registerTenantStorageLimit).
+func setDBStorageLimitCanonical(key string, limit int64) {
 	if key == "" {
 		return
 	}

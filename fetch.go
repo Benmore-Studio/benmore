@@ -79,11 +79,6 @@ func fetchCacheStore(key string, data any, size int, ttl time.Duration) {
 	fetchCache.entries[key] = &cacheEntry{data: data, expiresAt: now.Add(ttl), size: size}
 }
 
-// ExpandFetchTags processes <fetch url="..." as="data" cache="1h"> tags.
-func ExpandFetchTags(content string, app *App, ctx *RenderContext) string {
-	return expandFetchTagsWithClient(content, app, ctx, fetchHTTPClient(3*time.Second))
-}
-
 func expandFetchTagsWithClient(content string, app *App, ctx *RenderContext, client *http.Client) string {
 	return fetchTagRe.ReplaceAllStringFunc(content, func(match string) string {
 		m := fetchTagRe.FindStringSubmatch(match)

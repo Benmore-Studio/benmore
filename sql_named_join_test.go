@@ -19,6 +19,7 @@ import (
 // table with no authorizer callback for it. If a later SQLite asks, this test
 // says so and the refusals can be reconsidered.
 func TestNamedJoinReadsATableWithoutAskingTheAuthorizer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {
@@ -76,6 +77,7 @@ func TestNamedJoinReadsATableWithoutAskingTheAuthorizer(t *testing.T) {
 }
 
 func TestSQLNamedJoinTouches(t *testing.T) {
+	t.Parallel()
 	framework := sqlNamesFrameworkTable
 	for statement, want := range map[string]string{
 		`SELECT code FROM _benmore_otp a FULL JOIN _benmore_otp b USING (code)`:                   "_benmore_otp",
@@ -116,6 +118,7 @@ func TestSQLNamedJoinTouches(t *testing.T) {
 // steps around nothing. One that starts to deny or record reads needs the check
 // (sql_named_join.go).
 func TestAuthorizersWithoutNamedJoinCheckProtectNoRead(t *testing.T) {
+	t.Parallel()
 	// The migration dry run (platform edition) answers with the migration
 	// scope and the storage ceiling, both listed here.
 	hipaa := &appSQLScope{hipaa: true}
@@ -143,6 +146,7 @@ func TestAuthorizersWithoutNamedJoinCheckProtectNoRead(t *testing.T) {
 // one fails here until it is decided whether authored SQL reaches it and
 // whether it protects reads.
 func TestEveryAuthorizerInstallIsReviewedForNamedJoins(t *testing.T) {
+	t.Parallel()
 	reviewed := map[string]bool{
 		"app_mcp_command_sql_functions.go": true, // records function calls of command SQL, never a read
 		"app_mcp_dispatch.go":              true, // fixed framework text

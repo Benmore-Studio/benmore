@@ -60,6 +60,7 @@ var pwaFrontConfig = map[string]string{
 }
 
 func TestStaticHTMLPageGetsPWAWiringWhenConfigured(t *testing.T) {
+	t.Parallel()
 	body := servePWAStaticPage(t, pwaStaticTestApp(t, pwaFrontConfig, pwaPlainPage))
 	head := body[:strings.Index(body, "</head>")]
 	for _, want := range []string{
@@ -89,6 +90,7 @@ func TestStaticHTMLPageGetsPWAWiringWhenConfigured(t *testing.T) {
 }
 
 func TestStaticHTMLPageKeepsItsOwnPWATags(t *testing.T) {
+	t.Parallel()
 	page := `<html><head><link rel="manifest" href="/static/app.webmanifest"><meta name="theme-color" content="#123456"></head><body></body></html>`
 	body := servePWAStaticPage(t, pwaStaticTestApp(t, pwaFrontConfig, page))
 	if strings.Count(body, `rel="manifest"`) != 1 || strings.Contains(body, `href="/manifest.json"`) {
@@ -109,6 +111,7 @@ func TestStaticHTMLPageKeepsItsOwnPWATags(t *testing.T) {
 }
 
 func TestPWARegistrationAndOfflineRoutes(t *testing.T) {
+	t.Parallel()
 	app := pwaStaticTestApp(t, pwaFrontConfig, pwaPlainPage)
 	mux := http.NewServeMux()
 	RegisterPWARoutes(mux, app)
@@ -171,6 +174,7 @@ func TestPWARegistrationAndOfflineRoutes(t *testing.T) {
 }
 
 func TestManifestIconTypeFromExtension(t *testing.T) {
+	t.Parallel()
 	type icon struct {
 		Src   string `json:"src"`
 		Sizes string `json:"sizes"`
@@ -205,6 +209,7 @@ func TestManifestIconTypeFromExtension(t *testing.T) {
 }
 
 func TestThemeColorFollowsPWAConfig(t *testing.T) {
+	t.Parallel()
 	themeMeta := regexp.MustCompile(`<meta name="theme-color" content="([^"]*)">`)
 	manifestTheme := func(app *App) string {
 		var m struct {
@@ -376,6 +381,7 @@ func swStep(t *testing.T, vm *goja.Runtime, js string) swResult {
 }
 
 func TestOfflineServiceWorkerServesPrecachedOfflinePage(t *testing.T) {
+	t.Parallel()
 	app := &App{Design: &DesignConfig{PWA: map[string]string{"offline": "true"}}, Pages: map[string]*Page{
 		"/pricing": {}, "/dashboard": {Auth: "required"},
 	}}
@@ -449,6 +455,7 @@ routes['/api/tasks'] = [200, {}, '[]'];`)
 }
 
 func TestServiceWorkerWithoutOfflineHandlesNoFetches(t *testing.T) {
+	t.Parallel()
 	vm := swVM(t, &App{Design: &DesignConfig{PWA: map[string]string{"name": "x"}}})
 	if r := swStep(t, vm, `navigate('/dashboard')`); !r.Out.Passthrough {
 		t.Fatalf("worker without offline answered a navigation: %+v", r.Out)

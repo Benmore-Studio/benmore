@@ -14,6 +14,7 @@ import (
 // bypass) + EffectiveGroupID (the acted-as tenant). Pre-consolidation the
 // per-site copies used IsAdmin + native group, an act-as escape.
 func TestRowScopeClause_ActAsAware(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Group:  &GroupConfig{Key: "org_id"},
 		Tables: []Table{{Name: "docs", Columns: []Column{{Name: "id"}, {Name: "org_id"}, {Name: "user_id"}}}},
@@ -65,6 +66,7 @@ func TestRowScopeClause_ActAsAware(t *testing.T) {
 }
 
 func TestRowScopeClause_DeleteMemberOf(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Tables: []Table{
 			{Name: "rooms", Columns: []Column{{Name: "id"}}},
@@ -92,6 +94,7 @@ func TestRowScopeClause_DeleteMemberOf(t *testing.T) {
 }
 
 func TestCrudScopesUseRowScopeClause(t *testing.T) {
+	t.Parallel()
 	// Follow the CRUD source family so splitting a handler into its own file
 	// cannot remove it from this security guard.
 	files, err := filepath.Glob("crud*.go")
@@ -127,7 +130,6 @@ func TestCrudScopesUseRowScopeClause(t *testing.T) {
 		"handleBatchUpdate": "applyCanonicalUpdateTx(",
 		"handleBatchDelete": "txDeleteRow(",
 		"txDelete":          "txDeleteRow(",
-		"txUpdate":          "txUpdateMode(",
 		"txAuthorizedRow":   "txAuthorizedRowMode(",
 	} {
 		block := functionBlock(t, src, name)
@@ -202,7 +204,7 @@ func TestCrudScopesUseRowScopeClause(t *testing.T) {
 			t.Fatalf("restore must retain the pre-mutation authorization gate %s", gate)
 		}
 	}
-	if !strings.Contains(functionBlock(t, src, "txUpdate"), "expectedUpdatedAt, false)") || !strings.Contains(functionBlock(t, src, "txAuthorizedRow"), "session, action, false)") {
+	if !strings.Contains(functionBlock(t, src, "txAuthorizedRow"), "session, action, false)") {
 		t.Fatal("ordinary mutation/read wrappers must keep deleted-row restoration disabled")
 	}
 	restore := functionBlock(t, src, "handleRestore")

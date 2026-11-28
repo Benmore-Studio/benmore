@@ -168,6 +168,7 @@ func TestAdminPanelWritesNoVirtualOrShadowTable(t *testing.T) {
 
 // When the engine cannot be asked what a table is, the panel does not write it.
 func TestAdminPanelReadOnlyKindFailsClosedWithoutTheTableList(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

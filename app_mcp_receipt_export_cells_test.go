@@ -11,6 +11,7 @@ import (
 
 // Each kind of result value gets the cell artifact.create would give it.
 func TestAppMCPReceiptCellTypesValuesLikeArtifactCreate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		value        any

@@ -115,6 +115,7 @@ func TestAppMCPReadFlowBindsCanonicalIdentityAndPreservesSQLID(t *testing.T) {
 }
 
 func TestAppMCPReadFlowPolicyRejectsEffectsEverywhere(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		steps []FlowStep
@@ -184,6 +185,7 @@ func TestAppMCPReadFlowRevocationRoleAndSourceDrift(t *testing.T) {
 }
 
 func TestAppMCPComputeArgsRejectImpreciseNumbers(t *testing.T) {
+	t.Parallel()
 	for _, value := range []any{json.Number("9007199254740993"), int64(9007199254740993), []map[string]any{{"id": int64(9007199254740993)}}} {
 		if got, err := appMCPComputeArgs(value); err == nil {
 			t.Errorf("imprecise compute number accepted: %#v", got)
@@ -361,6 +363,7 @@ func TestAppMCPReadFlowIPRateLimitIsPerConnectedUser(t *testing.T) {
 }
 
 func TestAppMCPReadFlowRejectsParallel(t *testing.T) {
+	t.Parallel()
 	flow := &Flow{Trigger: FlowTrigger{Type: "http"}, Steps: []FlowStep{{Type: "parallel", Steps: []FlowStep{{Type: "set"}}}}}
 	if err := appMCPReadFlowPolicy(flow); err == nil {
 		t.Fatal("parallel shared-context execution accepted")

@@ -473,6 +473,7 @@ func TestRotateAppEncryptionRowsTxNativeFamiliesAndRollback(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxPrevalidatesEveryFamily(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	appEncryptionRotationMustExec(t, fixture.db, "UPDATE _benmore_webhooks SET secret='enc:v3:unknown'")
 	corrupt := appEncryptionRotationSnapshot(t, fixture.db)
@@ -502,6 +503,7 @@ func TestRotateAppEncryptionRowsTxPrevalidatesEveryFamily(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxPrevalidatesFinalTOTPFamily(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	badCipher := "enc:v3:synthetic-bad-cipher"
 	appEncryptionRotationMustExec(t, fixture.db, "UPDATE main._benmore_users SET totp_secret=? WHERE id=6", badCipher)
@@ -531,6 +533,7 @@ func TestRotateAppEncryptionRowsTxPrevalidatesFinalTOTPFamily(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxRejectsWrongAADAndInputs(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	baseline := appEncryptionRotationSnapshot(t, fixture.db)
 	wtx, err := fixture.db.BeginTx(context.Background(), nil)
@@ -646,6 +649,7 @@ func TestRotateAppEncryptionRowsTxRejectsWrongAADAndInputs(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxCASFaultAndCancellation(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -733,6 +737,7 @@ func TestRotateAppEncryptionRowsTxCASFaultAndCancellation(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxRollsBackPriorWritesAfterLateSQLFailure(t *testing.T) {
+	t.Parallel()
 	db, _ := appEncryptionRotationTestDB(t)
 	appEncryptionRotationMustExec(t, db, `CREATE TABLE _benmore_oauth_tokens(id INTEGER PRIMARY KEY,access_token TEXT,refresh_token TEXT)`)
 	appEncryptionRotationMustExec(t, db, `CREATE TABLE _benmore_webhooks(id INTEGER PRIMARY KEY,secret TEXT CHECK(secret NOT LIKE 'enc:v2:%'))`)
@@ -774,6 +779,7 @@ func TestRotateAppEncryptionRowsTxRollsBackPriorWritesAfterLateSQLFailure(t *tes
 }
 
 func TestAppEncryptionRotationWriterCancellationAfterWrite(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	before := appEncryptionRotationSnapshot(t, fixture.db)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -814,6 +820,7 @@ func TestAppEncryptionRotationWriterCancellationAfterWrite(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxTriggerAndIsolationRefusal(t *testing.T) {
+	t.Parallel()
 	fixture := appEncryptionRotationFullFixture(t)
 	before := appEncryptionRotationSnapshot(t, fixture.db)
 	appEncryptionRotationMustExec(t, fixture.db, "CREATE TABLE observer_effects(row_id INTEGER NOT NULL)")
@@ -983,6 +990,7 @@ func assertRotationIsolationCleanupBaseline(t *testing.T, fixture appEncryptionR
 }
 
 func TestRotateAppEncryptionRowsTxRefusesBlindIndexForeignKeys(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, schema string
 		fkOnParent   bool
@@ -1067,6 +1075,7 @@ func TestRotateAppEncryptionRowsTxRefusesBlindIndexForeignKeys(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxUsesExactBinaryCAS(t *testing.T) {
+	t.Parallel()
 	oldKey, newKey := bytesKey(0x14), bytesKey(0x38)
 	makeDB := func(t *testing.T, collation string) (*sql.DB, appEncryptionRotationCell) {
 		db, _ := appEncryptionRotationTestDB(t)
@@ -1235,6 +1244,7 @@ func TestRotateAppEncryptionRowsTxUsesExactBinaryCAS(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxRejectsUnsupportedSchema(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, ddl string
 		config    *EncryptedFieldConfig
@@ -1280,6 +1290,7 @@ func TestRotateAppEncryptionRowsTxRejectsUnsupportedSchema(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxRefusesBlindIndexPrimaryKey(t *testing.T) {
+	t.Parallel()
 	db, _ := appEncryptionRotationTestDB(t)
 	appEncryptionRotationMustExec(t, db, `CREATE TABLE accounts(id INTEGER,email TEXT,email_blind TEXT PRIMARY KEY)`)
 	oldKey, newKey := bytesKey(0x18), bytesKey(0x91)
@@ -1313,6 +1324,7 @@ func TestRotateAppEncryptionRowsTxRefusesBlindIndexPrimaryKey(t *testing.T) {
 }
 
 func TestRotateAppEncryptionRowsTxRejectsUnsupportedRuntimeStorage(t *testing.T) {
+	t.Parallel()
 	oldKey, newKey := bytesKey(0x15), bytesKey(0x39)
 	cases := []struct {
 		name, ddl, insert string
@@ -1378,6 +1390,7 @@ func TestRotateAppEncryptionRowsTxRejectsUnsupportedRuntimeStorage(t *testing.T)
 }
 
 func TestRotateAppEncryptionRowsTxRejectsIncompatibleTypesAndRowIDs(t *testing.T) {
+	t.Parallel()
 	types := []struct {
 		name, ddl, insert, table string
 		config                   *EncryptedFieldConfig
@@ -1455,6 +1468,7 @@ func TestRotateAppEncryptionRowsTxRejectsIncompatibleTypesAndRowIDs(t *testing.T
 }
 
 func TestRotateAppEncryptionRowsTxAllowsUnrelatedImplicitForeignKey(t *testing.T) {
+	t.Parallel()
 	db, _ := appEncryptionRotationTestDB(t)
 	appEncryptionRotationMustExec(t, db, `CREATE TABLE accounts(id INTEGER PRIMARY KEY,secret TEXT)`)
 	appEncryptionRotationMustExec(t, db, `CREATE TABLE parent(id INTEGER PRIMARY KEY)`)
@@ -1479,6 +1493,7 @@ func TestRotateAppEncryptionRowsTxAllowsUnrelatedImplicitForeignKey(t *testing.T
 }
 
 func TestRotateAppEncryptionRowsTxPreservesRealPlaintextBlindScalar(t *testing.T) {
+	t.Parallel()
 	db, _ := appEncryptionRotationTestDB(t)
 	appEncryptionRotationMustExec(t, db, "CREATE TABLE accounts(id INTEGER PRIMARY KEY,amount REAL,amount_blind TEXT)")
 	oldKey, newKey := bytesKey(0x1a), bytesKey(0x3e)

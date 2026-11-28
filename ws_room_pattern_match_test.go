@@ -32,6 +32,7 @@ func legacyMatchWSRoomPattern(pattern, room string) (val string, ok bool) {
 // Every pattern that was usable before (a literal name, or one ':' and no
 // '*') matches exactly the rooms it matched, with the same join value.
 func TestExistingWSRoomPatternsMatchUnchanged(t *testing.T) {
+	t.Parallel()
 	patterns := []string{
 		"lobby", "vip", "room-:id", "room-:room_id", "squad-room-:id", "project-:id-chat", "chat/:slug/feed",
 		":id", ":id-notes", "room-:", "chat:", "a.b_c-:x.y", "ROOM-:Id", "room-:id-", "x:y",

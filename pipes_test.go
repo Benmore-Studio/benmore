@@ -17,6 +17,7 @@ import (
 // stringifyForPipe now JSON-encodes complex types so `default` and
 // every other string-handling pipe sees a valid JSON shape.
 func TestStringifyForPipe_SlicePreservesJSON(t *testing.T) {
+	t.Parallel()
 	value := []map[string]any{
 		{"id": 1, "title": "foo"},
 		{"id": 2, "title": "bar"},
@@ -31,6 +32,7 @@ func TestStringifyForPipe_SlicePreservesJSON(t *testing.T) {
 }
 
 func TestStringifyForPipe_MapPreservesJSON(t *testing.T) {
+	t.Parallel()
 	value := map[string]any{"id": 7, "name": "alice"}
 	got := stringifyForPipe(value)
 	want := `{"id":7,"name":"alice"}`
@@ -40,6 +42,7 @@ func TestStringifyForPipe_MapPreservesJSON(t *testing.T) {
 }
 
 func TestStringifyForPipe_Scalars(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   any
 		want string
@@ -61,6 +64,7 @@ func TestStringifyForPipe_Scalars(t *testing.T) {
 // End-to-end through ApplyPipe - `| default:'[]'` against a non-empty
 // slice should return the JSON shape, not Go's `%v` formatter.
 func TestApplyPipe_DefaultPreservesJSONForSlice(t *testing.T) {
+	t.Parallel()
 	hits := []map[string]any{{"id": 1, "title": "foo"}}
 	got := ApplyPipe(hits, "default:'[]'")
 	if !strings.HasPrefix(got, "[") || !strings.HasSuffix(got, "]") {
@@ -75,6 +79,7 @@ func TestApplyPipe_DefaultPreservesJSONForSlice(t *testing.T) {
 
 // Default on the empty/missing case still uses the literal arg.
 func TestApplyPipe_DefaultUsesArgWhenEmpty(t *testing.T) {
+	t.Parallel()
 	got := ApplyPipe("", "default:'fallback'")
 	if got != "fallback" {
 		t.Errorf("default on empty: got %q, want fallback", got)
@@ -87,6 +92,7 @@ func TestApplyPipe_DefaultUsesArgWhenEmpty(t *testing.T) {
 
 // count/length still uses the type switch and works on slices.
 func TestApplyPipe_LengthOnSlice(t *testing.T) {
+	t.Parallel()
 	got := ApplyPipe([]any{1, 2, 3}, "length")
 	if got != "3" {
 		t.Errorf("length on slice: got %q, want 3", got)

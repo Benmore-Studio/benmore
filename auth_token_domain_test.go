@@ -13,6 +13,7 @@ import (
 // or an account outside the gate keeps API access after interactive login is
 // closed to it.
 func TestTokenAuthEnforcesEmailGate(t *testing.T) {
+	t.Parallel()
 	app, _, call := tokenAuthFixture(t, "outsider@elsewhere.example", fixturePassword, "192.0.2.42")
 	mustExec(t, app.DB, "INSERT INTO _benmore_users (username, email, password_hash, verified) SELECT 'insider', 'insider@corp.example', password_hash, 1 FROM _benmore_users WHERE email = 'outsider@elsewhere.example'")
 	app.Design = &DesignConfig{Auth: map[string]string{"domain": "corp.example"}}

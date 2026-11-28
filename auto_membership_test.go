@@ -10,6 +10,7 @@ import (
 // Defaults: parent → <parent>_members, FK → <parent_singular>_id,
 // user_field → user_id, members → all_users.
 func TestFillMembershipDefaults(t *testing.T) {
+	t.Parallel()
 	got := fillMembershipDefaults("channels", AutoMembershipConfig{})
 	if got.Table != "channels_members" {
 		t.Errorf("table default: got %q want channels_members", got.Table)
@@ -27,6 +28,7 @@ func TestFillMembershipDefaults(t *testing.T) {
 
 // Singular table names fall back to <name>_id.
 func TestFillMembershipDefaults_NonPluralizedTable(t *testing.T) {
+	t.Parallel()
 	got := fillMembershipDefaults("workspace", AutoMembershipConfig{})
 	if got.Parent != "workspace_id" {
 		t.Errorf("parent on singular: got %q want workspace_id", got.Parent)
@@ -35,6 +37,7 @@ func TestFillMembershipDefaults_NonPluralizedTable(t *testing.T) {
 
 // Explicit values override the defaults.
 func TestFillMembershipDefaults_ExplicitWins(t *testing.T) {
+	t.Parallel()
 	cfg := AutoMembershipConfig{
 		Table:     "rooms_with_people_in_them",
 		Parent:    "the_room_id",
@@ -52,6 +55,7 @@ func TestFillMembershipDefaults_ExplicitWins(t *testing.T) {
 
 // Synthesized SQL hits the right shapes for the common case.
 func TestBuildAutoMembershipHook_DefaultShape(t *testing.T) {
+	t.Parallel()
 	h := buildAutoMembershipHook("channels", AutoMembershipConfig{})
 	if h.SQL == "" {
 		t.Fatal("empty SQL - config rejected unexpectedly")
@@ -72,6 +76,7 @@ func TestBuildAutoMembershipHook_DefaultShape(t *testing.T) {
 
 // Custom members WHERE fragment lands in the SQL.
 func TestBuildAutoMembershipHook_CustomMembers(t *testing.T) {
+	t.Parallel()
 	h := buildAutoMembershipHook("channels", AutoMembershipConfig{
 		Members: "role = 'employee' AND verified = 1",
 	})
@@ -83,6 +88,7 @@ func TestBuildAutoMembershipHook_CustomMembers(t *testing.T) {
 // synthesizeAutoMembershipHooks is idempotent - calling it twice
 // (e.g. across hot-reloads) doesn't accumulate duplicate hooks.
 func TestSynthesizeAutoMembershipHooks_Idempotent(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Design: &DesignConfig{
 			AutoMemberships: map[string]AutoMembershipConfig{

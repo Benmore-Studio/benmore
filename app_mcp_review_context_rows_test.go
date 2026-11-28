@@ -36,6 +36,7 @@ func reviewRowHTML(t *testing.T, tool *AppMCPTool, schema *AppMCPSchema, preview
 // An approval that changes only status shows the expense as context, not as
 // "(empty) -> Hotel Boston": no before was read for it, so none is shown.
 func TestAppMCPReviewPageShowsContextRowsWithoutBefore(t *testing.T) {
+	t.Parallel()
 	schema := &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{
 		"expense": {Type: "string"}, "amount": {Type: "string"}, "old_status": {Type: "string"}, "new_status": {Type: "string"},
 	}}
@@ -66,6 +67,7 @@ func TestAppMCPReviewPageShowsContextRowsWithoutBefore(t *testing.T) {
 // A change whose before the prepare step read as empty is still a before/after
 // row: the Before column appears and says "(empty)".
 func TestAppMCPReviewPageShowsEmptyBeforeOfARealChange(t *testing.T) {
+	t.Parallel()
 	schema := &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{"old_note": {Type: "string"}, "new_note": {Type: "string"}}}
 	tool := &AppMCPTool{ReviewChanges: []AppMCPReviewPair{{Before: "old_note", After: "new_note", Label: "Note"}}}
 	out, rows := reviewRowHTML(t, tool, schema, map[string]any{"old_note": "", "new_note": "Paid in cash"})

@@ -43,6 +43,7 @@ func loadMCPAppsVendor(t *testing.T) mcpAppsVendor {
 // sha256, and every recorded file must exist: tampering or a partial refresh
 // fails CI.
 func TestMCPAppsBundleVendorIntegrity(t *testing.T) {
+	t.Parallel()
 	v := loadMCPAppsVendor(t)
 	if v.Package != "@modelcontextprotocol/ext-apps" || v.Version != "2.0.3" || v.Artifact != mcpAppsBundleName {
 		t.Fatalf("unexpected VENDOR.json identity: %+v", v)
@@ -86,6 +87,7 @@ func TestMCPAppsBundleVendorIntegrity(t *testing.T) {
 // The bundle must stay free of string-to-code evaluation, except the allowlisted
 // zod capability probe whose count and justification VENDOR.json records.
 func TestMCPAppsBundleNoDynamicCode(t *testing.T) {
+	t.Parallel()
 	v := loadMCPAppsVendor(t)
 	b, _ := mcpAppsBundle()
 	allowed := map[string]int{}

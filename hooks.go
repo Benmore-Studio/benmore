@@ -782,11 +782,6 @@ func webhookDeliveryError(err error, commandEffect bool) error {
 	return err
 }
 
-func executeHook(app *App, hook Hook, table string, row map[string]any) {
-	// Best effort, as before: failures are logged, never retried.
-	_ = executeHookResult(app, hook, table, row)
-}
-
 // executeHookResult runs one hook and reports the first action that did not
 // complete. A connector-command effect job turns that into a failed (not
 // retried, not "delivered") effect; every other caller keeps the historic
@@ -991,19 +986,6 @@ func interpolateRow(template string, row map[string]any, appDir string) string {
 	return interpolateRowWithEnv(template, row, nil, appDir)
 }
 
-func interpolateRowForApp(template string, row map[string]any, app *App) string {
-	if app == nil {
-		return interpolateRowWithEnv(template, row, map[string]string{}, "")
-	}
-	app.mu.RLock()
-	env := app.environment
-	app.mu.RUnlock()
-	if env != nil {
-		return interpolateRowWithEnv(template, row, env, "")
-	}
-	return interpolateRowWithEnv(template, row, nil, app.Dir)
-}
-
 func interpolateRowWithEnv(template string, row map[string]any, env map[string]string, appDir string) string {
 	if !strings.Contains(template, "{{") {
 		return template
@@ -1045,22 +1027,6 @@ func hookSQLInterpolationRow(row map[string]any, commandName string) map[string]
 	}
 	sqlRow["_mcp_command_name"] = commandName
 	return sqlRow
-}
-
-// interpolateRowSafe replaces {{key}} AND :name with ? placeholders and
-// collects args. Processes left-to-right to maintain correct arg ordering.
-//
-// Pre-v2.5.9 only `{{key}}` was substituted, so hook SQL using the
-// standard SQL `:name` placeholder syntax (matching what every other
-// flow SQL step uses) passed `:name` through to SQLite unbound - which
-// bound to NULL and silently made `WHERE id = :id` match zero rows.
-// An earlier app build diagnosed this as "hooks can't write protected
-// fields" because the UPDATE returned success-with-zero-rows-affected.
-// Now hooks accept either syntax; one consistent surface across SQL
-// steps + hooks.
-func interpolateRowSafe(template string, row map[string]any, appDir string) (string, []any) {
-	result := interpolateEnvValues(template, AppEnvSnapshot(appDir))
-	return interpolateRowSafeValues(result, row)
 }
 
 func interpolateRowSafeForApp(template string, row map[string]any, app *App) (string, []any) {
@@ -1184,8 +1150,3 @@ func coerceNumericBind(v any) any {
 
 func isLetter(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 func isDigit(b byte) bool  { return b >= '0' && b <= '9' }
-
-func jsonString(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
-}

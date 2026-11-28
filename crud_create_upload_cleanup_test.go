@@ -94,6 +94,7 @@ func TestRefusedMultipartCreateRemovesStoredFiles(t *testing.T) {
 // which the broker now deletes; another prefix, a private-looking path off
 // uploads/private, and any non-canonical spelling are refused before S3.
 func TestPresignBrokerDeletesOwnPublicUploads(t *testing.T) {
+	t.Parallel()
 	var gotPaths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {

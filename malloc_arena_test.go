@@ -15,6 +15,7 @@ import (
 // a value in GLIBC_TUNABLES. glibc ignores empty values, so they are no
 // choice and the cap applies.
 func TestMallocArenaEnvironmentDecides(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		arenaMax, tunables string
 		want               bool
@@ -42,6 +43,7 @@ func TestMallocArenaEnvironmentDecides(t *testing.T) {
 // capped the arenas unless this process's environment chose, and off glibc it
 // called nothing.
 func TestMallocArenaCapAppliedAtLoad(t *testing.T) {
+	t.Parallel()
 	state, late := mallocArenaStatus()
 	if late {
 		t.Fatalf("the cap was applied during package initialization (state %s): the C constructor did not run", state)
@@ -65,6 +67,7 @@ func TestMallocArenaCapAppliedAtLoad(t *testing.T) {
 }
 
 func TestMallocArenaLogLine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		state              mallocArenaState
 		late               bool
@@ -129,6 +132,7 @@ func parseMallocInfo(report string) (mallocInfoSummary, error) {
 
 // A malloc_info report as glibc 2.35 writes it, two arenas.
 func TestParseMallocInfo(t *testing.T) {
+	t.Parallel()
 	report := `<malloc version="1">
 <heap nr="0">
 <sizes>

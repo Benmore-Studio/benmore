@@ -162,10 +162,6 @@ func appMCPOAuthConsentSubject(session *Session, binding *appMCPOAuthBinding, no
 	value, _ := json.Marshal([]string{appOAuthSubject(session), binding.Grant.App, binding.Grant.Epoch, binding.Grant.Tenant, nonce, binding.SessionHash})
 	return "connector-consent:" + hashBytesSHA256(value)
 }
-func storeAppMCPOAuthAuthorization(app *App, raw, kind string, binding *appMCPOAuthBinding, expiry int64) error {
-	return storeAppMCPOAuthAuthorizationFor(context.Background(), app, raw, kind, binding, expiry, time.Now())
-}
-
 func storeAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind string, binding *appMCPOAuthBinding, expiry int64, now time.Time) error {
 	key, err := appMCPCredentialHash(raw, kind)
 	if err != nil {
@@ -183,10 +179,6 @@ func storeAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind s
 	_, err = app.DB.ExecContext(ctx, "INSERT INTO main._benmore_mcp_authorizations(key_hash,kind,user_id,app,payload,expires_at) VALUES(?,?,?,?,?,?)", key, kind, binding.Grant.UserID, binding.Grant.App, string(payload), expiry)
 	return err
 }
-func readAppMCPOAuthAuthorization(app *App, raw, kind string, now time.Time) (*appMCPOAuthBinding, string, error) {
-	return readAppMCPOAuthAuthorizationFor(context.Background(), app, raw, kind, now)
-}
-
 func readAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind string, now time.Time) (*appMCPOAuthBinding, string, error) {
 	key, err := appMCPCredentialHash(raw, kind)
 	if err != nil {
@@ -209,12 +201,6 @@ func readAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind st
 		return nil, "", errAppMCPGrantDenied
 	}
 	return &binding, payload, nil
-}
-
-// One conditional write claims the immutable payload, even on deferred WAL.
-// There is no open transaction while account/role helpers or grant minting run.
-func claimAppMCPOAuthAuthorization(app *App, raw, kind, payload string, now time.Time) error {
-	return claimAppMCPOAuthAuthorizationFor(context.Background(), app, raw, kind, payload, now)
 }
 
 func claimAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind, payload string, now time.Time) error {
@@ -278,10 +264,6 @@ func prepareAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Sessio
 	}
 	return &appMCPOAuthConsent{Nonce: nonce, Token: token, Tenant: tenant, Params: p, AutoApprove: offerNames}, nil
 }
-func consumeAppMCPOAuthConsent(app *App, session *Session, values url.Values, resource, tenant, nonce, token string, now time.Time) (*appMCPOAuthBinding, error) {
-	return consumeAppMCPOAuthConsentFor(context.Background(), app, session, values, resource, tenant, nonce, token, now)
-}
-
 func consumeAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Session, values url.Values, resource, tenant, nonce, token string, now time.Time) (*appMCPOAuthBinding, error) {
 	session = appMCPDirectOAuthSessionFor(ctx, app, session)
 	if session == nil {

@@ -188,6 +188,7 @@ access:
 }
 
 func TestWorkflowConfiguredRoleResolutionAndPage(t *testing.T) {
+	t.Parallel()
 	app, _, cleanup := newWorkflowTenantApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "ALTER TABLE members ADD COLUMN member_role TEXT")

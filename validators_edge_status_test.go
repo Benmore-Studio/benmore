@@ -10,6 +10,7 @@ import (
 )
 
 func TestEdgeReplacedStatusWarnings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "flows"), 0o755); err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ jobs:
 // `${{ params.code == 418 && 202 || 502 }}`) lost its body the same way;
 // neither was warned (round 2026-11-05 logic finding 7).
 func TestEdgeReplacedStatusWarnsOn52xAndStatusExpressions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "flows"), 0o755); err != nil {
 		t.Fatal(err)

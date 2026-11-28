@@ -48,6 +48,7 @@ func writeSidecarFixture(t *testing.T) string {
 }
 
 func TestIsMetadataSidecar(t *testing.T) {
+	t.Parallel()
 	yes := []string{"._index.html", "partials/._nav.html", "static/._llms.txt", ".DS_Store", "Thumbs.db", "desktop.ini", "a/b/.ds_store"}
 	no := []string{"index.html", "_platform.html", ".gitignore", "_.html", "static/app.js", "partials/nav.html", "under_score.html"}
 	for _, name := range yes {
@@ -63,6 +64,7 @@ func TestIsMetadataSidecar(t *testing.T) {
 }
 
 func TestLoadPagesSkipsMetadataSidecars(t *testing.T) {
+	t.Parallel()
 	dir := writeSidecarFixture(t)
 	pages, partials, err := LoadPages(dir)
 	if err != nil {
@@ -103,6 +105,7 @@ func TestLoadPagesSkipsMetadataSidecars(t *testing.T) {
 }
 
 func TestStaticRoutingRefusesMetadataSidecars(t *testing.T) {
+	t.Parallel()
 	dir := writeSidecarFixture(t)
 	app := &App{Dir: dir}
 

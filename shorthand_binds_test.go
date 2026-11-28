@@ -16,6 +16,7 @@ func shorthandPage(attrs string) *Page {
 // Template values in a shorthand where= are bound as ? arguments: they select
 // rows as data and never change the query's predicate.
 func TestShorthandWhereBindsTemplateValues(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'row-one'), (2, 'row-two')`)
 	cases := []struct {
@@ -47,6 +48,7 @@ func TestShorthandWhereBindsTemplateValues(t *testing.T) {
 
 // :current_user in where= binds the session user in statement order.
 func TestShorthandWhereCurrentUser(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'row-one'), (2, 'row-two')`)
 	page := shorthandPage(`where="user_id = :current_user AND id >= {{param_min}}"`)
@@ -61,6 +63,7 @@ func TestShorthandWhereCurrentUser(t *testing.T) {
 
 // Identifiers the builder writes into SQL must be real columns.
 func TestShorthandRejectsUnknownIdentifiers(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'row-one')`)
 	for name, page := range map[string]*Page{
@@ -77,6 +80,7 @@ func TestShorthandRejectsUnknownIdentifiers(t *testing.T) {
 }
 
 func TestBindTemplateSQLShapes(t *testing.T) {
+	t.Parallel()
 	data := map[string]any{"a": "x", "empty": ""}
 	cases := []struct {
 		in, want string

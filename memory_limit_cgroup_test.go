@@ -73,6 +73,7 @@ func setTestMemoryHigh(t *testing.T, root, high, max string) {
 }
 
 func TestGoMemoryLimitForIsThePercentage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in      int64
 		percent int
@@ -94,6 +95,7 @@ func TestGoMemoryLimitForIsThePercentage(t *testing.T) {
 
 // BENMORE_GO_MEMORY_LIMIT_PERCENT: 50 to 95, else a warning and 90.
 func TestGoMemoryLimitPercentFromTheEnvironment(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		value string
 		want  int
@@ -116,6 +118,7 @@ func TestGoMemoryLimitPercentFromTheEnvironment(t *testing.T) {
 // A prod unit (BENMORE_GO_MEMORY_LIMIT_PERCENT=70 under MemoryHigh=512M) gets
 // 358.4 MiB, and the template's GOMEMLIMIT=358MiB draws no warning.
 func TestGoMemoryLimitProdUnitIsSeventyPercent(t *testing.T) {
+	t.Parallel()
 	l, fake, _ := newTestGoMemoryLimiterWith(t, goMemoryPolicy{percent: 70, platformOwned: true}, 358*mebibyte, "536870912", "805306368")
 	l.check()
 	if want := goMemoryLimitFor(512*mebibyte, 70); fake.limit != want {
@@ -252,6 +255,7 @@ func TestGoMemoryLimitFollowsMemoryHighOverAStaleGOMEMLIMIT(t *testing.T) {
 }
 
 func TestGoMemoryLimitWarnsAboutAGOMEMLIMITAboveTheCgroup(t *testing.T) {
+	t.Parallel()
 	l, fake, _ := newTestGoMemoryLimiter(t, 2750*mebibyte, "536870912", "805306368")
 	l.check()
 	if want := goMemoryLimitFor(512*mebibyte, 90); fake.limit != want {
@@ -271,6 +275,7 @@ func TestGoMemoryLimitWarnsAboutAGOMEMLIMITAboveTheCgroup(t *testing.T) {
 }
 
 func TestGoMemoryLimitNoWarningWithinTolerance(t *testing.T) {
+	t.Parallel()
 	// The dev template: 85MiB under MemoryHigh=96M (derived 86.4 MiB).
 	l, fake, _ := newTestGoMemoryLimiter(t, 85*mebibyte, "100663296", "134217728")
 	l.check()
@@ -286,6 +291,7 @@ func TestGoMemoryLimitNoWarningWithinTolerance(t *testing.T) {
 }
 
 func TestGoMemoryLimitNoOpWithoutACgroupLimit(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, root string){
 		"no /proc/self/cgroup": func(*testing.T, string) {},
 		"cgroup v1 only": func(t *testing.T, root string) {
@@ -321,6 +327,7 @@ func TestGoMemoryLimitNoOpWithoutACgroupLimit(t *testing.T) {
 // A cgroup file that cannot be read keeps the limit in force; it does not
 // drop the process back to its starting limit until the next read.
 func TestGoMemoryLimitKeepsItsLimitWhenTheCgroupIsUnreadable(t *testing.T) {
+	t.Parallel()
 	l, fake, root := newTestGoMemoryLimiter(t, 0, "402653184", "536870912")
 	l.check()
 	applied := fake.limit

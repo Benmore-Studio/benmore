@@ -14,6 +14,7 @@ import (
 // Translations belong to their own app: loading one app must not leave its
 // strings visible to a later app that ships none.
 func TestI18nIsPerApp(t *testing.T) {
+	t.Parallel()
 	withStrings := &App{I18n: &I18n{DefaultLang: "en", Translations: map[string]map[string]string{
 		"en": {"greeting": "Hello there"},
 	}}}

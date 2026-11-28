@@ -615,11 +615,18 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			// Liveness check: the group_id must show up at least once
 			// in the configured groups.table (under the configured
 			// group key). Avoids stepping into a nonexistent tenant.
+			// "No such tenant" is a read that completed and found no row. A
+			// read that failed says nothing about the tenant: the admin is
+			// told the step-in could not be checked (as _switch_group
+			// answers), and nothing is written.
 			var exists int
-			app.DB.QueryRow(
+			if err := app.DB.QueryRowContext(r.Context(),
 				"SELECT 1 FROM "+quoteIdent(app.Group.Table)+" WHERE "+quoteColumn(app.Group.Table, app.Group.Key)+" = ? LIMIT 1",
 				target,
-			).Scan(&exists)
+			).Scan(&exists); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				serverErrorJSON(w, r, app, "act_as", err, "failed to set act_as")
+				return
+			}
 			if exists != 1 {
 				httpJSON(w, http.StatusNotFound, map[string]any{"error": "no tenant with that group_id"})
 				return

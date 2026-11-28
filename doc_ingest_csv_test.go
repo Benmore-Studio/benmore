@@ -32,6 +32,7 @@ func TestIngestCSVWideRecordRefusedBeforeAllocation(t *testing.T) {
 }
 
 func TestIngestCSVWidestRecordMatchesReader(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want int

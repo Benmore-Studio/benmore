@@ -212,6 +212,7 @@ func TestReadAuditNamesTheImpersonatingAdmin(t *testing.T) {
 // were: rows from before keep reading 0 and the empty string, new rows carry the admin, and
 // no existing row can be changed.
 func TestReadAuditImpersonatorColumnsKeepAppendOnlyTriggers(t *testing.T) {
+	t.Parallel()
 	db := appendOnlyAuditTestDB(t) // the table as an older runtime made it, triggers installed
 	mustExec(t, db, `INSERT INTO _benmore_read_audit (table_name, row_id, query_type, user_id, user_email) VALUES ('notes', '1', 'read', 7, 'old@example.com')`)
 	for pass := 0; pass < 2; pass++ { // the second start changes nothing

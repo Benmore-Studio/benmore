@@ -113,6 +113,7 @@ func TestUnappliedSchemaChangesAreNamed(t *testing.T) {
 // A database without a recorded schema gets every table created from the new
 // source, so nothing is left unapplied.
 func TestUnappliedSchemaChangesNeedARecordedSchema(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

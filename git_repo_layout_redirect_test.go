@@ -16,6 +16,7 @@ import (
 // tenant read another tenant's history through its own dashboard, or commit
 // into it, while the config audit reads a clean config.
 func TestGitRepoLayoutCannotRedirectToAnotherRepo(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	must := func(err error) {
 		t.Helper()
@@ -111,6 +112,7 @@ func TestGitRepoLayoutCannotRedirectToAnotherRepo(t *testing.T) {
 
 // An ordinary Benmore repo passes the layout audit.
 func TestGitRepoLayoutAuditAcceptsPlainRepo(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: x\n"), 0644); err != nil {

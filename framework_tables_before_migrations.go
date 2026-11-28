@@ -49,6 +49,7 @@ import (
 var (
 	frameworkTablesForEveryApp = []string{
 		"_benmore_audit_log", "_benmore_notifications", "_benmore_upload_owners", "_benmore_public_upload_owners",
+		"_benmore_derived_uploads",
 		"_benmore_permissions", "_benmore_jobs", "_benmore_webhooks", "_benmore_custom_fields",
 	}
 	frameworkTablesForSignIn = []string{

@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseJSStack(t *testing.T) {
+	t.Parallel()
 	for _, stack := range []string{
 		"TypeError: broken\n    at crash (https://app.example/static/app.js?v=abc&token=secret:12:34)\n    at async outer (https://app.example/static/app.js?v=abc:2:3)",
 		"crash@https://app.example/static/app.js?v=abc&token=secret:12:34\nouter@https://app.example/static/app.js?v=abc:2:3",

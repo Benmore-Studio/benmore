@@ -7,6 +7,7 @@ import "testing"
 // Table names from routes and tool arguments must be plain identifiers
 // before they reach PRAGMA text.
 func TestTableIntrospectionRejectsNonIdentifiers(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")

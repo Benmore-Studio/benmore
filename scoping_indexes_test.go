@@ -78,6 +78,7 @@ func queryPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
 }
 
 func TestEnsureScopingIndexesCreatesScopingIndexes(t *testing.T) {
+	t.Parallel()
 	app := scopingTestApp(t)
 	created := EnsureScopingIndexes(app)
 	for _, want := range []string{
@@ -115,6 +116,7 @@ func TestEnsureScopingIndexesCreatesScopingIndexes(t *testing.T) {
 // The scoped list and the member-of EXISTS now SEARCH an index instead of
 // scanning the table.
 func TestScopingIndexesTurnScansIntoSearches(t *testing.T) {
+	t.Parallel()
 	app := scopingTestApp(t)
 	ownerList := `SELECT * FROM tasks WHERE user_id = ? ORDER BY id DESC LIMIT 50`
 	tenantList := `SELECT * FROM projects WHERE org_id = ? ORDER BY id DESC LIMIT 50`
@@ -153,6 +155,7 @@ func TestScopingIndexesTurnScansIntoSearches(t *testing.T) {
 // SQLite refuses to drop an indexed column; schema changes that drop a
 // column must not fail on an index the framework added on its own.
 func TestDropColumnClearsOnlyFrameworkIndexes(t *testing.T) {
+	t.Parallel()
 	app := scopingTestApp(t)
 	EnsureScopingIndexes(app)
 	if _, err := app.DB.Exec(`ALTER TABLE projects DROP COLUMN user_id`); err == nil {
@@ -193,6 +196,7 @@ func TestDropColumnClearsOnlyFrameworkIndexes(t *testing.T) {
 // Connector revision tracking digests a table's indexes; the framework's
 // startup indexes must not change an enrolled table's identity.
 func TestRevisionDigestIgnoresFrameworkIndexes(t *testing.T) {
+	t.Parallel()
 	app := scopingTestApp(t)
 	digest := func() string {
 		tx, err := app.DB.Begin()

@@ -36,6 +36,7 @@ func writeMig(t *testing.T, dir, name, body string) {
 // Regression for the NOT NULL bug: on a prisma-shaped table the record INSERT
 // must succeed and the file must be marked applied exactly once.
 func TestRunMigrations_RecordsOnPrismaShapedTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -74,6 +75,7 @@ func TestRunMigrations_RecordsOnPrismaShapedTable(t *testing.T) {
 // Task 2: a hard failure renames the file to .failed.sql so it doesn't
 // re-attempt every reload/boot, and a second pass skips it.
 func TestRunMigrations_RenamesFailedFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -94,6 +96,7 @@ func TestRunMigrations_RenamesFailedFile(t *testing.T) {
 
 // Task 3: the reload-path wrapper applies pending migrations and leaves a backup.
 func TestRunUserMigrationsWithBackup_AppliesAndBacksUp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -137,6 +140,7 @@ func TestRunUserMigrationsWithBackup_AppliesAndBacksUp(t *testing.T) {
 }
 
 func TestUserMigrationsBackupFailurePreservesPendingWork(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir() // non-dev: backup failures must prevent SQL execution
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -164,6 +168,7 @@ func TestUserMigrationsBackupFailurePreservesPendingWork(t *testing.T) {
 }
 
 func TestUserMigrationsRejectUnreadableDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -181,6 +186,7 @@ func TestUserMigrationsRejectUnreadableDirectory(t *testing.T) {
 // column: old`. The guard must skip those statements and record the file as
 // applied instead of rolling back + warning on every boot.
 func TestRunMigrations_SkipsAlreadyAppliedRename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -221,6 +227,7 @@ UPDATE lead_companies SET notes = notes || '!';`)
 // fail and roll the file back. The guard only fires when the end state is
 // verifiably in place.
 func TestRunMigrations_GenuineRenameErrorStillFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -243,6 +250,7 @@ func TestRunMigrations_GenuineRenameErrorStillFails(t *testing.T) {
 // Non-rename statements keep their existing behavior: a real error fails the
 // file even when some unrelated target column happens to exist.
 func TestRunMigrations_NonRenameErrorStillFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -265,6 +273,7 @@ func TestRunMigrations_NonRenameErrorStillFails(t *testing.T) {
 // Table-rename variant: `ALTER TABLE old RENAME TO new` where old is gone and
 // new already exists is skipped; the file records.
 func TestRunMigrations_SkipsAlreadyAppliedTableRename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -281,25 +290,5 @@ func TestRunMigrations_SkipsAlreadyAppliedTableRename(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*) FROM _benmore_migrations WHERE name='0016_tbl.sql'`).Scan(&cnt)
 	if cnt != 1 {
 		t.Fatalf("want migration recorded once, got %d", cnt)
-	}
-}
-
-// Task 5: pending + failed user migrations are reported for CLI surfacing.
-func TestPendingUserMigrations(t *testing.T) {
-	dir := t.TempDir()
-	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
-	defer db.Close()
-	prismaShapedTracking(t, db)
-	writeMig(t, dir, "0001_done.sql", `SELECT 1;`)
-	writeMig(t, dir, "0002_todo.sql", `SELECT 1;`)
-	os.WriteFile(filepath.Join(dir, "migrations", "0003_broke.sql.failed.sql"), []byte("x"), 0o644)
-	db.Exec(`INSERT INTO _benmore_migrations (name, source, source_hash) VALUES ('0001_done.sql','','')`)
-
-	pending, failed := pendingUserMigrations(db, dir)
-	if len(pending) != 1 || pending[0] != "0002_todo.sql" {
-		t.Fatalf("pending=%v", pending)
-	}
-	if len(failed) != 1 || failed[0] != "0003_broke.sql.failed.sql" {
-		t.Fatalf("failed=%v", failed)
 	}
 }

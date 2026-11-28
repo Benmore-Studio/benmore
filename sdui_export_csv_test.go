@@ -14,6 +14,7 @@ import (
 // spreadsheet. A cell starting with = + - @ (or tab/CR) ran as a formula
 // (=HYPERLINK exfiltration, DDE); CR was not quoted either.
 func TestSDUIExportButtonNeutralizesFormulas(t *testing.T) {
+	t.Parallel()
 	compiled := esbuild.Build(esbuild.BuildOptions{
 		Stdin:  &esbuild.StdinOptions{Contents: "export { ExportButton } from 'sdui';"},
 		Bundle: true, Write: false, Format: esbuild.FormatIIFE, GlobalName: "sdui", Target: esbuild.ES2020,

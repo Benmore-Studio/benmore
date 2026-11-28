@@ -14,6 +14,7 @@ import (
 // `{{var}}` was HTML-escaped only, so a stored `javascript:` value in href/src
 // ran when the link was followed.
 func TestMustacheURLAttributesNeutralizeScriptSchemes(t *testing.T) {
+	t.Parallel()
 	blocked := []struct{ tmpl, val string }{
 		{`<a href="{{u}}">x</a>`, "javascript:alert(1)"},
 		{`<a href="{{u}}">x</a>`, "JaVaScRiPt:alert(1)"},
@@ -58,6 +59,7 @@ func TestMustacheURLAttributesNeutralizeScriptSchemes(t *testing.T) {
 // <script>, html.EscapeString does nothing useful, so a value in expression
 // position was code and a quote-free payload walked out of a string.
 func TestMustacheScriptBlocksEncodeValues(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, tmpl string
 		data       map[string]any
@@ -105,6 +107,7 @@ func TestMustacheScriptBlocksEncodeValues(t *testing.T) {
 // TestMustacheBodyRenderingUnchanged: body text, ordinary attributes, inert
 // script types and raw-text elements keep html.EscapeString output exactly.
 func TestMustacheBodyRenderingUnchanged(t *testing.T) {
+	t.Parallel()
 	v := `<b>"it's" & {{x}}</b>`
 	esc := neutralizeReparse(html.EscapeString(v))
 	data := map[string]any{"v": v, "h": "<em>hi</em><script>x()</script>"}

@@ -14,6 +14,7 @@ func ownerScopeRows(t *testing.T, app *App, page *Page, session *Session) string
 
 // An OR in the page's WHERE must not widen scope="owner" past the owner.
 func TestScopeOwnerHoldsAcrossOr(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title, body) VALUES (1, 'a', 'alice-a'), (2, 'a', 'bob-a'), (2, 'b', 'bob-b')`)
 	alice := &Session{UserID: 1, Email: "alice@example.com", Role: "user"}
@@ -40,6 +41,7 @@ func TestScopeOwnerHoldsAcrossOr(t *testing.T) {
 // Shapes the rewrite can't scope with certainty are refused, not guessed at:
 // the render fails (the page answers 500), it never shows the rows.
 func TestScopeOwnerRefusesCompoundQueries(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title, body) VALUES (2, 'b', 'bob-b')`)
 	page := &Page{Route: "/u", Scope: "owner", RawHTML: `<query sql="SELECT body FROM notes WHERE user_id = 1 UNION SELECT body FROM notes" as="rows">{{#rows}}<li>{{body}}</li>{{/rows}}</query>`}
@@ -52,6 +54,7 @@ func TestScopeOwnerRefusesCompoundQueries(t *testing.T) {
 
 // With no session, owner scoping matches nothing instead of everything.
 func TestOwnerScopeWithoutSessionMatchesNothing(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (2, 'bob-private')`)
 	for name, page := range map[string]*Page{
@@ -67,6 +70,7 @@ func TestOwnerScopeWithoutSessionMatchesNothing(t *testing.T) {
 
 // owned= is ANDed onto a parenthesized where=.
 func TestShorthandOwnedHoldsAcrossOr(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title, body) VALUES (1, 'a', 'alice-a'), (2, 'a', 'bob-a')`)
 	page := &Page{Route: "/s", RawHTML: `<query from="notes" pick="body" where="title = 'a' OR title = 'b'" owned="true" as="rows">{{#rows}}<li>{{body}}</li>{{/rows}}</query>`}

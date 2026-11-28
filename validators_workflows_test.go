@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseWorkflowsYAMLHonorsDeclaredStates(t *testing.T) {
+	t.Parallel()
 	cfg, err := parseWorkflowsYAML([]byte(`
 orders:
   table: orders

@@ -201,6 +201,94 @@ func TestAppRateLimitThroughTheServedChain(t *testing.T) {
 	wantRetryAfter(t, "second page request", rec, 60)
 }
 
+// Everyone behind one office NAT shares an address. Signed-in users are each
+// charged to their own account, so one user's traffic does not spend a
+// colleague's budget; anonymous requests and a forged credential stay on the
+// address budget.
+func TestAppRateLimitIsPerSignedInUser(t *testing.T) {
+	app := newGateApp(t)
+	SetAppEnv(app.Dir, "RATE_LIMIT_PER_MIN", "2")
+	_, alice := gateUser(t, app, "alice@example.com")
+	_, bob := gateUser(t, app, "bob@example.com")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { httpJSON(w, http.StatusOK, map[string]any{"ok": true}) })
+	h := wrapMiddleware(mux, app, false)
+	get := func(bearer string) int {
+		req := httptest.NewRequest("GET", "https://app.example.com/api/ping", nil)
+		req.RemoteAddr = "198.51.100.9:1111" // the whole office
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := 0; i < 2; i++ {
+		if c := get(alice); c != http.StatusOK {
+			t.Fatalf("alice request %d: %d, want 200", i+1, c)
+		}
+	}
+	if c := get(alice); c != http.StatusTooManyRequests {
+		t.Fatalf("alice past her budget: %d, want 429", c)
+	}
+	for i := 0; i < 2; i++ {
+		if c := get(bob); c != http.StatusOK {
+			t.Fatalf("bob request %d on the same address after alice ran dry: %d, want 200", i+1, c)
+		}
+	}
+	// Anonymous callers share the address budget, and a made-up token is
+	// anonymous: it must not mint a bucket of its own.
+	if c := get(""); c != http.StatusOK {
+		t.Fatalf("first anonymous request: %d, want 200", c)
+	}
+	if c := get("forged-token-1"); c != http.StatusOK {
+		t.Fatalf("forged token, second request on the address: %d, want 200", c)
+	}
+	if c := get("forged-token-2"); c != http.StatusTooManyRequests {
+		t.Fatalf("forged token past the address budget: %d, want 429", c)
+	}
+	if c := get(""); c != http.StatusTooManyRequests {
+		t.Fatalf("anonymous past the address budget: %d, want 429", c)
+	}
+}
+
+// A dedicated app process (self-hosted `benmore serve`) with no
+// .benmore/env file takes RATE_LIMIT_PER_MIN from its process environment:
+// LoadEnv folds the process environment into the app's, and the limiter
+// enforces it. A process serving many apps does not.
+func TestAppRateLimitSettingFromProcessEnv(t *testing.T) {
+	app := newGateApp(t)
+	t.Setenv("RATE_LIMIT_PER_MIN", "1")
+	if err := LoadEnv(app.Dir); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { httpJSON(w, http.StatusOK, map[string]any{"ok": true}) })
+	h := wrapMiddleware(mux, app, false)
+	get := func() int {
+		req := httptest.NewRequest("GET", "https://app.example.com/api/ping", nil)
+		req.RemoteAddr = "198.51.100.9:1111"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c := get(); c != http.StatusOK {
+		t.Fatalf("first request: %d", c)
+	}
+	if c := get(); c != http.StatusTooManyRequests {
+		t.Fatalf("second request with RATE_LIMIT_PER_MIN=1 in the process env: %d, want 429", c)
+	}
+	old := isolateAppEnvironment.Load()
+	isolateAppEnvironment.Store(true)
+	t.Cleanup(func() { isolateAppEnvironment.Store(old) })
+	if err := LoadEnv(app.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetAppEnv(app.Dir, "RATE_LIMIT_PER_MIN"); got != "" {
+		t.Fatalf("a process serving many apps gave an app %q from its own environment", got)
+	}
+}
+
 // Admin-only routes answered a signed-in non-admin 403 as text
 // ("admin required"), or as JSON text under text/plain (/api/_audit).
 func TestAdminOnlyAPIRefusalsAreJSON(t *testing.T) {

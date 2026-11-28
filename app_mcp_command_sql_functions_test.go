@@ -189,6 +189,7 @@ func TestAppMCPCommandSQLFunctionCheckAcceptsAllowedFunctions(t *testing.T) {
 // One list: the commit-time authorizer and the review check give the same
 // answer for every function SQLite has registered, in every phase.
 func TestCommandSQLFunctionAllowlistIsSharedByAuthorizerAndReview(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open(sqliteMaintenanceDriver, ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -277,8 +278,11 @@ func TestCommandSQLFunctionAllowlistIsSharedByAuthorizerAndReview(t *testing.T) 
 		{"apply", "UPDATE tasks SET token = hex(randomblob(8)) WHERE id = :id", "randomblob"},
 		{"apply", "UPDATE tasks SET token = hex(zeroblob(8)) WHERE id = :id", ""},
 		{"apply", "UPDATE tasks SET title = CURRENT_TIMESTAMP WHERE id = :id", ""},
-		{"prepare", "SELECT id FROM tasks WHERE title = CURRENT_TIMESTAMP", "current_timestamp"},
-		{"readback", "SELECT id FROM tasks WHERE title = CURRENT_TIMESTAMP", "current_timestamp"},
+		// The standard current-time keywords read the clock as datetime('now')
+		// does, in every phase.
+		{"prepare", "SELECT id FROM tasks WHERE title = CURRENT_TIMESTAMP", ""},
+		{"readback", "SELECT id FROM tasks WHERE title < CURRENT_DATE OR title < CURRENT_TIME", ""},
+		{"dependency", "SELECT id FROM tasks WHERE id = :id AND title < CURRENT_TIMESTAMP", ""},
 		{"readback", "SELECT id, group_concat(title) AS titles FROM tasks", "group_concat"},
 		{"readback", "SELECT id, count(*) AS n, max(title) AS last FROM tasks", ""},
 		{"dependency", "SELECT id FROM tasks WHERE id = :id AND random() > 0", "random"},

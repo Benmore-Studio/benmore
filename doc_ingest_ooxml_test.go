@@ -6,14 +6,21 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -164,6 +171,7 @@ func ooxmlAddSymlink(t *testing.T, data []byte) []byte {
 }
 
 func TestIngestDOCXTextScopeAndSeparateAnnotationParts(t *testing.T) {
+	t.Parallel()
 	body := `<p><r><t xml:space="preserve">North </t></r><r><t>Star</t><tab/><t>☀</t><br/><t>Power</t></r></p>` +
 		`<tbl><tr><tc><p><r><t>Table</t></r></p><p><r><t>cell</t></r></p></tc><tc><p/></tc></tr></tbl>`
 	rels := `<Relationship Id="header" Type="` + ooxmlWordRelBase + `header" Target="header1.xml"/>` +
@@ -221,6 +229,7 @@ func TestIngestDOCXTextScopeAndSeparateAnnotationParts(t *testing.T) {
 }
 
 func TestOOXMLImageOnlyDOCXRetainsEmptyBlockAndReportsNoExtractableText(t *testing.T) {
+	t.Parallel()
 	data := testDOCX(t, `<p><r><drawing><inline/></drawing></r></p>`, "", "")
 	result, err := IngestDOCX(bytes.NewReader(data), int64(len(data)), DefaultIngestLimits())
 	if err != nil || !result.Complete || len(result.Blocks) != 1 || result.Blocks[0].Value != "" {
@@ -233,6 +242,7 @@ func TestOOXMLImageOnlyDOCXRetainsEmptyBlockAndReportsNoExtractableText(t *testi
 }
 
 func TestOOXMLExternalTextRelationshipsFailClosedButExternalHyperlinksAreFlagged(t *testing.T) {
+	t.Parallel()
 	docx := testDOCX(t, `<p><r><t>visible text</t></r></p>`, `<Relationship Id="external-header" Type="`+ooxmlWordRelBase+`header" Target="https://example.invalid/header.xml" TargetMode="External"/>`, "")
 	result, err := IngestDOCX(bytes.NewReader(docx), int64(len(docx)), DefaultIngestLimits())
 	if !errors.Is(err, ErrIngestUnsupported) || result.Complete || len(result.Blocks) != 0 {
@@ -255,6 +265,7 @@ func TestOOXMLExternalTextRelationshipsFailClosedButExternalHyperlinksAreFlagged
 }
 
 func TestIngestPPTXUsesPresentationOrderAndCapturesHiddenAndNotes(t *testing.T) {
+	t.Parallel()
 	pres := `<presentation xmlns="` + testPptNS + `" xmlns:r="` + testRelNS + `"><sldIdLst><sldId id="300" r:id="rIdFirst"/><sldId id="301" r:id="rIdHidden"/></sldIdLst></presentation>`
 	rels := `<Relationship Id="rIdHidden" Type="` + ooxmlOfficeRelNS + `/slide" Target="slides/slide2.xml"/><Relationship Id="rIdFirst" Type="` + ooxmlOfficeRelNS + `/slide" Target="slides/slide7.xml"/>`
 	slide7 := `<sld xmlns="` + testPptNS + `" xmlns:a="` + testDrawNS + `" show="1"><cSld><spTree><sp><txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>first in presentation order</a:t></a:r></a:p></txBody></sp><graphicFrame><graphic><graphicData><a:tbl><a:tr><a:tc><txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>table text</a:t></a:r></a:p></txBody></a:tc></a:tr></a:tbl></graphicData></graphic></graphicFrame></spTree></cSld></sld>`
@@ -280,6 +291,7 @@ func TestIngestPPTXUsesPresentationOrderAndCapturesHiddenAndNotes(t *testing.T) 
 }
 
 func TestOOXMLParserRejectsAmbiguousOrUnsupportedPackagesWithoutPartialBlocks(t *testing.T) {
+	t.Parallel()
 	base := testDOCX(t, `<p><r><t>before</t></r></p><p><r><t>after</t></r></p>`, "", "")
 	mutate := func(name, value string) []byte {
 		zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
@@ -420,6 +432,7 @@ func TestOOXMLParserRejectsAmbiguousOrUnsupportedPackagesWithoutPartialBlocks(t 
 }
 
 func TestOOXMLWordFieldKeepsOnlyCachedTextAndMarksItUnevaluated(t *testing.T) {
+	t.Parallel()
 	data := testDOCX(t, `<p><r><fldChar w:fldCharType="begin" xmlns:w="`+testWordNS+`"/><instrText>DATE</instrText><fldChar w:fldCharType="separate" xmlns:w="`+testWordNS+`"/><t>cached date</t><fldChar w:fldCharType="end" xmlns:w="`+testWordNS+`"/></r></p>`, "", "")
 	result, err := IngestDOCX(bytes.NewReader(data), int64(len(data)), DefaultIngestLimits())
 	if err != nil || !result.Complete || len(result.Blocks) != 1 || result.Blocks[0].Value != "cached date" || !strings.Contains(strings.Join(result.Blocks[0].Quality, ","), "field_cached_text_unevaluated") || !strings.Contains(strings.Join(result.Quality, ","), QualityFieldsUnevaluated) {
@@ -428,6 +441,7 @@ func TestOOXMLWordFieldKeepsOnlyCachedTextAndMarksItUnevaluated(t *testing.T) {
 }
 
 func TestOOXMLParserIdentityAndHistoricalStatusLimits(t *testing.T) {
+	t.Parallel()
 	for _, file := range []string{"a.docx", "b.PPTX"} {
 		parser, encoded, err := appMCPFileParserAndLimits(file, DefaultIngestLimits())
 		if err != nil || parser != IngestOOXMLTextParserVersion {
@@ -660,6 +674,7 @@ func TestOOXMLApprovedUnsupportedSalesProcessFailsClosed(t *testing.T) {
 }
 
 func TestOOXMLPPTXDispatchRejectsMIMEExtensionMismatch(t *testing.T) {
+	t.Parallel()
 	data := testPPTX(t, `<presentation xmlns="`+testPptNS+`"/>`, "")
 	if _, err := appMCPParsePrivateUpload("uploads/private/file.docx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", data, DefaultIngestLimits()); !errors.Is(err, ErrIngestUnsupported) {
 		t.Fatalf("MIME/extension mismatch accepted: %v", err)
@@ -672,4 +687,260 @@ func TestOOXMLPPTXDispatchRejectsMIMEExtensionMismatch(t *testing.T) {
 func ExampleIngestOOXMLTextParserVersion() {
 	fmt.Println(IngestOOXMLTextParserVersion)
 	// Output: doc-ooxml-text/1
+}
+
+// prefixedDOCX is a DOCX whose parts use the w:/r:/wp:/a: prefixes Word writes.
+func prefixedDOCX(t *testing.T, body, relationships string, extras ...ingEntry) []byte {
+	t.Helper()
+	ct := `<Types xmlns="` + ooxmlContentTypesNS + `"><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="` + ooxmlWordMainCT + `"/><Override PartName="/word/numbering.xml" ContentType="` + ooxmlWordCTBase + `numbering+xml"/></Types>`
+	rootRels := `<Relationships xmlns="` + ooxmlRelationshipsNS + `"><Relationship Id="rId1" Type="` + ooxmlOfficeDocumentRel + `" Target="word/document.xml"/></Relationships>`
+	docRels := `<Relationships xmlns="` + ooxmlRelationshipsNS + `">` + relationships + `</Relationships>`
+	document := `<w:document xmlns:w="` + testWordNS + `" xmlns:r="` + testRelNS + `" xmlns:wp="` + docxWordDrawingNS + `" xmlns:a="` + testDrawNS + `"><w:body>` + body + `</w:body></w:document>`
+	entries := []ingEntry{
+		{"[Content_Types].xml", ct}, {"_rels/.rels", rootRels},
+		{"word/document.xml", document}, {"word/_rels/document.xml.rels", docRels},
+	}
+	return ooxmlTestZip(t, append(entries, extras...)...)
+}
+
+const docxTestNumbering = `<w:numbering xmlns:w="` + testWordNS + `">` +
+	`<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>` +
+	`<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>` +
+	`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`
+
+func docxTestPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+const docxTestBody = `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter</w:t></w:r></w:p>` +
+	`<w:p><w:r><w:rPr><w:b/><w:i w:val="0"/></w:rPr><w:t>Bold</w:t></w:r><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> under &lt;script&gt;alert(1)&lt;/script&gt;</w:t></w:r></w:p>` +
+	`<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>first</w:t></w:r></w:p>` +
+	`<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>dot</w:t></w:r></w:p>` +
+	`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell &amp; one</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>two</w:t></w:r></w:p></w:tc></w:tr></w:tbl>` +
+	`<w:p><w:del><w:r><w:t>deleted</w:t></w:r></w:del><w:r><w:t>kept</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>` +
+	`<w:p><w:r><w:txbxContent><w:p><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent></w:r></w:p>` +
+	`<w:p><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="635000"/><a:graphic><a:graphicData><a:blip r:embed="rIdImg"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>` +
+	`<w:p><w:r><w:drawing><a:blip r:embed="rIdExternal"/></w:drawing></w:r></w:p>`
+
+func docxTestPackage(t *testing.T) []byte {
+	t.Helper()
+	rels := `<Relationship Id="rIdImg" Type="` + ooxmlWordRelBase + `image" Target="media/a.png"/>` +
+		`<Relationship Id="rIdExternal" Type="` + ooxmlWordRelBase + `image" Target="http://example.test/x.png" TargetMode="External"/>` +
+		`<Relationship Id="rIdNum" Type="` + ooxmlWordRelBase + `numbering" Target="numbering.xml"/>`
+	return prefixedDOCX(t, docxTestBody, rels,
+		ingEntry{"word/numbering.xml", docxTestNumbering},
+		ingEntry{"word/media/a.png", string(docxTestPNG(t))})
+}
+
+func TestDOCXToHTMLKeepsStructureEscapesTextAndHoldsNoFetchableReference(t *testing.T) {
+	got, err := docxToHTML(docxTestPackage(t), DefaultIngestLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(got)
+	for _, want := range []string{
+		"<h1>Chapter</h1>", "<b>Bold</b>", "<u> under &lt;script&gt;alert(1)&lt;/script&gt;</u>",
+		"<ol><li", ">first</li></ol>", "<ul><li", ">dot</li></ul>",
+		"<table><tr><td><p>cell &amp; one</p></td><td><p>two</p></td></tr></table>",
+		"<p>kept</p>", `<div class="pb"></div>`, `<img alt="" src="data:image/png;base64,`, ` width="100">`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("HTML lacks %q:\n%s", want, doc)
+		}
+	}
+	for _, banned := range []string{"<script", "deleted", "boxed", "http://", "https://", "<i>", "href", "<link", "<iframe"} {
+		if strings.Contains(doc, banned) {
+			t.Errorf("HTML holds %q:\n%s", banned, doc)
+		}
+	}
+	if n := strings.Count(doc, "<img"); n != 1 {
+		t.Errorf("expected only the embedded image, got %d img tags", n)
+	}
+	if _, err := docxToHTML([]byte("not a package"), DefaultIngestLimits()); !errors.Is(err, ErrIngestCorrupt) {
+		t.Errorf("a non-package input: %v", err)
+	}
+}
+
+func TestDOCXExportRoundTripKeepsTextAndOrder(t *testing.T) {
+	pages := []string{"Invoice 7\nTotal < 10 & \"paid\"\n\nSecond block", "", "Page three \u00e9\u4e2d"}
+	data, err := buildDOCX(pages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := buildDOCX(pages)
+	if !bytes.Equal(data, again) {
+		t.Error("the same text must give the same DOCX bytes")
+	}
+	res, err := IngestDOCX(bytes.NewReader(data), int64(len(data)), DefaultIngestLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, block := range res.Blocks {
+		got = append(got, block.Value)
+	}
+	want := []string{"Invoice 7", "Total < 10 & \"paid\"", "", "Second block", "", "Page three \u00e9\u4e2d"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("round trip: got %q want %q", got, want)
+	}
+	if !strings.Contains(string(mustUnzip(t, data, "word/document.xml")), "<w:pageBreakBefore/>") {
+		t.Error("a page break must precede each page after the first")
+	}
+	// The same bytes print through the converter's own reader.
+	if _, err := docxToHTML(data, DefaultIngestLimits()); err != nil {
+		t.Errorf("the exported DOCX is not readable by the converter: %v", err)
+	}
+	if _, _, err := brokerObjectMeta("uploads/private/__converted__/x.docx"); err != nil {
+		t.Errorf("the presign broker refuses .docx: %v", err)
+	}
+	if ct, disposition := uploadContentMeta("docx", "", "x.docx"); !strings.HasPrefix(disposition, "attachment") || !strings.Contains(ct, "wordprocessingml.document") {
+		t.Errorf("docx upload meta: %q %q", ct, disposition)
+	}
+}
+
+func mustUnzip(t *testing.T, data []byte, name string) []byte {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.Name == name {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			b, _ := io.ReadAll(rc)
+			return b
+		}
+	}
+	t.Fatalf("no %s in the package", name)
+	return nil
+}
+
+// A real headless Chrome (skipped when none is installed or it cannot print
+// here): a document that tries every kind of fetch prints with no request
+// beyond the document itself, and a converted DOCX is a PDF inspectPDF reads.
+func TestDOCXConvertToPDFRendersInTheSandboxWithoutNetwork(t *testing.T) {
+	chrome := pdfChromeLocator()
+	if chrome == "" {
+		t.Skip("no Chrome installed")
+	}
+	warmTestChrome(t, chrome)
+	if !headlessPrintWorks(t, chrome) {
+		t.Skip("headless Chrome cannot print in this environment")
+	}
+	var hits atomic.Int32
+	canary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer canary.Close()
+	var mu sync.Mutex
+	var seen []string
+	pdfSandboxObserve = func(r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.Host)
+		mu.Unlock()
+	}
+	defer func() { pdfSandboxObserve = nil }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	hostile := fmt.Sprintf(`<!doctype html><html><body><h1>x</h1><img src="%[1]s/i"><link rel="stylesheet" href="%[1]s/c"><script>fetch(%[2]q)</script></body></html>`, canary.URL, canary.URL+"/f")
+	if _, err := renderHTMLToPDF(ctx, []byte(hostile)); err != nil {
+		t.Fatalf("hostile document: %v", err)
+	}
+	// Chrome's own background traffic (its services, never the document's) also
+	// reaches the proxy and is refused there: the proxy allows no host.
+	canaryHost := strings.TrimPrefix(canary.URL, "http://")
+	mu.Lock()
+	for _, r := range seen {
+		if strings.HasSuffix(r, " "+canaryHost) {
+			t.Errorf("the render asked the proxy for the document's own subresource %q", r)
+		}
+	}
+	seen = nil
+	mu.Unlock()
+	if hits.Load() != 0 {
+		t.Errorf("a loopback service was reached %d times", hits.Load())
+	}
+
+	doc, err := docxToHTML(docxTestPackage(t), DefaultIngestLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf, err := renderHTMLToPDF(ctx, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(pdf, []byte("%PDF")) {
+		t.Fatalf("not a PDF: %.20q", pdf)
+	}
+	inspection, err := inspectPDF(pdf)
+	if err != nil || inspection.PageCount < 2 {
+		t.Fatalf("inspectPDF: %+v %v (the DOCX has a page break)", inspection, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	documentRequests := 0
+	for _, r := range seen {
+		switch {
+		case r == "GET "+pdfOriginHost:
+			documentRequests++
+		case strings.Contains(r, "example.test"):
+			t.Errorf("the converted document asked for its external image: %q", r)
+		}
+	}
+	if documentRequests != 1 {
+		t.Errorf("the proxy served the document %d times (%q)", documentRequests, seen)
+	}
+}
+
+// The walker re-encodes each image, and a document built to multiply (page
+// breaks, empty cells, a long run of tabs) fails a limit before anything prints.
+func TestDOCXToHTMLReencodesImagesAndBoundsStructure(t *testing.T) {
+	garbage := string(docxTestPNG(t)) + "TRAILING-GARBAGE<script>alert(1)</script>"
+	rels := `<Relationship Id="rIdImg" Type="` + ooxmlWordRelBase + `image" Target="media/a.png"/>`
+	body := `<w:p><w:r><w:drawing><a:blip r:embed="rIdImg"/></w:drawing></w:r></w:p>`
+	got, err := docxToHTML(prefixedDOCX(t, body, rels, ingEntry{"word/media/a.png", garbage}), DefaultIngestLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, b64, ok := strings.Cut(string(got), "data:image/png;base64,")
+	if !ok {
+		t.Fatalf("no image printed:\n%s", got)
+	}
+	b64, _, _ = strings.Cut(b64, `"`)
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || bytes.Contains(raw, []byte("TRAILING")) || !bytes.HasPrefix(raw, []byte("\x89PNG")) || len(raw) >= len(garbage)+64 {
+		t.Fatalf("the image was not re-encoded: %v %q", err, raw)
+	}
+	if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, body := range map[string]string{
+		"page breaks":        strings.Repeat(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`, docxMaxPageBreaks+1),
+		"page breaks before": strings.Repeat(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>`, docxMaxPageBreaks+1),
+		"empty cells":        `<w:tbl><w:tr>` + strings.Repeat(`<w:tc/>`, 100_001) + `</w:tr></w:tbl>`,
+		"tabs":               `<w:p><w:r>` + strings.Repeat(`<w:tab/>`, 100_001) + `</w:r></w:p>`,
+	} {
+		if _, err := docxToHTML(prefixedDOCX(t, body, ""), DefaultIngestLimits()); !errors.Is(err, ErrIngestLimit) {
+			t.Errorf("%s: %v, want a limit error", name, err)
+		}
+	}
+	// Run tags close when an element opens inside w:t, and a table nested in a
+	// paragraph prints after the text before it.
+	got, err = docxToHTML(prefixedDOCX(t, `<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>one<w:r><w:t>two</w:t></w:r></w:t></w:r></w:p>`+
+		`<w:p><w:r><w:t>before</w:t></w:r><w:tbl><w:tr><w:tc><w:r><w:t>cell</w:t></w:r></w:tc></w:tr></w:tbl></w:p>`, ""), DefaultIngestLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc := string(got); strings.Count(doc, "<b>") != strings.Count(doc, "</b>") || strings.Index(doc, "before") > strings.Index(doc, "<table>") || strings.Contains(doc, "two") && !strings.Contains(doc, "</b>") {
+		t.Errorf("unbalanced or reordered markup:\n%s", doc)
+	}
 }

@@ -12,12 +12,12 @@ jobs:
         run: extract_text
         with:
           source_path: "${{ steps.doc.outputs.first.file_url }}"
-          ocr: false
           record: { table: documents, id: "${{ steps.doc.outputs.first.id }}" }
         on_error:
           - run: sql
             query: UPDATE documents SET extract_error = :e WHERE id = :id
             params: { e: "${{ error }}", id: "${{ params.id }}" }
+      # pages carry text plus ocr, confidence and rotation per page: keep them with the text
       - run: sql
         query: UPDATE documents SET extracted_text = :t, extract_complete = :c WHERE id = :id
         params:

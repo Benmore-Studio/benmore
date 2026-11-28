@@ -56,6 +56,7 @@ func parseRefusalSource(t *testing.T, name, src string) *ast.File {
 // "<topic>.<key>"; the platform edition checks it against the registry
 // (TestRefusalDocsAddressesResolveInTheRegistry).
 func TestRefusalDocsEntriesNameAKeyOrAReason(t *testing.T) {
+	t.Parallel()
 	address := regexp.MustCompile(`^[a-z][a-z0-9_-]*\.[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$`)
 	check := func(table, name string, rule docsRule) {
 		t.Helper()
@@ -201,6 +202,7 @@ func gateRulesRaised(t *testing.T, sources map[string]string, rules map[string]g
 // append would carry no address; this is what makes that a failure instead of
 // a silence.
 func TestWriteGateEveryIssueNamesItsRule(t *testing.T) {
+	t.Parallel()
 	sources := refusalSourceFiles(t)
 	rules := declaredGateRules(t, sources)
 	_, raised, appends := gateRulesRaised(t, sources, rules)
@@ -280,6 +282,7 @@ func checkFindingSources(t *testing.T, sources map[string]string) map[string][]s
 
 // Every `source` a check finding can carry has an entry in checkSourceDocs.
 func TestCheckFindingSourcesHaveAnAddress(t *testing.T) {
+	t.Parallel()
 	found := checkFindingSources(t, refusalSourceFiles(t))
 	if len(found) < 10 {
 		t.Fatalf("found only %d finding sources: %v", len(found), slices.Sorted(maps.Keys(found)))
@@ -347,6 +350,7 @@ func runtimeErrorCodes(t *testing.T, sources map[string]string) map[string][]str
 // in refusalDocs or a reason on refusalCodeExemptions, so a new code cannot
 // arrive without one.
 func TestRuntimeErrorCodesHaveAnAddress(t *testing.T) {
+	t.Parallel()
 	found := runtimeErrorCodes(t, refusalSourceFiles(t))
 	if len(found) < 10 {
 		t.Fatalf("found only %d codes: %v", len(found), slices.Sorted(maps.Keys(found)))
@@ -608,6 +612,7 @@ func refusalBody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 // The envelope builders of the common runtime refusals add `docs` and
 // leave every other field as it was.
 func TestRuntimeRefusalsCarryTheAddress(t *testing.T) {
+	t.Parallel()
 	app := &App{Design: &DesignConfig{Auth: map[string]string{}}, Access: &AccessConfig{}}
 	cases := []struct {
 		name   string
@@ -684,6 +689,7 @@ func TestRuntimeRefusalsCarryTheAddress(t *testing.T) {
 
 // The auto-CRUD 401 in each of its three forms.
 func TestUnauthenticatedBodyCarriesTheAddress(t *testing.T) {
+	t.Parallel()
 	app := &App{Design: &DesignConfig{Auth: map[string]string{}}, Access: &AccessConfig{}}
 	anonymous := httptest.NewRequest("GET", "/api/notes", nil)
 	stale := httptest.NewRequest("GET", "/api/notes", nil)
@@ -709,6 +715,7 @@ func TestUnauthenticatedBodyCarriesTheAddress(t *testing.T) {
 // The connector's failed tool result names the key for its code in _meta,
 // beside error_code; the text an assistant reads is unchanged.
 func TestConnectorFailureCarriesTheAddress(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[string]string{
 		"denied":            "connector.connector_errors",
 		"incomplete_result": "connector.connector_errors",

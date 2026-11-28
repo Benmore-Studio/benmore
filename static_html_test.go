@@ -32,6 +32,7 @@ import (
 var vQueryRe = regexp.MustCompile(`\?v=([0-9a-zA-Z]+)`)
 
 func TestVersionStaticAssetsRewritesCSSAndJS(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	staticDir := filepath.Join(app.Dir, "static")
 	if err := os.MkdirAll(staticDir, 0755); err != nil {
@@ -74,6 +75,7 @@ func TestVersionStaticAssetsRewritesCSSAndJS(t *testing.T) {
 }
 
 func TestVersionStaticAssetsReversionsFrameworkOwnedURLs(t *testing.T) {
+	t.Parallel()
 	// The framework owns the `?v=<hash>` it emits and replaces a stale one with
 	// the current hash. Non-`v` query strings are author intent and stay
 	// untouched. (Pre-2.7.31 a stale ?v=42 was preserved, creating permanent
@@ -100,6 +102,7 @@ func TestVersionStaticAssetsReversionsFrameworkOwnedURLs(t *testing.T) {
 }
 
 func TestVersionStaticAssetsSkipsMissingFiles(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	// No file written - /static/ghost.css does NOT exist on disk.
 
@@ -112,6 +115,7 @@ func TestVersionStaticAssetsSkipsMissingFiles(t *testing.T) {
 }
 
 func TestVersionStaticAssetsLeavesInternalAndOtherPrefixesAlone(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	html := []byte(`<script src="/_internal/htmx.js"></script><img src="/uploads/foo.png"><link href="https://cdn.example.com/style.css">`)
 	out := string(versionStaticAssets(html, app))
@@ -122,6 +126,7 @@ func TestVersionStaticAssetsLeavesInternalAndOtherPrefixesAlone(t *testing.T) {
 }
 
 func TestVersionStaticAssetsHandlesSingleQuotes(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	staticDir := filepath.Join(app.Dir, "static")
 	os.MkdirAll(staticDir, 0755)
@@ -136,6 +141,7 @@ func TestVersionStaticAssetsHandlesSingleQuotes(t *testing.T) {
 }
 
 func TestVersionStaticAssetsJSVersionTracksSourceTree(t *testing.T) {
+	t.Parallel()
 	// /static/app.js is JIT-compiled from app.tsx + its imports. Editing ANY
 	// source file (entry OR a non-entry sibling) changes the compiled bundle,
 	// so the .js ?v= must change too - the version is content-addressed over
@@ -162,6 +168,7 @@ func TestVersionStaticAssetsJSVersionTracksSourceTree(t *testing.T) {
 }
 
 func TestVersionStaticAssetsJSVersionTracksNonScriptImports(t *testing.T) {
+	t.Parallel()
 	// esbuild also bundles .json, .css and any file imported with
 	// {type:'text'}. Cloudflare keeps /static/*.js?v= for about a day, so an
 	// edit to one of those must change the version too.
@@ -196,6 +203,7 @@ func TestVersionStaticAssetsJSVersionTracksNonScriptImports(t *testing.T) {
 }
 
 func TestVersionStaticAssetsJSNeedsAScriptSource(t *testing.T) {
+	t.Parallel()
 	// Other files alone don't make an unknown .js reference look real.
 	app := &App{Dir: t.TempDir()}
 	staticDir := filepath.Join(app.Dir, "static")
@@ -208,6 +216,7 @@ func TestVersionStaticAssetsJSNeedsAScriptSource(t *testing.T) {
 }
 
 func TestVersionStaticAssetsJSVersionIgnoresStaleCompiledBundle(t *testing.T) {
+	t.Parallel()
 	// The framework's embedded esbuild writes the compiled bundle back to disk
 	// as app.js for fast-path serves. Hashing the SOURCE tree means a freshly-
 	// edited sibling busts the cache even though the on-disk app.js is
@@ -231,6 +240,7 @@ func TestVersionStaticAssetsJSVersionIgnoresStaleCompiledBundle(t *testing.T) {
 }
 
 func TestVersionStaticAssetsIsIdempotentOnTwoPasses(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	staticDir := filepath.Join(app.Dir, "static")
 	os.MkdirAll(staticDir, 0755)
@@ -246,6 +256,7 @@ func TestVersionStaticAssetsIsIdempotentOnTwoPasses(t *testing.T) {
 }
 
 func TestTryServeHTMLFileInjectsDevReloadClientInDevMode(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir(), DevMode: true, Design: featuresForStaticHTMLTest(false, false)}
 	staticDir := filepath.Join(app.Dir, "static")
 	if err := os.MkdirAll(staticDir, 0755); err != nil {
@@ -270,6 +281,7 @@ func TestTryServeHTMLFileInjectsDevReloadClientInDevMode(t *testing.T) {
 }
 
 func TestTryServeHTMLFileSkipsDevReloadClientInProduction(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir(), Design: featuresForStaticHTMLTest(false, false)}
 	staticDir := filepath.Join(app.Dir, "static")
 	if err := os.MkdirAll(staticDir, 0755); err != nil {
@@ -290,6 +302,7 @@ func TestTryServeHTMLFileSkipsDevReloadClientInProduction(t *testing.T) {
 }
 
 func TestTryServeHTMLFileInjectsDevReloadClientInTestingMode(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir(), Design: featuresForStaticHTMLTest(true, false)}
 	staticDir := filepath.Join(app.Dir, "static")
 	if err := os.MkdirAll(staticDir, 0755); err != nil {
@@ -310,6 +323,7 @@ func TestTryServeHTMLFileInjectsDevReloadClientInTestingMode(t *testing.T) {
 }
 
 func TestWrapLayoutInjectsDevReloadClientForTemplatePages(t *testing.T) {
+	t.Parallel()
 	devApp := &App{Dir: t.TempDir(), DevMode: true, Design: featuresForStaticHTMLTest(false, false)}
 	if body := WrapLayout("<main>Dev</main>", "Dev", devApp, nil); !strings.Contains(body, `__bmDevReloadClient`) {
 		t.Fatalf("template dev page should include reload client: %s", body)
@@ -322,6 +336,7 @@ func TestWrapLayoutInjectsDevReloadClientForTemplatePages(t *testing.T) {
 }
 
 func TestInjectDevReloadClientIsIdempotent(t *testing.T) {
+	t.Parallel()
 	html := []byte(`<!doctype html><html><body></body></html>`)
 	once := injectDevReloadClient(html)
 	twice := injectDevReloadClient(once)

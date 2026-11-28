@@ -11,6 +11,7 @@ import (
 // injects them as {{aggregate.<name>}} (not {{agg.<name>}}), app-wide values
 // the author's SQL computed across every user and tenant.
 func TestAggregateTemplateVariable(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	EnsureAggregatesTable(app.DB)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'a'), (2, 'b'), (3, 'c')`)

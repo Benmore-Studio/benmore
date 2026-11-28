@@ -60,6 +60,10 @@ func EnsureUploadOwnersTable(db *sql.DB) error {
 	// Best effort here, like the rows it holds (recordUploadOwner): a database
 	// that cannot take a new table must not start refusing private uploads.
 	_ = ensurePublicUploadOwnersTable(db)
+	// Whose upload a derived private file was made from (upload_derived.go).
+	// Best effort here for the same reason; a step that writes a derived file
+	// creates the table itself and fails when it cannot.
+	_ = ensureDerivedUploadsTable(db)
 	return nil
 }
 

@@ -34,6 +34,7 @@ func TestChromeLaunchesCarryKeychainFreeFlags(t *testing.T) {
 // from the bundle and the executable never runs; elsewhere it runs with the
 // keychain-free flags.
 func TestChromeVersionProbeNeverPromptsForKeychain(t *testing.T) {
+	t.Parallel()
 	bundle := filepath.Join(t.TempDir(), "Fake Browser.app", "Contents")
 	if err := os.MkdirAll(filepath.Join(bundle, "MacOS"), 0o755); err != nil {
 		t.Fatal(err)
@@ -77,6 +78,7 @@ func TestChromeVersionProbeNeverPromptsForKeychain(t *testing.T) {
 // tests included, passes the keychain-free flags (directly or through
 // pdfChromeArgs).
 func TestEveryChromeExecCarriesKeychainFreeFlags(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", nil, 0)
 	if err != nil {

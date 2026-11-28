@@ -16,6 +16,7 @@ type ingestReadFailure struct{ err error }
 func (r ingestReadFailure) Read([]byte) (int, error) { return 0, r.err }
 
 func TestStreamingIngestReportsReadFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body func() io.Reader
@@ -72,6 +73,7 @@ func TestStreamingIngestReportsReadFailure(t *testing.T) {
 }
 
 func TestStreamingIngestCompletedRowCounts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		body       string
@@ -98,6 +100,7 @@ func TestStreamingIngestCompletedRowCounts(t *testing.T) {
 }
 
 func TestStreamingIngestRowLimitReportsRollback(t *testing.T) {
+	t.Parallel()
 	app := newGateApp(t, "CREATE TABLE ingest_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, note TEXT)")
 	_, sid := gateUser(t, app, "loader@example.com")
 	body := "{\"note\":\"rolled-back\"}\n" + strings.Repeat("{not json}\n", 99999) + "{\"note\":\"over-limit\"}\n"

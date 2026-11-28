@@ -9,6 +9,7 @@ import (
 )
 
 func TestSQLStepOutputNames(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]string{
 		"SELECT member_role FROM company_members WHERE user_id = :user_id": "member_role",
 		"SELECT COUNT(*) AS n FROM t":                                      "n",

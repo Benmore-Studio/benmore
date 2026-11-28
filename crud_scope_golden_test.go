@@ -14,6 +14,7 @@ import (
 )
 
 func TestCrudScopeSQLGolden(t *testing.T) {
+	t.Parallel()
 	groupApp := &App{
 		Group:  &GroupConfig{Key: "org_id"},
 		Tables: []Table{{Name: "records", Columns: []Column{{Name: "id"}, {Name: "org_id"}, {Name: "user_id"}}}},

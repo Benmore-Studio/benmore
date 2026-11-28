@@ -207,7 +207,7 @@ func TestCommandOwnedFieldsReloadRemovesRestriction(t *testing.T) {
 func TestCommandOwnedFieldsMCPCanonicalUpdateAndRevertGuards(t *testing.T) {
 	f := newOwnedFieldFixture(t, ownedTaskDecl)
 	// The native connector update path shares ownedFieldViolation through
-	// txUpdate; assert that seam directly with the connector generation view.
+	// txUpdateMode; assert that seam directly with the connector generation view.
 	view := snapshotAppMCPGeneration(f.app).view
 	if v := ownedFieldViolation(view, "tasks", "title", "STATUS"); v == nil || v.Command != "complete_item" {
 		t.Fatalf("generation view does not carry the owned set: %#v", v)
@@ -307,6 +307,7 @@ func ownedParse(t *testing.T, owns string, columns map[string]map[string]string)
 }
 
 func TestCommandOwnsDeclarationValidation(t *testing.T) {
+	t.Parallel()
 	columns := map[string]map[string]string{
 		"work_items": {"id": "id", "status": "Status", "published_at": "published_at"},
 		"other":      {"flag": "flag"},

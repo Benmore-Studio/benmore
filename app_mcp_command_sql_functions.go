@@ -214,8 +214,6 @@ func commandSQLFunctionRefusal(manifest *AppMCPManifest, flow Flow, where, name 
 	switch strings.ToLower(name) {
 	case "random", "randomblob":
 		hint = " For a server-made random value, declare it under the command's `generated:` and bind `${{ params.generated.<name> }}` in apply SQL."
-	case "current_timestamp", "current_date", "current_time":
-		hint = " For the current time use datetime('now'), date('now') or time('now')."
 	}
 	return fmt.Errorf("%s: %s calls function %q, which approved commands cannot run: it would fail every time it runs. Command SQL may call only: %s.%s",
 		source, where, strings.ToLower(name), strings.Join(allowed, ", "), hint)

@@ -28,6 +28,7 @@ func handoffModelMapPack(t *testing.T) (FeaturePack, map[string][]byte) {
 }
 
 func TestFeatureModelMapsInstallDistinctModelsAndAllReferences(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, parent, child, parentTable, childTable string
 		opts                                         FeatureInstallOptions
@@ -111,6 +112,7 @@ func TestFeatureModelMapsInstallDistinctModelsAndAllReferences(t *testing.T) {
 }
 
 func TestFeatureModelMapsRefuseCollisionsWithoutTargetChanges(t *testing.T) {
+	t.Parallel()
 	for _, mapping := range []map[string]string{
 		{"Handoff": "Task", "HandoffItem": "Task"}, // two explicit targets
 		{"HandoffItem": "Handoff"},                 // collision with an unmapped model

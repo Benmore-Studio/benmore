@@ -15,6 +15,7 @@ import (
 // could authenticate. It now resolves like the map form, and a secret that
 // still holds a template fails closed.
 func TestLegacyVerifySecretResolvesGHAEnvRefs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	SetAppEnv(dir, "HOOK_SECRET", "real-secret-value")
 	t.Cleanup(func() { SetAppEnv(dir, "HOOK_SECRET", "") })

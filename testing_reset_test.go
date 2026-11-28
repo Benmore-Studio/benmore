@@ -127,6 +127,7 @@ func testingResetCount(t *testing.T, db *sql.DB, query string) int {
 // A seed naming an audit table (or any framework table, or DDL) now refuses
 // the whole reset before a row is touched.
 func TestTestingResetRefusesSeedsNamingAuditTable(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		hipaa bool
@@ -192,6 +193,7 @@ func TestTestingResetRefusesSeedsNamingAuditTable(t *testing.T) {
 // {"status":"reset","seeds":true}. The reset is now one transaction: the
 // answer names the failing statement and the data is as it was.
 func TestTestingResetReportsFailedSeedAndRollsBack(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ seeds, want string }{
 		"unknown table":     {"INSERT INTO notes (id, title) VALUES (9, 'first');\nINSERT INTO no_such_table (x) VALUES (1);\nINSERT INTO notes (id, title) VALUES (10, 'third');\n", "seed statement 2"},
 		"unique violation":  {"INSERT INTO notes (id, title) VALUES (9, 'dup');\nINSERT INTO notes (id, title) VALUES (10, 'ok');\nINSERT INTO notes (id, title) VALUES (11, 'dup');\n", "seed statement 3"},
@@ -229,6 +231,7 @@ func TestTestingResetReportsFailedSeedAndRollsBack(t *testing.T) {
 // accounts and sessions kept. A semicolon inside a string literal or a
 // comment no longer splits a statement, and the reset is recorded.
 func TestTestingResetRunsOrdinarySeeds(t *testing.T) {
+	t.Parallel()
 	for _, hipaa := range []bool{false, true} {
 		app, mux, sid := testingResetApp(t, hipaa)
 		seeds := "-- demo rows; reloaded by the admin panel\n" +
@@ -280,6 +283,7 @@ func TestTestingResetRunsOrdinarySeeds(t *testing.T) {
 
 // The reset stays an admin-console action behind CSRF.
 func TestTestingResetStillNeedsAdminAndCSRF(t *testing.T) {
+	t.Parallel()
 	app, mux, sid := testingResetApp(t, false)
 	if _, err := app.DB.Exec(`INSERT INTO _benmore_users (username, email, role, verified) VALUES ('member', 'member@example.com', 'user', 1)`); err != nil {
 		t.Fatal(err)

@@ -177,8 +177,10 @@ func appMCPReadRows(app *App, r *http.Request, table, query string, args ...any)
 	identity, private := r.Context().Value(appMCPPrivateKey{}).(*appMCPPrivateRead)
 	if !private {
 		// Bound to the request: a disconnecting client cancels its list
-		// query, and the default statement deadline applies.
-		return queryNativeRowsContext(r.Context(), app.DB, app, table, query, args...)
+		// query, and the default statement deadline applies. It runs on the
+		// read pool, so it never waits behind writers queued for the write
+		// lock (db_read_pool.go).
+		return queryNativeRowsContext(r.Context(), readPoolFor(app.DB), app, table, query, args...)
 	}
 	if identity == nil || identity.app != app {
 		return nil, errAppMCPGrantDenied
@@ -200,7 +202,7 @@ func appMCPReadCount(app *App, r *http.Request, query string, args []any, target
 		// the same request binding and deadline as the row query.
 		ctx, cancel := withQueryDeadline(r.Context())
 		defer cancel()
-		return app.DB.QueryRowContext(ctx, query, args...).Scan(target)
+		return readPoolFor(app.DB).QueryRowContext(ctx, query, args...).Scan(target)
 	}
 	if identity == nil || identity.app != app {
 		return errAppMCPGrantDenied

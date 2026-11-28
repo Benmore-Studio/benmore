@@ -400,6 +400,14 @@ export const notifications: {
   delete(id: number | string): Promise<void>;
   onNew(callback: (notification: Notification) => void): () => void;
 };
+/** Notifications on the device (`push: true` in app.yaml): every stored notification is also sent to the devices the user subscribed. */
+export const push: {
+  supported(): boolean;
+  status(): Promise<{ supported: boolean; enabled: boolean; permission: 'default' | 'granted' | 'denied' | 'unsupported'; subscribed: boolean }>;
+  /** Asks for the notification permission: call it from a click or tap. */
+  subscribe(): Promise<{ subscribed: true }>;
+  unsubscribe(): Promise<{ subscribed: false }>;
+};
 export function upload(file: File | Blob, opts?: { filename?: string; kind?: string }): Promise<UploadResult>;
 export const audit: { list(filter?: Record<string, string | number | boolean>): Promise<Record<string, unknown>[]> };
 export const permissions: {
@@ -474,6 +482,7 @@ declare const bm: {
   aggregates: typeof aggregates;
   jobs: typeof jobs;
   notifications: typeof notifications;
+  push: typeof push;
   upload: typeof upload;
   audit: typeof audit;
   permissions: typeof permissions;

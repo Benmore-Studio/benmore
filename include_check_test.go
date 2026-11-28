@@ -97,6 +97,7 @@ func TestIncludeCheckFollowsRuntimeResolution(t *testing.T) {
 
 // A partial a page still includes is not deleted from under it.
 func TestIncludeDeleteRefusalNamesPages(t *testing.T) {
+	t.Parallel()
 	dir := bundleCheckApp(t)
 	msg := includeDeleteRefusal(dir, "static/partials/head.html")
 	for _, page := range []string{"static/index.html", "static/login.html", "static/signup.html"} {

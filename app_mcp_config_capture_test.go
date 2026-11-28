@@ -191,6 +191,7 @@ func TestAppMCPMalformedFeatureConfigDoesNotFallBack(t *testing.T) {
 }
 
 func TestAppMCPFeatureSnapshotsDuringPublication(t *testing.T) {
+	t.Parallel()
 	room := parseWSRooms([]byte("ws_rooms: {'room-:id': 'room_members(room_id, member_id)'}"))
 	validators := parseValidatorsYAML([]byte("notes: [{rule: \"title != 'blocked'\", error: blocked}]"))
 	admin := parseAdminConfig([]byte("tables: {notes: {hidden: true}}"))

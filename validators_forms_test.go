@@ -44,6 +44,7 @@ func TestDeadFormAllowsGetNavigationForms(t *testing.T) {
 // `{{.csrf}}` renders empty in gotmpl, and in static/ HTML a hand-written
 // field stops the runtime injecting the real token.
 func TestDeadFormMessagesOfferGetAndNoTokenField(t *testing.T) {
+	t.Parallel()
 	for name, page := range map[string]string{
 		"mustache": `<page><form><input name="city"><button>Go</button></form></page>`,
 		"gotmpl":   "---\nengine: gotmpl\n---\n<form><input name=\"city\"><button>Go</button></form>",

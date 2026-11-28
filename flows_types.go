@@ -160,8 +160,10 @@ type FlowStep struct {
 	// DeleteUpload is an interpolated stored upload reference (private, or
 	// public with `record:`) for the server-only run: delete_upload step.
 	DeleteUpload string
-	// UploadRecord is the `with.record` of a serve_file or delete_upload
-	// step: the row that owns the file (flows_upload_owner.go).
+	// UploadRecord is the `with.record` of a step that reads or deletes an
+	// upload (serve_file, delete_upload, extract_text, convert_to_pdf,
+	// export_docx, inspect_private_upload, render_pdf_signatures): the row
+	// that owns the file (flows_upload_owner.go).
 	UploadRecord *FlowUploadRecord
 	// InspectPrivateUpload reads a bounded app-owned PDF or PNG in the
 	// isolated parser and returns a server-derived hash and dimensions.
@@ -170,6 +172,10 @@ type FlowStep struct {
 	ExtractText *FlowExtractText
 	// RenderPDFSignatures stamps signature PNGs onto a new immutable PDF.
 	RenderPDFSignatures *FlowRenderPDFSignatures
+	// ConvertToPDF prints a private DOCX to a new private PDF; ExportDOCX
+	// writes a private PDF's text to a new private DOCX.
+	ConvertToPDF *FlowPrivateConversion
+	ExportDOCX   *FlowPrivateConversion
 	// RevokeUserID is the authored `user_id` of a command-only
 	// `run: revoke_user_sessions` step (app_mcp_command_revoke.go);
 	// CommandRevokeRef is its compiled captured-intent reference.
@@ -278,10 +284,18 @@ type FlowExtractText struct {
 	OCR        *bool // nil: on
 }
 
+// FlowPrivateConversion is the payload of `run: convert_to_pdf` and
+// `run: export_docx`: the private file to convert (the row that owns it is
+// the step's UploadRecord).
+type FlowPrivateConversion struct {
+	SourcePath string
+}
+
 type FlowRenderPDFSignatures struct {
 	SourcePath     string
 	SourceSHA256   string
 	PlacementsJSON string
+	Flatten        bool // draw form fields into the pages and remove the AcroForm
 }
 
 // FlowTranscribe is the payload for a `run: transcribe` step - local

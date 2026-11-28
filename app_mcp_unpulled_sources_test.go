@@ -13,6 +13,7 @@ import (
 // never match the server. The stale-review notice must say which files are the
 // reason. Hidden files the runtime never reads (.sdd/) are not part of it.
 func TestAppMCPWithheldNoticeNamesSourcesPullNeverWrites(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestAppMCPWithheldNoticeNamesSourcesPullNeverWrites(t *testing.T) {
 }
 
 func TestAppMCPSourceCoversMatchesTheDigestWalk(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]bool{
 		"app.yaml":              true,
 		".sdd/plan.md":          true,

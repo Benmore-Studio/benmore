@@ -185,6 +185,7 @@ func TestRunMigrationsSkipsADropWhoseTargetIsAlreadyGone(t *testing.T) {
 
 // A drop with work to do on this database does it.
 func TestRunMigrationsDropStillDropsWhatTheDatabaseHolds(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()
@@ -220,6 +221,7 @@ func TestRunMigrationsDropStillDropsWhatTheDatabaseHolds(t *testing.T) {
 // nothing is recorded, nothing the file did before the failure stays, and the
 // file is set aside as before.
 func TestRunMigrationsDropThatReallyFailsStillFails(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		file string
 		want string
@@ -275,6 +277,7 @@ func TestRunMigrationsDropThatReallyFailsStillFails(t *testing.T) {
 // same question of a failed statement as the runner, so a drop of what is
 // already gone does not make the generator abandon the file.
 func TestMigrationStatementAlreadyAppliedCoversDrops(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, _ := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	defer db.Close()

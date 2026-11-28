@@ -82,6 +82,7 @@ func TestAppMCPCommandPrepareRefusalOnlyFiresWhenItsConditionHolds(t *testing.T)
 }
 
 func TestAppMCPCommandRuntimeRefusalRespondIsPreparePhaseOnly(t *testing.T) {
+	t.Parallel()
 	refusal := func(status int, body map[string]any) FlowStep {
 		return FlowStep{Type: "respond", Respond: &FlowRespond{Status: status, JSON: body}}
 	}

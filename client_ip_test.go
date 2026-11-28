@@ -51,6 +51,10 @@ func TestResolveClientIP(t *testing.T) {
 		{"private load balancer", "true", false, req{remote: "10.1.2.3:5000", xff: "198.51.100.9, 10.1.2.4"}, "198.51.100.9"},
 		{"cidr list", "10.0.0.0/8", false, req{remote: "10.1.2.3:5000", xff: "198.51.100.9"}, "198.51.100.9"},
 		{"cidr list other peer", "10.0.0.0/8", false, req{remote: "172.16.0.1:5000", xff: "198.51.100.9"}, "172.16.0.1"},
+		// A self-hosted nginx on the same box, declared as one loopback address.
+		{"loopback proxy declared", "127.0.0.1/32", false, req{remote: "127.0.0.1:5000", xff: "198.51.100.9"}, "198.51.100.9"},
+		{"loopback proxy declared platform", "127.0.0.1/32", true, req{remote: "127.0.0.1:5000", xff: "6.6.6.6, 198.51.100.9"}, "198.51.100.9"},
+		{"loopback proxy declared v6 peer", "127.0.0.1/32", false, req{remote: "[::1]:5000", xff: "198.51.100.9"}, "::1"},
 		{"hop with port", "1", false, req{remote: "127.0.0.1:5000", xff: "[2001:db8::9]:443"}, "2001:db8::9"},
 		{"x-real-ip", "1", false, req{remote: "127.0.0.1:5000", real: "198.51.100.9"}, "198.51.100.9"},
 		{"x-real-ip untrusted peer", "", false, req{remote: "127.0.0.1:5000", real: "198.51.100.9"}, "127.0.0.1"},

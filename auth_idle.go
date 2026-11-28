@@ -109,7 +109,7 @@ func requestIsBackground(r *http.Request) bool {
 // getAppSession is GetSessionFromDB plus the app's idle timeout. Every
 // credential-to-session lookup that has an app and a request goes through it.
 func getAppSession(app *App, r *http.Request, token string) *Session {
-	s := GetSessionFromDB(app.DB, token)
+	s := GetSessionFromDBContext(requestContext(r), app.DB, token)
 	if !sessionWithinIdle(app, r, s) {
 		return nil
 	}
@@ -137,16 +137,17 @@ func sessionIdleLast(q interface {
 // read is treated as idle (fail closed). API tokens have their own expiry and
 // are not subject to it.
 func sessionWithinIdle(app *App, r *http.Request, s *Session) bool {
-	timeout := idleTimeoutFor(app)
-	if s == nil || timeout <= 0 || strings.HasPrefix(s.ID, "apitoken:") {
-		return s != nil
-	}
-	now := time.Now().Unix()
-	last, err := sessionIdleLast(app.DB, "_benmore_sessions", s.ID)
-	if err != nil {
+	if s == nil {
 		return false
 	}
-	if now-last > int64(timeout.Seconds()) {
+	now := time.Now().Unix()
+	verdict, last := sessionIdleVerdict(app, newCtxQuerier(requestContext(r), app.DB), s, now)
+	switch verdict {
+	case idleNotSubject:
+		return true
+	case idleUnreadable:
+		return false
+	case idleEnded:
 		app.DB.Exec("DELETE FROM _benmore_sessions WHERE id = ?", s.ID)
 		return false
 	}
@@ -154,4 +155,37 @@ func sessionWithinIdle(app *App, r *http.Request, s *Session) bool {
 		app.DB.Exec("UPDATE _benmore_sessions SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?", now, s.ID, now)
 	}
 	return true
+}
+
+// idleVerdict is what auth.idle_timeout says about a stored session.
+type idleVerdict int
+
+const (
+	idleNotSubject idleVerdict = iota // no timeout configured, or an API token
+	idleActive                        // within the timeout
+	idleEnded                         // idle for longer than the timeout
+	idleUnreadable                    // its last activity cannot be read: treated as ended
+)
+
+// sessionIdleVerdict is the one decision of auth.idle_timeout for a stored
+// session at the unix time now, with the time of its last counted request.
+// It only reads: nothing is deleted and nothing is counted as activity, so a
+// caller that is no request of the person's (push delivery,
+// storedSessionStateOf) asks the same question a request does without
+// keeping the session alive.
+func sessionIdleVerdict(app *App, q interface {
+	QueryRow(string, ...any) *sql.Row
+}, s *Session, now int64) (idleVerdict, int64) {
+	timeout := idleTimeoutFor(app)
+	if timeout <= 0 || strings.HasPrefix(s.ID, "apitoken:") {
+		return idleNotSubject, 0
+	}
+	last, err := sessionIdleLast(q, "_benmore_sessions", s.ID)
+	if err != nil {
+		return idleUnreadable, 0
+	}
+	if now-last > int64(timeout.Seconds()) {
+		return idleEnded, last
+	}
+	return idleActive, last
 }

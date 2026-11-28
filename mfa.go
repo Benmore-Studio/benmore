@@ -29,9 +29,6 @@ import (
 // When the role is listed, password authentication alone does not grant
 // a session - the user must enroll in MFA before one is issued.
 func roleRequiresMFAEnrollment(app *App, role string) bool {
-	if app == nil || app.Design == nil {
-		return false
-	}
 	raw := mfaRequiredRoles(app)
 	if raw == "" {
 		return false

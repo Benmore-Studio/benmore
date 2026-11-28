@@ -16,6 +16,7 @@ import (
 // exactly once, so callers can log a bucket running dry without logging every
 // request.
 func TestRateLimiterCheck_RetryAfterAndFirstDenial(t *testing.T) {
+	t.Parallel()
 	rl := NewRateLimiter(2, time.Minute)
 	for i := 0; i < 2; i++ {
 		if ok, retry, first := rl.Check("k"); !ok || retry != 0 || first {
@@ -38,6 +39,7 @@ func TestRateLimiterCheck_RetryAfterAndFirstDenial(t *testing.T) {
 }
 
 func TestRateLimiterCheck_SharedMode(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "rl.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +61,7 @@ func TestRateLimiterCheck_SharedMode(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_SetsRetryAfter(t *testing.T) {
+	t.Parallel()
 	h := RateLimitMiddleware(NewRateLimiter(1, time.Minute), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	send := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/api/x", nil)

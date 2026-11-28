@@ -992,10 +992,6 @@ func autoRestoreFromBackup(dir string, cause error) (bool, error) {
 	return autoRestoreFromBackupInternal(dir, cause, nil, false)
 }
 
-func autoRestoreFromBackupWithLease(dir string, cause error, lease *appMCPAuthorityLease) (bool, error) {
-	return autoRestoreFromBackupInternal(dir, cause, lease, true)
-}
-
 func autoRestoreFromBackupInternal(dir string, cause error, lease *appMCPAuthorityLease, policyHeld bool) (bool, error) {
 	backupDir := filepath.Join(dir, backupDirName)
 
@@ -1354,10 +1350,6 @@ func formatDriftSummary(drifts []SchemaDrift) string {
 		return "unknown drift"
 	}
 	return strings.Join(parts, ", ")
-}
-
-func restoreAfterPostMigrationFailure(dir string, db *sql.DB, backupPath string, cause error) error {
-	return restoreAfterPostMigrationFailureWithLease(dir, db, backupPath, cause, nil)
 }
 
 func restoreAfterPostMigrationFailureWithLease(dir string, db *sql.DB, backupPath string, cause error, lease *appMCPAuthorityLease) error {

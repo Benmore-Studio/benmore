@@ -17,6 +17,7 @@ var docsPointerAPICommand = regexp.MustCompile("`benmore api <app> ([^`]*)`")
 // topic does. (That every named topic is registered is checked against the
 // registry in the platform build: TestDocsAliasPointersNameRegisteredTopics.)
 func TestAgentDocsPointerNamesTheTopicThatCoversTheAlias(t *testing.T) {
+	t.Parallel()
 	for alias, want := range map[string]string{
 		"hook": "hooks", "flow": "flows", "workflow": "workflows", "ws": "websocket",
 		"migrations": "schema", "migrate": "schema", "prisma": "schema",

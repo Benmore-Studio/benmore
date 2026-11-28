@@ -10,6 +10,7 @@ import (
 )
 
 func TestErrorClientContextValidation(t *testing.T) {
+	t.Parallel()
 	var body clientErrorBody
 	if err := json.Unmarshal([]byte(`{"message":"failure","kind":"http","level":"fatal","request_id":"abcdef0123456789","method":"GET","path":"/api/items?secret=yes","status":502,"tags":{"screen":"editor","BAD KEY":"no","request_id":"spoofed"},"breadcrumbs":[{"type":"http","message":"GET /items","data":{"path":"/items?secret=yes","status":502}},{"type":"unknown","message":"drop"}]}`), &body); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestErrorClientContextValidation(t *testing.T) {
 }
 
 func TestErrorClientBreadcrumbExportScrubs(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	storeAppEnv(app.Dir, map[string]string{"SECRET": "private123value"})
 	body := clientErrorBody{Message: "manual", Kind: "manual", Tags: map[string]string{"screen": "owner@example.com"}, Breadcrumbs: []breadcrumb{{Type: "console", Message: "private123value owner@example.com 123456789012"}}}

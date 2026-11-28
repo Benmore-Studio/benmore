@@ -20,6 +20,7 @@ func openSingletonDB(t *testing.T) *sql.DB {
 }
 
 func TestTableHasUniqueUserID(t *testing.T) {
+	t.Parallel()
 	db := openSingletonDB(t)
 	defer db.Close()
 

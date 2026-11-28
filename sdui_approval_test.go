@@ -75,6 +75,7 @@ var mount = mkEl('mount');
 // request stored as `Bob@Example.com` showed bob no buttons although the
 // server lets him decide it.
 func TestSDUIApprovalOffersDecisionToApproverInAnyLetterCase(t *testing.T) {
+	t.Parallel()
 	const pending = `{id: 5, status: 'pending', requested_by: 1, approver_email: 'Bob@Example.com', title: 'Wire'}`
 	if html := sduiApprovalHTML(t, `{id: 2, email: 'bob@example.com', role: 'user'}`, pending); !strings.Contains(html, `data-decide="approved"`) {
 		t.Errorf("approver addressed in another letter case gets no decision buttons: %s", html)

@@ -136,6 +136,7 @@ func bmRun(t *testing.T, vm *goja.Runtime, setup, expr string) (map[string]any, 
 // turn every non-JSON body into {error: <body>}, so an image resolved as
 // {error: "<PNG bytes>"} with the bytes mangled into a string.
 func TestBMFlowsResolveBinaryAndTextAnswers(t *testing.T) {
+	t.Parallel()
 	vm := bmFlowsVM(t)
 
 	got, calls := bmRun(t, vm, `routes['GET /api/img/7'] = [200, 'image/png', '\x89PNG\r\n\x1a\nbytes'];`, `flows.img({ id: 7 })`)
@@ -175,6 +176,7 @@ func TestBMFlowsResolveBinaryAndTextAnswers(t *testing.T) {
 // Errors stay errors: a non-2xx answer throws whatever its type, with the
 // server's text as the message.
 func TestBMFlowsNon2xxStillThrows(t *testing.T) {
+	t.Parallel()
 	vm := bmFlowsVM(t)
 	got, _ := bmRun(t, vm, `routes['GET /api/denied'] = [403, 'text/plain; charset=utf-8', 'Forbidden'];`, `flows.denied()`)
 	if got["error"] != "Forbidden" || got["status"] != float64(403) {
@@ -194,6 +196,7 @@ func TestBMFlowsNon2xxStillThrows(t *testing.T) {
 // where the flow binds them. They used to be dropped, and a body made the
 // browser's fetch throw "Request with GET/HEAD method cannot have body".
 func TestBMFlowsGETSendsInputsAsQuery(t *testing.T) {
+	t.Parallel()
 	vm := bmFlowsVM(t)
 	setup := `routes['GET /api/img/7'] = [200, 'image/png', 'png']; routes['GET /api/search'] = [200, 'application/json', '[]'];`
 
@@ -247,6 +250,7 @@ func TestBMFlowsGETSendsInputsAsQuery(t *testing.T) {
 // bm.api returns the same shapes as bm.flows: a 2xx non-JSON answer is a
 // success carrying text or a Blob, a non-2xx one is {error: text}.
 func TestBMAPIRawReturnsBodyByContentType(t *testing.T) {
+	t.Parallel()
 	vm := bmFlowsVM(t)
 	setup := `routes['GET /u/a.pdf'] = [200, 'application/pdf', '%PDF-1.7']; routes['GET /notes.txt'] = [200, 'text/plain', 'hello']; routes['GET /gone'] = [410, 'text/plain', 'gone']; routes['GET /p'] = [200, 'application/problem+json', '{"title":"x"}'];`
 	got, _ := bmRun(t, vm, setup, `request('GET', '/u/a.pdf')`)
@@ -292,6 +296,7 @@ func getFlowsApp() *App {
 // GET flows are typed without a body: their inputs and path params are the
 // one params argument, sent as the path and query string.
 func TestGeneratedFlowTypesGETHasNoBody(t *testing.T) {
+	t.Parallel()
 	full := GenerateBMTypes(getFlowsApp())
 	out := flowMapSection(full)
 	for _, want := range []string{

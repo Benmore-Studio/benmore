@@ -25,6 +25,9 @@ package main
 //   BENMORE_PLATFORM_MEDIA_BUCKET        S3 bucket (e.g. my-media-bucket)
 //   BENMORE_PLATFORM_MEDIA_REGION        default us-east-1
 //   BENMORE_PLATFORM_MEDIA_CDN_DOMAIN    e.g. cdn.example.com
+//   BENMORE_PLATFORM_MEDIA_LEGACY_CDN_DOMAINS  earlier CDN domains whose stored
+//                                        URLs still resolve (comma-separated
+//                                        host names; unset = none)
 //   BENMORE_PLATFORM_MEDIA_KEYPAIR_ID    CloudFront public-key id (signing)
 //   BENMORE_PLATFORM_MEDIA_PRIVATE_KEY_B64   base64 RSA private key PEM
 //   BENMORE_PLATFORM_MEDIA_PRIVATE_KEY   (alt) inline PEM
@@ -45,6 +48,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"os"
 	"path/filepath"
@@ -55,11 +59,17 @@ import (
 
 // PlatformMediaConfig is the resolved deployment-wide media backend (nil = unset).
 type PlatformMediaConfig struct {
-	Bucket     string
-	Region     string
-	CDNDomain  string
-	KeyPairID  string
-	PrivateKey *rsa.PrivateKey // for CloudFront signed URLs (private files)
+	Bucket    string
+	Region    string
+	CDNDomain string
+	// LegacyCDNDomains are earlier media CDN domains whose URLs apps still
+	// store (files uploaded before the deployment moved its CDN domain; the
+	// distribution keeps answering both names). cdnURLForServe answers them
+	// under the CURRENT domain. Operator configuration only
+	// (platformMediaLegacyCDNDomainsEnv); empty means no host is an alias.
+	LegacyCDNDomains []string
+	KeyPairID        string
+	PrivateKey       *rsa.PrivateKey // for CloudFront signed URLs (private files)
 	// S3Key/S3Secret are an OPTIONAL scoped static credential for the upload
 	// PUT/DELETE. When set they're used directly; when empty the S3 client
 	// falls back to the EC2 instance role via IMDS. On the hardened platform
@@ -103,6 +113,7 @@ func loadPlatformMediaConfig() *PlatformMediaConfig {
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
 	}
+	cfg.LegacyCDNDomains = parseLegacyMediaHosts(os.Getenv(platformMediaLegacyCDNDomainsEnv), cfg.CDNDomain)
 	// A hosted tenant process signs through the router's presign broker and
 	// never loads the deployment-wide CloudFront key, even if its environment
 	// still carries one (a tenant.env written before signing moved to the
@@ -142,9 +153,6 @@ func loadPlatformMediaConfig() *PlatformMediaConfig {
 func (c *PlatformMediaConfig) canSign() bool {
 	return c != nil && c.PrivateKey != nil && c.KeyPairID != ""
 }
-
-// mediaCDNEnabled reports whether the platform CDN media backend is active.
-func mediaCDNEnabled() bool { return getPlatformMedia() != nil }
 
 // appMediaInstance is the instance subdomain an app process serves: the
 // basename of its dir (<sub> for prod, <sub>-dev for the dev instance).
@@ -218,6 +226,9 @@ func isPrivateUploadPath(p string) bool {
 // (defense-in-depth on top of the upload-time MIME block + the CDN CSP).
 func uploadContentMeta(ext, sniffed, downloadName string) (contentType, disposition string) {
 	contentType = mime.TypeByExtension("." + ext)
+	if contentType == "" && strings.EqualFold(ext, "docx") {
+		contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	}
 	if contentType == "" {
 		contentType = sniffed
 	}
@@ -323,6 +334,7 @@ func (c *CDNStorage) Delete(path string) error {
 // (→ caller signs), and ok=false if it isn't a CDN-servable media path.
 func cdnURLForServe(app *App, raw string, cfg *PlatformMediaConfig) (url string, isPrivate bool, ok bool) {
 	prefix := "https://" + cfg.CDNDomain + "/"
+	raw = currentCDNSpelling(raw, prefix, cfg.LegacyCDNDomains)
 	if strings.HasPrefix(raw, prefix) {
 		clean := raw
 		if i := strings.IndexByte(clean, '?'); i >= 0 {
@@ -350,6 +362,61 @@ func cdnURLForServe(app *App, raw string, cfg *PlatformMediaConfig) (url string,
 		return prefix + key, strings.HasPrefix(key, "private/"), true
 	}
 	return "", false, false
+}
+
+// platformMediaLegacyCDNDomainsEnv names the earlier media CDN domains of this
+// deployment, comma-separated host names (PlatformMediaConfig.LegacyCDNDomains).
+// The framework knows no domain of its own: with the key unset no host is an
+// alias. A BENMORE_PLATFORM_ key, so an app cannot set it (tenantReservedEnvKey);
+// tenant units receive it through scripts/tenant-env.py.
+const platformMediaLegacyCDNDomainsEnv = "BENMORE_PLATFORM_MEDIA_LEGACY_CDN_DOMAINS"
+
+// parseLegacyMediaHosts reads the legacy host list. An entry is a bare host
+// name (a leading https:// and a trailing slash are dropped); anything else -
+// a port, a path, userinfo, a wildcard - is refused with a log line and
+// aliases nothing, and the current domain is never its own alias.
+func parseLegacyMediaHosts(value, current string) []string {
+	var hosts []string
+	for _, entry := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+		host := strings.TrimSuffix(strings.TrimPrefix(entry, "https://"), "/")
+		if !legacyMediaHostName(host) {
+			log.Printf("  WARN: media: %s entry %q is not a host name; ignored", platformMediaLegacyCDNDomainsEnv, entry)
+			continue
+		}
+		if host == current {
+			continue
+		}
+		hosts = append(hosts, host)
+	}
+	return hosts
+}
+
+// legacyMediaHostName accepts a DNS host name and nothing a URL could carry
+// beside one (no port, path, userinfo, query or wildcard).
+func legacyMediaHostName(host string) bool {
+	if host == "" || len(host) > 253 || host[0] == '.' || host[0] == '-' || host[len(host)-1] == '.' || host[len(host)-1] == '-' {
+		return false
+	}
+	for _, c := range host {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return false
+		}
+	}
+	return !strings.Contains(host, "..")
+}
+
+// currentCDNSpelling rewrites a URL on one of the deployment's legacy media
+// hosts to the same key under prefix (https://<current CDN>/); anything else is
+// returned as given. Only the host changes: the tenant clamp and key rules
+// still run on the rewritten key, so every comparison and signature sees one
+// spelling per key.
+func currentCDNSpelling(raw, prefix string, legacy []string) string {
+	for _, h := range legacy {
+		if key, ok := strings.CutPrefix(raw, "https://"+h+"/"); ok && "https://"+h+"/" != prefix {
+			return prefix + key
+		}
+	}
+	return raw
 }
 
 // mediaKeyVisibility is the one containment rule for a bucket key

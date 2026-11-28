@@ -423,17 +423,6 @@ func isValidColumnName(s string) bool {
 	return true
 }
 
-// applyAPIWhere applies just the `?where[…]=val` + `?col=val` +
-// `?col__op=val` filter conditions to baseSQL. ORDER / LIMIT / OFFSET
-// are NOT appended - call applyAPIOrderLimit afterwards (or use
-// applyAPIFilters which composes both). Used by handleList both for
-// the row-fetch path AND the COUNT(*) wrap on `?count=true` - the
-// count needs the same WHERE clauses as the data fetch but no ORDER
-// or LIMIT.
-func applyAPIWhere(baseSQL string, r *http.Request, table string, validCols ...map[string]bool) (string, []any) {
-	return applyAPIWhereWithApp(baseSQL, r, table, nil, nil, validCols...)
-}
-
 // apiFilterReservedParam reports whether a query key is a pagination / sort /
 // projection control rather than a column filter.
 func apiFilterReservedParam(key string) bool {
@@ -722,14 +711,6 @@ func sqlHasWhereKeyword(query string) bool {
 	return false
 }
 
-// applyAPIFilters wraps applyAPIWhere with ORDER BY + LIMIT/OFFSET
-// composition. This is the canonical entry point for the row-fetch
-// path in handleList; the COUNT(*) path uses applyAPIWhere directly
-// since it neither orders nor paginates.
-func applyAPIFilters(baseSQL string, r *http.Request, table string, validCols ...map[string]bool) (string, []any) {
-	return applyAPIFiltersWithApp(baseSQL, r, table, nil, nil, validCols...)
-}
-
 func applyAPIFiltersWithApp(baseSQL string, r *http.Request, table string, app *App, session *Session, validCols ...map[string]bool) (string, []any) {
 	query, args := applyAPIWhereWithApp(baseSQL, r, table, app, session, validCols...)
 
@@ -942,34 +923,6 @@ func apiOffsetPagination(r *http.Request) (page, perPage int) {
 	return page, perPage
 }
 
-// selectFields limits returned fields: ?fields=name,email
-func selectFields(r *http.Request, defaultFields string) string {
-	fields := r.URL.Query().Get("fields")
-	if fields == "" {
-		return defaultFields
-	}
-	// Validate field names (prevent injection)
-	var safe []string
-	for _, f := range strings.Split(fields, ",") {
-		f = strings.TrimSpace(f)
-		// Only allow alphanumeric and underscore
-		valid := true
-		for _, c := range f {
-			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
-				valid = false
-				break
-			}
-		}
-		if valid && f != "" {
-			safe = append(safe, f)
-		}
-	}
-	if len(safe) == 0 {
-		return defaultFields
-	}
-	return strings.Join(safe, ", ")
-}
-
 func queryParamInt(r *http.Request, key string, defaultVal int) int {
 	v := r.URL.Query().Get(key)
 	if v == "" {
@@ -983,45 +936,3 @@ func queryParamInt(r *http.Request, key string, defaultVal int) int {
 }
 
 // ===== Dynamic Route Params =====
-
-// LoadDynamicPages handles pages with :param in filename.
-// e.g., deals_[id].html → /deals/:id
-func ResolveDynamicRoute(pages map[string]*Page, path string) (*Page, map[string]string) {
-	// Try exact match first
-	if p, ok := pages[path]; ok {
-		return p, nil
-	}
-
-	// Try dynamic routes
-	for route, page := range pages {
-		if !strings.Contains(route, ":") {
-			continue
-		}
-		params := matchDynamicRoute(route, path)
-		if params != nil {
-			return page, params
-		}
-	}
-
-	return nil, nil
-}
-
-func matchDynamicRoute(pattern, path string) map[string]string {
-	patternParts := strings.Split(pattern, "/")
-	pathParts := strings.Split(path, "/")
-
-	if len(patternParts) != len(pathParts) {
-		return nil
-	}
-
-	params := make(map[string]string)
-	for i, pp := range patternParts {
-		if strings.HasPrefix(pp, ":") {
-			params[strings.TrimPrefix(pp, ":")] = pathParts[i]
-		} else if pp != pathParts[i] {
-			return nil
-		}
-	}
-
-	return params
-}

@@ -105,6 +105,7 @@ jobs:
 }
 
 func TestStrictJSONFlagMustBeAValidYAMLBoolean(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`null`, `"true"`, `1`, `yes`, `{}`} {
 		source := fmt.Sprintf("on:\n  request:\n    method: POST\n    path: /api/flag\n    strict_json: %s\njobs:\n  apply:\n    steps:\n      - run: respond\n        with: {status: 200, json: {ok: true}}\n", raw)
 		if _, err := parseGHAFlowFile("flows/flag.yaml", []byte(source)); err == nil {

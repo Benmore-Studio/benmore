@@ -114,6 +114,7 @@ func TestAppMCPCapturedPagesRenderReviewedGeneration(t *testing.T) {
 }
 
 func TestAppMCPCapturedSourceAbsenceNeverReadsDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "index.html", `<page auth="none">late`)
 	writeTestFile(t, dir, "head.html", "late-head")

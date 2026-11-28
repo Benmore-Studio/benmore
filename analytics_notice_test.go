@@ -13,6 +13,7 @@ import (
 // so the default text claims neither, and an app names what it adds in
 // seo.cookie_notice. Page scripts can wait for the choice and reopen it.
 func TestCookieNoticeTextIsAccurateAndConfigurable(t *testing.T) {
+	t.Parallel()
 	def := AnalyticsCookieNotice(&App{Design: &DesignConfig{SEO: map[string]string{}}})
 	for _, banned := range []string{"anonymous", "No third-party"} {
 		if strings.Contains(def, banned) {

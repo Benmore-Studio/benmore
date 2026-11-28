@@ -13,6 +13,7 @@ import (
 )
 
 func TestRenderTemplateKeepsSharedFrontmatterPageImmutable(t *testing.T) {
+	t.Parallel()
 	for _, engine := range []string{"mustache", "gotmpl", "raw"} {
 		t.Run(engine, func(t *testing.T) {
 			app := ssrTestApp(t)
@@ -46,6 +47,7 @@ func TestRenderTemplateKeepsSharedFrontmatterPageImmutable(t *testing.T) {
 }
 
 func TestFrontmatterRenderConcurrentWithContextGraph(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	ssrLoadPages(t, app, map[string]string{
 		"report.html": "---\nengine: gotmpl\nlayout: none\n---\n<p>{{.message}}</p>",
@@ -77,6 +79,7 @@ func TestFrontmatterRenderConcurrentWithContextGraph(t *testing.T) {
 }
 
 func TestFrontmatterRenderLocalOwnerScope(t *testing.T) {
+	t.Parallel()
 	for _, engine := range []string{"mustache", "gotmpl"} {
 		t.Run(engine, func(t *testing.T) {
 			app := ssrTestApp(t)
@@ -105,6 +108,7 @@ func TestFrontmatterRenderLocalOwnerScope(t *testing.T) {
 }
 
 func TestFrontmatterRenderErrorRestoresPageContext(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	page := &Page{RawHTML: "---\nengine: gotmpl\nlayout: none\n---\n{{if}}"}
 	before := *page

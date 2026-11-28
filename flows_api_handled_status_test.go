@@ -115,6 +115,7 @@ func TestRunAPIHandledStatusesCapturesOnlyOptedIn4xx(t *testing.T) {
 }
 
 func TestRunAPIHandledStatusesRejectsMalformedAndPaginatedConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		with string
@@ -183,6 +184,7 @@ jobs:
 }
 
 func TestRunAPIHandledStatusesRejectsLegacySyntax(t *testing.T) {
+	t.Parallel()
 	source := `google_callback:
   trigger: POST /api/google-callback
   steps:
@@ -209,6 +211,7 @@ func TestRunAPIHandledStatusesRejectsLegacySyntax(t *testing.T) {
 }
 
 func TestRunAPIHandledStatusesPreservesLegacyJSONPayloadKey(t *testing.T) {
+	t.Parallel()
 	source := `legacy_google_post:
   trigger: POST /api/test-google-post
   steps:
@@ -291,6 +294,7 @@ jobs:
 }
 
 func TestRunAPIHandledStatusesCannotBypassUnconditionalURLValidation(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{Data: map[string]any{}, Params: map[string]string{}}
 	step := &FlowStep{Name: "fetch", API: &FlowAPICall{
 		Method: http.MethodGet, URL: "http://127.0.0.1/private", HandledStatuses: []int{400},

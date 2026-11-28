@@ -14,10 +14,16 @@ jobs:
         with: { query: "SELECT id, file_url, signature_url FROM documents WHERE id = :id AND user_id = :user_id" }
       - id: pdf
         run: inspect_private_upload
-        with: { source_path: "${{ steps.doc.outputs.file_url }}", kind: pdf }
+        with:
+          source_path: "${{ steps.doc.outputs.file_url }}"
+          kind: pdf
+          record: { table: documents, id: "${{ steps.doc.outputs.id }}" }   # the row that stores the file
       - id: sig
         run: inspect_private_upload
-        with: { source_path: "${{ steps.doc.outputs.signature_url }}", kind: png }
+        with:
+          source_path: "${{ steps.doc.outputs.signature_url }}"
+          kind: png
+          record: { table: documents, id: "${{ steps.doc.outputs.id }}" }
       - id: place
         run: sql                      # one placement on the last page, as JSON text
         with:
@@ -32,6 +38,7 @@ jobs:
           source_path: "${{ steps.pdf.outputs.source_path }}"
           source_sha256: "${{ steps.pdf.outputs.source_sha256 }}"   # the bytes that were inspected
           placements_json: "${{ steps.place.outputs.placements }}"
+          record: { table: documents, id: "${{ steps.doc.outputs.id }}" }
       - run: sql
         expect_rows: "=1"
         with:

@@ -113,6 +113,7 @@ func TestParamsStepIDInAsyncWorker(t *testing.T) {
 // The flattened lookup (conditions, pipes, SQL params) and the direct one
 // agree.
 func TestParamsStepIDLookupIsRequestOnly(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		Data:        map[string]any{"flag2": []map[string]any{{"v": "row"}}, "other": "o", "plain": "p"},
 		Params:      map[string]string{},

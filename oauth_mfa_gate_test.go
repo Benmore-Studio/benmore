@@ -12,6 +12,7 @@ import (
 // A social login is one factor: an MFA-enrolled account must be sent to the
 // second-factor step, with no session issued.
 func TestOAuthMFAGateRequiresSecondFactor(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureUsersTable(app.DB)

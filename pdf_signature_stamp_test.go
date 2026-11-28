@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -91,7 +92,7 @@ func TestStampPDFSignaturesMultipageCropAndRotation(t *testing.T) {
 		{Page: 3, Rect: pdfStampRect{X: .25, Y: .2, Width: .5, Height: .5}, Signature: signature},
 		{Page: 4, Rect: pdfStampRect{X: .25, Y: .2, Width: .5, Height: .5}, Signature: signature},
 	}
-	got, err := stampPDFSignatures(context.Background(), source, placements)
+	got, err := stampPDFSignatures(context.Background(), source, placements, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func TestStampPDFSignaturesRejectsInvalidInputs(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := stampPDFSignatures(context.Background(), tc.pdf, []pdfStampPlacement{tc.placement})
+			_, err := stampPDFSignatures(context.Background(), tc.pdf, []pdfStampPlacement{tc.placement}, false)
 			if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantContain)) {
 				t.Fatalf("error = %v, want text %q", err, tc.wantContain)
 			}
@@ -297,9 +298,9 @@ func TestStampPDFSignaturesRejectsEncryptedSource(t *testing.T) {
 			}
 			_, err := stampPDFSignatures(context.Background(), encrypted.Bytes(), []pdfStampPlacement{{
 				Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1),
-			}})
-			if err == nil {
-				t.Fatal("encrypted source was accepted")
+			}}, false)
+			if !errors.Is(err, errPDFSourceEncrypted) {
+				t.Fatalf("encrypted source was not refused as encrypted: %v", err)
 			}
 		})
 	}
@@ -310,7 +311,7 @@ func TestStampPDFSignaturesRejectsCanceledContext(t *testing.T) {
 	cancel()
 	_, err := stampPDFSignatures(ctx, stampFixturePDF(), []pdfStampPlacement{{
 		Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1),
-	}})
+	}}, false)
 	if err == nil {
 		t.Fatal("canceled context was accepted")
 	}
@@ -320,7 +321,7 @@ func TestStampPDFSignaturesRejectsExistingCryptographicSignatureMarker(t *testin
 	source := stampSignedFixturePDF()
 	_, err := stampPDFSignatures(context.Background(), source, []pdfStampPlacement{{
 		Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1),
-	}})
+	}}, false)
 	if err == nil || !strings.Contains(err.Error(), "existing cryptographic signatures") {
 		t.Fatalf("PDF with an existing cryptographic signature was not explicitly rejected: %v", err)
 	}
@@ -333,5 +334,178 @@ func TestPDFStampLimitWriterRejectsOversizeOutput(t *testing.T) {
 	}
 	if _, err := w.Write([]byte("d")); err != errPDFStampLimit {
 		t.Fatalf("overflow write error = %v, want %v", err, errPDFStampLimit)
+	}
+}
+
+// A fillable form with Reader usage rights (/Perms /UR3, SigFlags AppendOnly)
+// has no signer: it stamps, and the copy drops the voided usage rights. A
+// certified document (/Perms /DocMDP) is still refused. The worker reports
+// each refusal as a fixed code the parent turns back into the same error.
+func TestStampPDFSignaturesAcceptsReaderUsageRightsOnly(t *testing.T) {
+	usageRights := func(perms string) []byte {
+		return stampPDFObjects([]string{
+			"<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 2 /Fields [] >> /Perms << " + perms + " 5 0 R >> >>",
+			"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+			"<< /Length 0 >>\nstream\n\nendstream",
+			"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 10 10] /Contents <00> >>",
+		})
+	}
+	placement := []pdfStampPlacement{{Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1)}}
+	if _, err := inspectPDF(usageRights("/UR3")); err != nil {
+		t.Fatalf("usage-rights form refused at inspect: %v", err)
+	}
+	got, err := stampPDFSignatures(context.Background(), usageRights("/UR3"), placement, false)
+	if err != nil {
+		t.Fatalf("usage-rights form refused at stamp: %v", err)
+	}
+	if bytes.Contains(got.PDF, []byte("/Perms")) || bytes.Contains(got.PDF, []byte("/SigFlags")) {
+		t.Fatal("stamped copy still carries the voided usage rights")
+	}
+	if _, err := inspectPDF(got.PDF); err != nil {
+		t.Fatalf("stamped copy does not read back: %v", err)
+	}
+	if _, err := stampPDFSignatures(context.Background(), usageRights("/DocMDP"), placement, false); !errors.Is(err, errPDFSourceSigned) {
+		t.Fatalf("certified document was not refused as signed: %v", err)
+	}
+	signedWithUsageRights := stampPDFObjects([]string{
+		"<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 2 /Fields [] >> /Perms << /UR3 5 0 R >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		// A signed widget written directly in /Annots, outside /Fields: only the object search finds it.
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 1 1] /V 6 0 R >>] >>",
+		"<< /Length 0 >>\nstream\n\nendstream",
+		"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 10 10] /Contents <00> >>",
+		"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 10 10] /Contents <00> >>",
+	})
+	if _, err := inspectPDF(signedWithUsageRights); !errors.Is(err, errPDFSourceSigned) {
+		t.Fatalf("signed widget beside usage rights was not refused: %v", err)
+	}
+	emptyPerms := stampPDFObjects([]string{
+		"<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 2 /Fields [] >> /Perms << >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+		"<< /Length 0 >>\nstream\n\nendstream",
+	})
+	if _, err := inspectPDF(emptyPerms); !errors.Is(err, errPDFSourceSigned) {
+		t.Fatalf("empty /Perms lifted the AppendOnly refusal: %v", err)
+	}
+	if code := pdfWorkerFailureCode(fmt.Errorf("x: %w", errPDFStampWorkerRequest)); code != "" || pdfWorkerFailure([]byte(pdfWorkerFailureLine+":"+code)) != nil {
+		t.Fatal("a malformed worker request must stay unavailable tooling, not a file refusal")
+	}
+	if _, err := inspectPDF([]byte("%PDF-1.4\nnot a pdf")); pdfWorkerFailureCode(err) != "unreadable" {
+		t.Fatalf("broken PDF code = %q", pdfWorkerFailureCode(err))
+	}
+	for _, want := range []error{errPDFSourceSigned, errPDFSourceEncrypted, errPDFStampLimit, errPDFSourceUnreadable, errPDFFormAppearanceMissing} {
+		line := []byte(pdfWorkerFailureLine + ":" + pdfWorkerFailureCode(fmt.Errorf("wrapped: %w", want)) + "\n")
+		if got := pdfWorkerFailure(line); got != want {
+			t.Fatalf("worker line %q maps to %v, want %v", line, got, want)
+		}
+	}
+	if pdfWorkerFailure([]byte("pdf_stamp_failed\n")) != nil || pdfWorkerFailure([]byte("pdf_stamp_failed:anything\n")) != nil {
+		t.Fatal("an unknown worker line must stay unavailable tooling")
+	}
+}
+
+// stampFormFixturePDF is a one-page form: a filled text field, a rotated one, a
+// field with no appearance and a Link. acroExtra goes into the AcroForm and
+// emptyWidgetExtra into the field that has no appearance.
+func stampFormFixturePDF(acroExtra, emptyWidgetExtra string) []byte {
+	form := func(bbox, extra, content string) string {
+		return fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox %s %s /Resources << /Font << /F1 7 0 R >> >> /Length %d >>\nstream\n%s\nendstream", bbox, extra, len(content), content)
+	}
+	page := "0 0 10 10 re f"
+	return stampPDFObjects([]string{
+		fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 8 0 R 9 0 R] /DA (/F1 12 Tf 0 g) %s >> >>", acroExtra),
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [5 0 R 8 0 R 9 0 R 10 0 R] >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(page), page),
+		"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Alice) /Rect [20 20 120 40] /AP << /N 6 0 R >> /P 3 0 R >>",
+		form("[0 0 100 20]", "", "BT /F1 12 Tf 2 5 Td (Alice) Tj ET"),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		// Rotated appearance: its /BBox through /Matrix spans x -100..0, y 0..20.
+		"<< /Type /Annot /Subtype /Widget /FT /Tx /T (turned) /V (Bob) /Rect [50 60 150 80] /AP << /N 11 0 R >> /P 3 0 R >>",
+		// A widget with no appearance draws nothing and is dropped.
+		fmt.Sprintf("<< /Type /Annot /Subtype /Widget /FT /Tx /T (empty) %s /Rect [20 60 40 80] /P 3 0 R >>", emptyWidgetExtra),
+		"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Border [0 0 0] >>",
+		form("[0 0 20 100]", "/Matrix [0 1 -1 0 0 0]", "BT /F1 12 Tf 2 5 Td (Bob) Tj ET"),
+	})
+}
+
+func TestStampPDFSignaturesFlattenDrawsFormFieldsAndRemovesTheForm(t *testing.T) {
+	source := stampFormFixturePDF("", "")
+	placements := []pdfStampPlacement{{Page: 1, Rect: pdfStampRect{X: .6, Y: .6, Width: .3, Height: .3}, Signature: stampFixturePNG(t, 20, 10)}}
+	live, err := stampPDFSignatures(context.Background(), source, placements, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(live.PDF, []byte("/AcroForm")) || !bytes.Contains(live.PDF, []byte("/Widget")) {
+		t.Fatal("without flatten the form must stay live")
+	}
+	flat, err := stampPDFSignatures(context.Background(), source, placements, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(flat.PDF, []byte("/AcroForm")) || bytes.Contains(flat.PDF, []byte("/Widget")) || bytes.Contains(flat.PDF, []byte("/FT")) {
+		t.Fatal("flattened output still carries form fields")
+	}
+	if !bytes.Contains(flat.PDF, []byte("/Link")) {
+		t.Fatal("flatten removed a non-widget annotation")
+	}
+	if flat.SHA256 == live.SHA256 {
+		t.Fatal("flattened and live outputs are identical")
+	}
+	out, err := readPDFStampSource(flat.PDF)
+	if err != nil {
+		t.Fatalf("flattened output does not validate: %v", err)
+	}
+	pageDict, _, _, err := out.PageDict(context.Background(), 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := out.PageContent(pageDict, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Widget 1: /BBox 100x20 into /Rect [20 20 120 40]; widget 2: the rotated
+	// /BBox (x -100..0, y 0..20) into [50 60 150 80]. The widget with no
+	// appearance adds no Do.
+	for _, want := range []string{"1 0 0 1 20 20 cm", "1 0 0 1 150 60 cm"} {
+		if !strings.Contains(string(content), want) {
+			t.Fatalf("page content lacks %q:\n%s", want, content)
+		}
+	}
+	if got := strings.Count(string(content), " Do"); got != 3 { // two appearances and the signature
+		t.Fatalf("page content has %d Do operators, want 3:\n%s", got, content)
+	}
+}
+
+func TestStampPDFSignaturesFlattenRefusesFormsWhoseValuesWouldBeLost(t *testing.T) {
+	placements := []pdfStampPlacement{{Page: 1, Rect: pdfStampRect{X: .6, Y: .6, Width: .3, Height: .3}, Signature: stampFixturePNG(t, 20, 10)}}
+	for name, source := range map[string][]byte{
+		"a value and no appearance": stampFormFixturePDF("", "/V (Carol)"),
+		"NeedAppearances":           stampFormFixturePDF("/NeedAppearances true", ""),
+	} {
+		if _, err := stampPDFSignatures(context.Background(), source, placements, true); !errors.Is(err, errPDFFormAppearanceMissing) {
+			t.Fatalf("%s: error = %v, want errPDFFormAppearanceMissing", name, err)
+		}
+		if _, err := stampPDFSignatures(context.Background(), source, placements, false); err != nil {
+			t.Fatalf("%s: without flatten the form still stamps: %v", name, err)
+		}
+	}
+}
+
+func TestPDFStampInputFingerprintSeparatesFlattenedOutput(t *testing.T) {
+	placements := []pdfPlacementFingerprint{{Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, SignatureSHA: strings.Repeat("a", 64)}}
+	source := strings.Repeat("b", 64)
+	plain, err := pdfStampInputFingerprint(source, placements, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat, err := pdfStampInputFingerprint(source, placements, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain == flat {
+		t.Fatal("flatten does not change the input fingerprint")
 	}
 }

@@ -90,6 +90,7 @@ func TestFTSUUIDNativeCRUDWithEncryptedHistory(t *testing.T) {
 }
 
 func TestFTSTextPrimaryKeyExistingRowsAndKeyChanges(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT)")
@@ -127,6 +128,7 @@ func TestFTSTextPrimaryKeyExistingRowsAndKeyChanges(t *testing.T) {
 }
 
 func TestFTSTextKeyUpgradesLegacyIndex(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT)")
@@ -155,6 +157,7 @@ func TestFTSTextKeyUpgradesLegacyIndex(t *testing.T) {
 }
 
 func TestFTSTextKeyUsesUnshadowedRowIDAndRejectsMissingIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, extra, suffix string
 		wantOK              bool
@@ -193,6 +196,7 @@ func TestFTSTextKeyUsesUnshadowedRowIDAndRejectsMissingIdentity(t *testing.T) {
 }
 
 func TestFTSUUIDCapturedTriggerClosure(t *testing.T) {
+	t.Parallel()
 	db := openFTSTestDB(t)
 	defer db.Close()
 	mustExec(t, db, "CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT)")

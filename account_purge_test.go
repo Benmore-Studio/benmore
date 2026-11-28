@@ -37,6 +37,7 @@ jobs:
 `
 
 func TestPurgeCurrentUserFlowContractValidation(t *testing.T) {
+	t.Parallel()
 	if msg := validateFlowsYAML(validPurgeFlowYAML); msg != "" {
 		t.Fatalf("valid purge flow rejected: %s", msg)
 	}
@@ -63,6 +64,7 @@ func TestPurgeCurrentUserFlowContractValidation(t *testing.T) {
 }
 
 func TestPurgeCurrentUserParser(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := osWriteFileForTest(app.Dir+"/flows.yaml", validPurgeFlowYAML); err != nil {

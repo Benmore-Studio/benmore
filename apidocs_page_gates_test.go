@@ -20,6 +20,7 @@ import (
 // page was listed for every signed-in caller, and a sign-in page for a scoped
 // credential, which no such page accepts.
 func TestAPIDocsListThePagesTheRouteServes(t *testing.T) {
+	t.Parallel()
 	app, mux := newDocsAudienceApp(t)
 	if err := EnsureUsersTable(app.DB); err != nil {
 		t.Fatal(err)

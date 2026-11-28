@@ -15,6 +15,7 @@ import (
 )
 
 func TestAnalyticsConcurrentBeacons(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mux := http.NewServeMux()
@@ -52,6 +53,7 @@ func TestAnalyticsConcurrentBeacons(t *testing.T) {
 }
 
 func TestAnalyticsFailedWriteRollsBackBeacon(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"_benmore_analytics", "_benmore_visitors"} {
 		t.Run(target, func(t *testing.T) {
 			app, cleanup := newTestApp(t)
@@ -77,6 +79,7 @@ func TestAnalyticsFailedWriteRollsBackBeacon(t *testing.T) {
 }
 
 func TestAnalyticsConcurrentSingleVisitor(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mux := http.NewServeMux()
@@ -122,6 +125,7 @@ func analyticsTestBeacon(mux *http.ServeMux, visitor, body string) *httptest.Res
 }
 
 func TestAnalyticsFinalBeaconAndSessionExpiry(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	app.DB.SetMaxOpenConns(1)
@@ -159,6 +163,7 @@ func TestAnalyticsFinalBeaconAndSessionExpiry(t *testing.T) {
 // The admin summary's days window is parsed as an integer; the raw
 // parameter never reaches the SQL text.
 func TestAnalyticsSummaryDaysIsAnInteger(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureSessionsTable(app.DB)

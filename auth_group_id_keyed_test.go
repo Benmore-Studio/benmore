@@ -112,6 +112,7 @@ func TestIDKeyedMembershipResolvesTenantAndRole(t *testing.T) {
 // resolved by comparing it with the account's email. Matching ids first must
 // not take that away.
 func TestMembershipColumnHoldingAddressesStillResolves(t *testing.T) {
+	t.Parallel()
 	app := idKeyedGroupFixture(t)
 	app.Group = &GroupConfig{Table: "crew", Key: "org_id", UserField: "login", RoleField: "crew_role"}
 	mustExec(t, app.DB, "CREATE TABLE crew (id INTEGER PRIMARY KEY, org_id TEXT, login TEXT, crew_role TEXT)")
@@ -134,6 +135,7 @@ func TestMembershipColumnHoldingAddressesStillResolves(t *testing.T) {
 // name skipped the rule, so anyone could sign up as an invited address and
 // land in its tenant, with its tenant role.
 func TestAddressMembershipUnderAnotherColumnNameNeedsProof(t *testing.T) {
+	t.Parallel()
 	app := idKeyedGroupFixture(t)
 	app.Group = &GroupConfig{Table: "crew", Key: "org_id", UserField: "login", RoleField: "crew_role"}
 	mustExec(t, app.DB, "CREATE TABLE crew (id INTEGER PRIMARY KEY, org_id TEXT, login TEXT, crew_role TEXT)")

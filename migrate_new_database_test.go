@@ -419,6 +419,7 @@ func TestNewDatabaseStillFailsWhatIsNotAStaleName(t *testing.T) {
 // "New" is read from the database: an application table or an applied
 // migration makes it an existing one. Framework tables do not.
 func TestMigrationDatabaseIsNewReadsTheDatabase(t *testing.T) {
+	t.Parallel()
 	open := func(t *testing.T) *sql.DB {
 		db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 		if err != nil {
@@ -446,6 +447,7 @@ func TestMigrationDatabaseIsNewReadsTheDatabase(t *testing.T) {
 
 // What SQLite says about a name it cannot resolve, as the runner reads it.
 func TestParseSQLiteMissingObject(t *testing.T) {
+	t.Parallel()
 	for msg, want := range map[string]sqliteMissingObject{
 		"no such table: scans":            {table: "scans"},
 		"no such table: main.scans":       {schema: "main", table: "scans"},
@@ -598,6 +600,7 @@ func TestNewDatabaseNeverSkipsAStatementThatNamesAFrameworkTable(t *testing.T) {
 
 // The names the framework and SQLite own, compared as SQLite compares them.
 func TestMigrationReservedName(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{
 		"_benmore_users": true, "_BENMORE_Audit_Log": true, "_benmore_": true,
 		"sqlite_master": true, "SQLite_Sequence": true, "sqlite_stat1": true,

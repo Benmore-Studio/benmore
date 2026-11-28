@@ -5,6 +5,7 @@ package main
 import "testing"
 
 func TestCRUDReadExpectationMatchesPlainFrameworkUserAccess(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		mode   string
 		denied bool
@@ -33,6 +34,7 @@ func TestCRUDReadExpectationMatchesPlainFrameworkUserAccess(t *testing.T) {
 }
 
 func TestGeneratedDocsTestsRespectAppOwnedDocsRoute(t *testing.T) {
+	t.Parallel()
 	app := &App{Pages: map[string]*Page{"/docs": {Route: "/docs"}}}
 	tests := generateDocsTests(app).Tests
 	if _, ok := tests["api_docs_json"]; !ok {

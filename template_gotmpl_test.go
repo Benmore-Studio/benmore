@@ -20,6 +20,7 @@ import (
 )
 
 func TestExtractFrontmatter_BasicShape(t *testing.T) {
+	t.Parallel()
 	raw := "---\ntitle: Notes\nauth: required\nengine: gotmpl\n---\n<h1>{{.user.email}}</h1>\n"
 	fm, body, err := ExtractFrontmatter(raw)
 	if err != nil {
@@ -37,6 +38,7 @@ func TestExtractFrontmatter_BasicShape(t *testing.T) {
 }
 
 func TestExtractFrontmatter_NoFrontmatter(t *testing.T) {
+	t.Parallel()
 	raw := "<page auth=\"required\"><h1>Old shape</h1></page>"
 	fm, body, err := ExtractFrontmatter(raw)
 	if err != nil {
@@ -51,6 +53,7 @@ func TestExtractFrontmatter_NoFrontmatter(t *testing.T) {
 }
 
 func TestExtractFrontmatter_CRLF(t *testing.T) {
+	t.Parallel()
 	// Windows-style line endings shouldn't break the parser.
 	raw := "---\r\ntitle: x\r\nengine: gotmpl\r\n---\r\n<p>hi</p>"
 	fm, body, err := ExtractFrontmatter(raw)
@@ -66,6 +69,7 @@ func TestExtractFrontmatter_CRLF(t *testing.T) {
 }
 
 func TestExtractFrontmatter_QueriesMap(t *testing.T) {
+	t.Parallel()
 	raw := `---
 title: Contacts
 engine: gotmpl
@@ -87,6 +91,7 @@ body`
 }
 
 func TestApplyFrontmatterToPage_DoesNotOverwrite(t *testing.T) {
+	t.Parallel()
 	// The <page> tag wins over frontmatter so a mixed file stays
 	// self-consistent. This is the rule that makes the migration safe.
 	p := &Page{Auth: "required", Title: "From Page Tag"}
@@ -104,6 +109,7 @@ func TestApplyFrontmatterToPage_DoesNotOverwrite(t *testing.T) {
 }
 
 func TestRenderGoTemplate_RangeAndUserContext(t *testing.T) {
+	t.Parallel()
 	// Smoke test the renderer end to end with a representative page.
 	// No DB queries here - that path is exercised by the example app
 	// + integration tests; this verifies the template engine plumbing.
@@ -138,6 +144,7 @@ func TestRenderGoTemplate_RangeAndUserContext(t *testing.T) {
 }
 
 func TestRenderGoTemplate_ElseEmptyBranch(t *testing.T) {
+	t.Parallel()
 	body := `{{range .items}}x{{else}}EMPTY{{end}}`
 	app := &App{Dir: t.TempDir()}
 	page := &Page{Route: "/"}
@@ -155,6 +162,7 @@ func TestRenderGoTemplate_ElseEmptyBranch(t *testing.T) {
 }
 
 func TestRenderGoTemplate_CSRFHelper(t *testing.T) {
+	t.Parallel()
 	// The csrf helper emits a hidden input + a meta tag so any form
 	// passes CSRF middleware and HTMX requests pick up the token.
 	body := `{{csrf}}`
@@ -177,6 +185,7 @@ func TestRenderGoTemplate_CSRFHelper(t *testing.T) {
 }
 
 func TestGotmplHelpers_SprigMathAvailable(t *testing.T) {
+	t.Parallel()
 	// Sprig math (add/sub/mul/div/mod) drove a Haiku session into a
 	// dead end last time - `{{sub a b}}` returned "function not
 	// defined". Now Sprig's full FuncMap is registered.
@@ -207,6 +216,7 @@ func TestGotmplHelpers_SprigMathAvailable(t *testing.T) {
 }
 
 func TestGotmplHelpers_SprigStringsAvailable(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		`{{upper "hi"}}`:                   "HI",
 		`{{lower "HELLO"}}`:                "hello",
@@ -238,6 +248,7 @@ func TestGotmplHelpers_SprigStringsAvailable(t *testing.T) {
 }
 
 func TestGotmplHelpers_SprigCollections(t *testing.T) {
+	t.Parallel()
 	body := `{{$xs := list 1 2 3}}{{len $xs}}-{{first $xs}}-{{last $xs}}`
 	app := &App{Dir: t.TempDir()}
 	page := &Page{Route: "/"}
@@ -252,6 +263,7 @@ func TestGotmplHelpers_SprigCollections(t *testing.T) {
 }
 
 func TestGotmplHelpers_FrameworkOverridesEnv(t *testing.T) {
+	t.Parallel()
 	// Sprig's `env` reads from OS environment. Our override reads
 	// from per-app env.yaml - that's the framework convention and
 	// the agent's intuition.
@@ -274,6 +286,7 @@ func TestGotmplHelpers_FrameworkOverridesEnv(t *testing.T) {
 }
 
 func TestIsSingleRowQuery(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"SELECT * FROM users WHERE id = 1 LIMIT 1":   true,
 		"SELECT * FROM users WHERE id = 1 LIMIT 1;":  true,
@@ -292,6 +305,7 @@ func TestIsSingleRowQuery(t *testing.T) {
 }
 
 func TestRenderGoTemplate_SingleRowQueryReturnsMap(t *testing.T) {
+	t.Parallel()
 	// Simulates the scenario Haiku hit: a singleton profile query
 	// that returns 0 rows. With the LIMIT 1 contract, .profile is
 	// an empty map and .profile.bio resolves silently to "" via
@@ -315,6 +329,7 @@ func TestRenderGoTemplate_SingleRowQueryReturnsMap(t *testing.T) {
 }
 
 func TestRenderGoTemplate_SingleRowQueryPopulated(t *testing.T) {
+	t.Parallel()
 	body := `bio: [{{.profile.bio}}], theme: [{{.profile.theme}}]`
 	app := &App{Dir: t.TempDir()}
 	page := &Page{Route: "/"}
@@ -334,6 +349,7 @@ func TestRenderGoTemplate_SingleRowQueryPopulated(t *testing.T) {
 }
 
 func TestResolveBind_KnownNames(t *testing.T) {
+	t.Parallel()
 	ctx := &RenderContext{
 		User: &Session{UserID: 42, Email: "x@y.z", Role: "admin", GroupID: "7"},
 	}

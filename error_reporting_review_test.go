@@ -35,6 +35,7 @@ func TestErrorReportSlackHasItsOwnLimit(t *testing.T) {
 }
 
 func TestErrorReportMetadataExportsConfiguredNames(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	ev := errorEvent{Source: "server", Kind: "test", Level: "error", Message: "failure"}
 	event := func(name, published, environment, release string) map[string]any {
@@ -108,6 +109,7 @@ func TestErrorReportExportsWhenLocalWriteFails(t *testing.T) {
 // A sibling tenant is same-site: its page could make a signed-in visitor's
 // browser post here with the session cookie and file reports as that user.
 func TestErrorCaptureRefusesForeignOriginWithSession(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	defer stopReportingTest(app)
 	mux := http.NewServeMux()
@@ -141,6 +143,7 @@ func TestErrorCaptureRefusesForeignOriginWithSession(t *testing.T) {
 }
 
 func TestCronMonitorFalseTurnsMonitoringOff(t *testing.T) {
+	t.Parallel()
 	cfg, err := parseCronYAML([]byte("nightly:\n  schedule: \"@daily\"\n  sql: \"SELECT 1\"\n  monitor: false\nhourly:\n  schedule: \"@hourly\"\n  sql: \"SELECT 1\"\n  monitor: true\n"))
 	if err != nil {
 		t.Fatal(err)

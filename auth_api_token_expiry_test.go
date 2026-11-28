@@ -16,6 +16,7 @@ import (
 // minted it. It now expires no later than that session; a person's own
 // sign-in session still mints a token without an expiry.
 func TestAPITokenFromNarrowSessionExpiresWithIt(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	const email = "minter@example.test"
 	uid := recoveryUser(t, app, email, fixturePassword, 1)

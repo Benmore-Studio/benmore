@@ -233,6 +233,7 @@ func referrerFormGuardFailures(decls map[string]*referrerDecl, sourceFiles map[s
 }
 
 func TestNoReferrerPageDoesNotPostASameOriginForm(t *testing.T) {
+	t.Parallel()
 	decls, sourceFiles := scanReferrerDecls(t, ".")
 	for _, failure := range referrerFormGuardFailures(decls, sourceFiles, noReferrerFormAllowlist) {
 		t.Error(failure)
@@ -243,6 +244,7 @@ func TestNoReferrerPageDoesNotPostASameOriginForm(t *testing.T) {
 }
 
 func TestNoReferrerFormGuardSourceTrees(t *testing.T) {
+	t.Parallel()
 	const unsafePage = `package main
 func page() { setPolicy("no-referrer"); render("<form method='post'>") }
 `

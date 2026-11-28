@@ -16,6 +16,7 @@ import (
 // TestBuildRawMIMEMessage_Attachment verifies the raw-MIME builder produces a
 // parseable multipart/mixed message whose attachment round-trips byte-for-byte.
 func TestBuildRawMIMEMessage_Attachment(t *testing.T) {
+	t.Parallel()
 	fileBytes := []byte("%PDF-1.4 fake pdf bytes\x00\x01\x02")
 	atts := []EmailAttachment{{
 		Filename:    "report.pdf",
@@ -89,6 +90,7 @@ func TestBuildRawMIMEMessage_Attachment(t *testing.T) {
 // step now carries the reason and fails before it sends
 // (TestEmailWithAnAttachmentItCannotBuildIsNotSent).
 func TestWithToEmail_ParsesAttachments(t *testing.T) {
+	t.Parallel()
 	step := func(attachments ...any) *FlowEmail {
 		return withToEmail(map[string]any{"to": "v@example.com", "subject": "s", "html": "<p>b</p>", "attachments": attachments})
 	}

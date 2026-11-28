@@ -34,6 +34,7 @@ func changeAlicePassword(t *testing.T, db *sql.DB, session *Session, from, to st
 // A password changed after the snapshot stays changed after a restore, and
 // the audit row that records the change is in the restored database too.
 func TestRestoreKeepsAuditRowOfLaterPasswordChange(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -119,6 +120,7 @@ func latestRestoreSummary(t *testing.T, db *sql.DB) restoreCredentialSummary {
 // marked as copied; the rows of app tables are not, and a second restore of
 // the same snapshot copies nothing twice.
 func TestRestoreCarriesCredentialAuditRowsOnceUnchanged(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -287,6 +289,7 @@ func assertAuditAppendOnly(t *testing.T, db *sql.DB) {
 // copies the later credential rows by inserting them, an id the snapshot
 // already uses is not overwritten, and the triggers are the same afterwards.
 func TestRestoreCarriesCredentialAuditRowsUnderHIPAA(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := hipaaAuditFixture(t, livePath)
@@ -372,6 +375,7 @@ func TestRestoreCarriesCredentialAuditRowsUnderHIPAA(t *testing.T) {
 // account, also in rows older than the snapshot. Such a row is the
 // snapshot's own and is not copied beside it.
 func TestRestoreDoesNotCopyAuditRowsRewrittenSinceTheSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -409,6 +413,7 @@ func TestRestoreDoesNotCopyAuditRowsRewrittenSinceTheSnapshot(t *testing.T) {
 // With no readable live database there is no later audit row to copy, and
 // the restore's own row says so.
 func TestRestoreSaysWhyNoAuditRowsWereCopied(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	src := filepath.Join(dir, "source.db")
@@ -446,6 +451,7 @@ func TestRestoreSaysWhyNoAuditRowsWereCopied(t *testing.T) {
 // passkey added or removed) written after the snapshot are in the restored
 // database once each, as written and marked as copied.
 func TestRestoreCarriesAccountSecurityEventAuditRows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -493,6 +499,7 @@ func TestRestoreCarriesAccountSecurityEventAuditRows(t *testing.T) {
 // Every framework writer of an account, role or credential event names one of
 // the copied tables in table_name; the writers of other events do not.
 func TestRestoreAuditTablesCoverTheCredentialEventWriters(t *testing.T) {
+	t.Parallel()
 	copied := map[string]string{
 		"password_change, password_reset, role_changed, account_purge, impersonate": "_benmore_users",
 		"role_granted, role_revoked, role_expiry_updated, role_expired":             "_benmore_user_roles",
@@ -521,6 +528,7 @@ func TestRestoreAuditTablesCoverTheCredentialEventWriters(t *testing.T) {
 // to the copy it installs, also on a compliance: hipaa database, and marks
 // what it copies.
 func TestRestoreMarksCopiedAuditRowsInASnapshotOlderThanTheMark(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -569,6 +577,7 @@ func TestRestoreMarksCopiedAuditRowsInASnapshotOlderThanTheMark(t *testing.T) {
 // copied row does not stop the restore: no row is copied, the credentials are
 // carried all the same, and the restore's row says why.
 func TestRestoreGoesOnWhenTheSnapshotRefusesACopiedAuditRow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)

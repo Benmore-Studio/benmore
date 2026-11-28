@@ -15,6 +15,7 @@ import (
 // cleanly. The depth here (20000) is past the bound and well short of what
 // overflows, so a missing guard shows as "no error", not as a dead test run.
 func TestComputeBoundsNestingOfRecursiveBuiltins(t *testing.T) {
+	t.Parallel()
 	const build = `function deep(n){ let a = []; for (let i = 0; i < n; i++) a = [a]; return a; }` + "\n"
 	app := writeComputeFixture(t, "deep.ts", build+
 		`export function returned(){ return deep(20000); }`+"\n"+
@@ -55,6 +56,7 @@ func TestComputeBoundsNestingOfRecursiveBuiltins(t *testing.T) {
 
 // Ordinary values behave exactly as before under the guards.
 func TestComputeNestingGuardsKeepBuiltinSemantics(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "ok.ts", `
 function deep(n){ let a = [1]; for (let i = 0; i < n; i++) a = [a, i]; return a; }
 export function run(input) {
@@ -124,6 +126,7 @@ export function run(input) {
 // outside any JS try frame; goja reports it as a Go panic, which used to end
 // the app process from the compute goroutine.
 func TestComputeResultConversionPanicFailsTheStep(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "getter.ts",
 		`export function f(){ return { get x(){ throw new Error('boom') } }; }`)
 	if _, err := RunCompute(app, "getter", "f", nil, 5*time.Second); err == nil || !strings.Contains(err.Error(), "boom") {

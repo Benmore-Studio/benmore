@@ -338,6 +338,7 @@ func TestRestoreDoesNotCountAnEmptyStringDeactivatedAdminAsUsable(t *testing.T) 
 // With no readable live database nothing says which roles were taken away:
 // they stay as the snapshot has them and the summary says so.
 func TestRestoreLeavesRolesWhenLiveIsUnreadable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := roleFixtureDB(t, filepath.Join(dir, "source.db"))
@@ -365,6 +366,7 @@ func TestRestoreLeavesRolesWhenLiveIsUnreadable(t *testing.T) {
 // Under compliance: hipaa the role rewrite touches only accounts and grants:
 // the audit tables stay append-only and record the counts.
 func TestRestoreDoesNotReviveRevokedRolesUnderHIPAA(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := hipaaAuditFixture(t, livePath)
@@ -409,6 +411,7 @@ func TestRestoreDoesNotReviveRevokedRolesUnderHIPAA(t *testing.T) {
 // refresh-dev's copy of production is another instance's accounts: nothing
 // on dev says which roles are current, so the copy keeps its own.
 func TestRefreshCopyKeepsItsRoles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "copy.db")
 	db := roleFixtureDB(t, path)
@@ -433,6 +436,7 @@ func TestRefreshCopyKeepsItsRoles(t *testing.T) {
 // The primary role after a restore is never above the live one, and never one
 // gained since the snapshot where the two roles have an order.
 func TestLowerPrimaryRole(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][3]string{
 		{"admin", "admin", "admin"},
 		{"admin", "user", "user"},

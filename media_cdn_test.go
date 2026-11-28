@@ -10,6 +10,7 @@ import (
 )
 
 func TestCDNKeyMapping(t *testing.T) {
+	t.Parallel()
 	c := &CDNStorage{Prefix: "demo-app", CDNDomain: "cdn.example.com"}
 	cases := map[string]string{
 		"uploads/files/abc.png":   "public/demo-app/uploads/files/abc.png",
@@ -24,6 +25,7 @@ func TestCDNKeyMapping(t *testing.T) {
 }
 
 func TestUploadContentMeta(t *testing.T) {
+	t.Parallel()
 	if ct, disp := uploadContentMeta("png", "image/png", "x.png"); !strings.HasPrefix(ct, "image/png") || disp != "" {
 		t.Errorf("png: ct=%q disp=%q (want inline image/png)", ct, disp)
 	}
@@ -36,6 +38,7 @@ func TestUploadContentMeta(t *testing.T) {
 }
 
 func TestSignCloudFrontURL(t *testing.T) {
+	t.Parallel()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	signed, err := signCloudFrontURL("https://cdn.example.com/private/app/uploads/private/x.pdf", 1900000000, "K123", key)
 	if err != nil {

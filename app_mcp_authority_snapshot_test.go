@@ -137,6 +137,7 @@ encrypted:
 }
 
 func TestAppMCPAuthorityCaptureRejectsCaseAliases(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"App.yaml", "Encrypted.yaml", "Schema.prisma", "Schema.sql", "Migrations", "Hooks.yaml", "Workflows.yaml", "Cron.yaml", "Mcp.yaml", "Flows.yaml", "Flows"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

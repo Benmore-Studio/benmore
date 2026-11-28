@@ -190,6 +190,7 @@ func TestAppMCPNativeResultCountFailureHasNoSuccessPayload(t *testing.T) {
 	}
 }
 func TestAppMCPNativeResultCaptureIsBounded(t *testing.T) {
+	t.Parallel()
 	capture := &appMCPReadCapture{header: make(http.Header)}
 	if _, err := capture.Write(make([]byte, appMCPResultLimit+1)); err == nil || !capture.overflow || capture.Len() != 0 {
 		t.Fatal("oversized canonical response retained")

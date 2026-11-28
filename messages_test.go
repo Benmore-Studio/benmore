@@ -14,6 +14,7 @@ import (
 // Messages that sent a builder the wrong way: each names the mistake.
 
 func TestDocsSuggestsTheNearestTopicAndKey(t *testing.T) {
+	t.Parallel()
 	code, _, _, stderr := docsForTest(t, "enviroments")
 	if code != 1 || !strings.Contains(stderr, `Unknown topic: "enviroments"`) || !strings.Contains(stderr, "Did you mean: benmore docs environments\n") {
 		t.Errorf("a misspelt topic: exit %d, stderr %q", code, stderr)
@@ -41,6 +42,7 @@ func TestDocsSuggestsTheNearestTopicAndKey(t *testing.T) {
 }
 
 func TestImportRefusalGivesEachColumnItsReason(t *testing.T) {
+	t.Parallel()
 	app, _, _ := newWorkflowImportApp(t)
 	err := validateImportColumns(app.DB, "docs", app, []string{"title", "status", "user_id", "id", "titel", "Title"})
 	if err == nil {

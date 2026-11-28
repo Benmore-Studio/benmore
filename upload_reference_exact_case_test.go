@@ -290,6 +290,7 @@ func TestStoredEntryNameIsComparedByteForByte(t *testing.T) {
 // counted: a plain ASCII name in a case-sensitive directory is decided
 // without one.
 func TestStoredEntryNameListsOnlyWhenLstatCannotDecide(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	info := func(file string) os.FileInfo {
 		t.Helper()

@@ -23,6 +23,7 @@ import (
 )
 
 func TestCompileCreateDirective(t *testing.T) {
+	t.Parallel()
 	in := `<form :create="todos"><input name="title"></form>`
 	out := CompileDirectives(in)
 
@@ -34,6 +35,7 @@ func TestCompileCreateDirective(t *testing.T) {
 }
 
 func TestCompileDeleteDirectiveStrict(t *testing.T) {
+	t.Parallel()
 	in := `<button :delete="todos" :id="42" :confirm="Are you sure?">×</button>`
 	out := CompileDirectives(in)
 
@@ -46,6 +48,7 @@ func TestCompileDeleteDirectiveStrict(t *testing.T) {
 }
 
 func TestCompileDeleteDirectiveURL(t *testing.T) {
+	t.Parallel()
 	in := `<button :delete="/api/todos/42">×</button>`
 	out := CompileDirectives(in)
 
@@ -55,6 +58,7 @@ func TestCompileDeleteDirectiveURL(t *testing.T) {
 }
 
 func TestCompilePatchDirectiveStrict(t *testing.T) {
+	t.Parallel()
 	in := `<button :patch="/api/todos/42" :set="done=1">✓</button>`
 	out := CompileDirectives(in)
 
@@ -65,6 +69,7 @@ func TestCompilePatchDirectiveStrict(t *testing.T) {
 }
 
 func TestCompilePatchDirectiveURL(t *testing.T) {
+	t.Parallel()
 	in := `<button :patch="/api/todos/42">toggle</button>`
 	out := CompileDirectives(in)
 
@@ -80,6 +85,7 @@ func TestCompilePatchDirectiveURL(t *testing.T) {
 // attribute selectors must use single quotes inside the
 // double-quoted HTML attribute.
 func TestHxTargetUsesValidCSSSelectors(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		`<button :delete="todos" :id="1">x</button>`,
 		`<button :delete="/api/todos/1">x</button>`,

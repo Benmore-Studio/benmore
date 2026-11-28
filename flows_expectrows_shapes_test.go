@@ -512,6 +512,7 @@ func TestExpectRowsOnSQLDynamic(t *testing.T) {
 // historical prefix routing sends to Exec (a leading comment) still goes
 // there.
 func TestSQLStepOutputsWithoutExpectRowsAreUnchanged(t *testing.T) {
+	t.Parallel()
 	app := expectRowsApp(t)
 	mustExec(t, app.DB, `INSERT INTO items (id, name, qty) VALUES (1, 'a', 5), (2, 'b', 6)`)
 	run := func(name, sql string) any {
@@ -548,6 +549,7 @@ func TestSQLStepOutputsWithoutExpectRowsAreUnchanged(t *testing.T) {
 // With expect_rows the statement is classified by the lexer, so the count is
 // its own even where the historical prefix routing would misread it.
 func TestExpectRowsCountsTheStatementItself(t *testing.T) {
+	t.Parallel()
 	seed := func(t *testing.T) *App {
 		app := expectRowsApp(t)
 		mustExec(t, app.DB, `CREATE TABLE flags (id INTEGER PRIMARY KEY, is_returning INTEGER NOT NULL DEFAULT 0, note TEXT)`)
@@ -645,6 +647,7 @@ func TestExpectRowsCountsTheStatementItself(t *testing.T) {
 // A statement with no row count is refused before it runs: the assertion is
 // checked or the step fails, never skipped.
 func TestExpectRowsRefusesAStatementItCannotCount(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, sql, why string }{
 		{"ddl", "CREATE TABLE made (id INTEGER)", "its statement does not read as a SELECT, INSERT, UPDATE or DELETE"},
 		{"pragma", "PRAGMA table_info(items)", "its statement does not read as a SELECT, INSERT, UPDATE or DELETE"},

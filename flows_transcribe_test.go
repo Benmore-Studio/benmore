@@ -42,6 +42,7 @@ jobs:
 `
 
 func TestTranscribeStepParsesAndRegisters(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "flows.yaml"), []byte(transcribeFlowYAML), 0o644); err != nil {
 		t.Fatal(err)

@@ -38,6 +38,7 @@ func writeCgroupFiles(t *testing.T, root, cg string, files map[string]string) {
 const testDevUnitCgroup = `/system.slice/system-benmore\x2ddev.slice/benmore-dev@shop.service`
 
 func TestCgroupSelfPathReadsTheUnifiedEntry(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, content, want string
 		err                 bool
@@ -71,6 +72,7 @@ func TestCgroupSelfPathReadsTheUnifiedEntry(t *testing.T) {
 }
 
 func TestCgroupMemoryLimitPicksTheLowestOnThePath(t *testing.T) {
+	t.Parallel()
 	const (
 		slice = `/system.slice/system-benmore\x2ddev.slice`
 		mib   = int64(1 << 20)
@@ -116,6 +118,7 @@ func TestCgroupMemoryLimitPicksTheLowestOnThePath(t *testing.T) {
 // A file that exists but cannot be read is not "no limit": the caller must
 // not act on it (memory_limit_cgroup.go keeps the limit it has).
 func TestCgroupMemoryLimitReportsReadFailures(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeCgroupFiles(t, root, testDevUnitCgroup, map[string]string{"memory.max": "536870912\n"})
 	// A directory where the file should be: opening works, reading fails.
@@ -128,6 +131,7 @@ func TestCgroupMemoryLimitReportsReadFailures(t *testing.T) {
 }
 
 func TestCgroupReadIntRejectsGarbage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeCgroupFiles(t, root, "/a.service", map[string]string{"memory.current": "123456\n", "memory.bad": "12 MB\n"})
 	fs := cgroupFS{root: root}
@@ -143,6 +147,7 @@ func TestCgroupReadIntRejectsGarbage(t *testing.T) {
 // its 70% default does not depend on the host's unit template being
 // reinstalled with the new variable.
 func TestCgroupInProdAppUnit(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]bool{
 		`/system.slice/system-benmore\x2dapp.slice/benmore-app@shop.service`:      true,
 		`/system.slice/system-benmore\x2dapp.slice/benmore-app@_platform.service`: true,

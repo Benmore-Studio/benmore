@@ -363,6 +363,7 @@ func TestAppMCPOpenAPIReferenceBudgetsAndPathContract(t *testing.T) {
 // work grew with the connection count in the process that validates the
 // manifest (the hosted write gate and archive deploy included).
 func TestAppMCPOpenAPIBudgetCoversWholeManifest(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "openapi/shared.yaml", appMCPOpenAPIYAMLFixture)
 	distinct, shared := &AppMCPManifest{}, &AppMCPManifest{}

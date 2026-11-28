@@ -249,6 +249,7 @@ jobs:
 // way a case-insensitive file system does: such a system opens app.ts for a
 // request spelled app.TS or app.tſ.
 func TestStaticServerSourceExtensionFolds(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	for _, name := range []string{

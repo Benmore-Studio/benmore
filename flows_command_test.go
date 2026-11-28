@@ -74,6 +74,7 @@ jobs:
 `
 
 func TestFlowCommandCompilerBuildsInertNamedDescriptor(t *testing.T) {
+	t.Parallel()
 	flow, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(commandFixture), map[string]bool{"work_items": true})
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +91,7 @@ func TestFlowCommandCompilerBuildsInertNamedDescriptor(t *testing.T) {
 }
 
 func TestFlowCommandCompilerRejectsUnsafeOrAmbiguousSource(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"unknown step field":         replaceCommandFixture("      - run: respond\n        with: {status: 200, json: {ok: true}}", "      - run: respond\n        body: nope\n        with: {status: 200, json: {ok: true}}"),
 		"out of inventory write":     replaceCommandFixture("UPDATE work_items SET status", "UPDATE users SET status"),
@@ -135,6 +137,7 @@ func TestFlowCommandCompilerRejectsUnsafeOrAmbiguousSource(t *testing.T) {
 }
 
 func TestFlowCommandCompilerSelectorBoundsAndTypedRefs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		ref  string
 		kind string
@@ -185,6 +188,7 @@ func TestFlowCommandCompilerSelectorBoundsAndTypedRefs(t *testing.T) {
 }
 
 func TestFlowCommandSQLInventoryIsCompleteOrRejects(t *testing.T) {
+	t.Parallel()
 	workItems := map[string]bool{"work_items": true, "audit_log": true}
 	cteQuery := "WITH chosen AS (SELECT id FROM work_items) SELECT id FROM chosen WHERE id = :id"
 	cteInventory, err := commandSQLTableInventory(cteQuery)
@@ -330,6 +334,7 @@ func TestFlowCommandSQLInventoryIsCompleteOrRejects(t *testing.T) {
 }
 
 func TestFlowCommandPreservesRawActorAndTenantPhaseBindings(t *testing.T) {
+	t.Parallel()
 	source := commandFixture
 	section := func(text, start, end, from, to string) string {
 		begin := strings.Index(text, start)
@@ -363,6 +368,7 @@ func TestFlowCommandPreservesRawActorAndTenantPhaseBindings(t *testing.T) {
 }
 
 func TestFlowCommandSQLBindingsRejectEveryOtherPlaceholderFamily(t *testing.T) {
+	t.Parallel()
 	for _, q := range []string{"SELECT id FROM work_items WHERE id = ?", "SELECT id FROM work_items WHERE id = @id", "SELECT id FROM work_items WHERE id = $id", "SELECT id FROM work_items WHERE id = :"} {
 		if err := validateCommandSQLBindings(q, map[string]string{}, true); err == nil {
 			t.Fatalf("unsupported or unmatched placeholder accepted: %s", q)
@@ -386,6 +392,7 @@ func TestFlowCommandSQLBindingsRejectEveryOtherPlaceholderFamily(t *testing.T) {
 // skip its hooks, validators and workflow guards. Every closed comment form,
 // and a trailing line comment (the newline before RETURNING ends it), is fine.
 func TestFlowCommandSQLRejectsUnterminatedBlockComment(t *testing.T) {
+	t.Parallel()
 	writes := []string{"work_items"}
 	for _, q := range []string{
 		"UPDATE work_items SET status = 'done' WHERE id = :id /* note",
@@ -414,6 +421,7 @@ func TestFlowCommandSQLRejectsUnterminatedBlockComment(t *testing.T) {
 }
 
 func TestFlowCommandTrustedActorEmailIsApplySQLOnly(t *testing.T) {
+	t.Parallel()
 	query := "UPDATE work_items SET status='done', title=:email WHERE id=:id"
 	params := map[string]string{"id": "${{ params.arguments.id }}", "email": "${{ user.email }}"}
 	if _, err := validateCommandSQLAdmission(query, params, "apply", []string{"work_items"}, map[string]bool{"work_items": true}); err != nil {
@@ -456,6 +464,7 @@ func TestFlowCommandTrustedActorEmailIsApplySQLOnly(t *testing.T) {
 }
 
 func TestFlowCommandEveryPhaseUsesLiteralAndNamedBindAdmission(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"prepare", "apply", "readback"} {
 		validSource := commandFixture
 		validQuery := "SELECT id FROM work_items WHERE id = :id"
@@ -515,6 +524,7 @@ func TestFlowCommandEveryPhaseUsesLiteralAndNamedBindAdmission(t *testing.T) {
 }
 
 func TestFlowCommandNamedBindMustBeAdjacent(t *testing.T) {
+	t.Parallel()
 	params := map[string]string{"id": "${{ params.id }}"}
 	if err := validateCommandSQLBindings("SELECT id FROM work_items WHERE id = :id", params, true); err != nil {
 		t.Fatalf("adjacent named bind rejected: %v", err)
@@ -600,6 +610,7 @@ func TestValidateOnWriteInCompilesCommandAtTrueAppRelativePath(t *testing.T) {
 }
 
 func TestFlowCommandAuthoredStepBudgetIsCommandWide(t *testing.T) {
+	t.Parallel()
 	build := func(perPhase int) string {
 		phase := func(name, response string) string {
 			var steps strings.Builder
@@ -623,6 +634,7 @@ func TestFlowCommandAuthoredStepBudgetIsCommandWide(t *testing.T) {
 }
 
 func TestFlowCommandLoaderCapturesExactSourceAndRejectsRootPlacement(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "flows"), 0755); err != nil {
 		t.Fatal(err)
@@ -659,6 +671,7 @@ func TestFlowCommandLoaderCapturesExactSourceAndRejectsRootPlacement(t *testing.
 }
 
 func TestGHAParserRefusesCommandPresenceBeforeJobExpansion(t *testing.T) {
+	t.Parallel()
 	if flows, err := parseGHAFlowFile("flows/complete_item.yaml", []byte(commandFixture)); err == nil || len(flows) != 0 {
 		t.Fatalf("command declaration expanded as ordinary jobs: err=%v flows=%#v", err, flows)
 	}
@@ -746,6 +759,7 @@ func insertCommandPrepareSteps(t *testing.T, source, steps string) string {
 }
 
 func TestFlowCommandLoopSourcesAndUnnamedBindingsPreserveSourceOrder(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(commandFixture,
 		"          id: {type: string, maxLength: 64}\n        required: [id]",
 		"          id: {type: string, maxLength: 64}\n          items: {type: array, maxItems: 2, items: {type: object, additionalProperties: false, properties: {id: {type: string, maxLength: 64}}, required: [id]}}\n          other_items: {type: array, maxItems: 2, items: {type: object, additionalProperties: false, properties: {id: {type: string, maxLength: 64}}, required: [id]}}\n        required: [id, items, other_items]", 1)
@@ -779,6 +793,7 @@ func TestFlowCommandLoopSourcesAndUnnamedBindingsPreserveSourceOrder(t *testing.
 }
 
 func TestFlowCommandWholeOutputAndLexicalFieldAdmission(t *testing.T) {
+	t.Parallel()
 	flow, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(commandFixture), map[string]bool{"work_items": true})
 	if err != nil {
 		t.Fatal(err)
@@ -844,6 +859,7 @@ func TestFlowCommandWholeOutputAndLexicalFieldAdmission(t *testing.T) {
 }
 
 func TestFlowCommandBoundedScannerDecryptsBeforeSQLiteAffinity(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

@@ -110,6 +110,7 @@ func TestFailedFlowStepNamesASafeReasonAndShowsTheErrorWherePolicyAllows(t *test
 // The reason is a fixed phrase per kind of failure and never quotes the
 // error: no table, column, value or upstream text reaches it.
 func TestFlowFailureReasonNeverQuotesTheError(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		stepType, err, want string
 	}{

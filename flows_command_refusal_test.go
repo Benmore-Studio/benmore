@@ -12,6 +12,7 @@ func commandRefusalIf(status, body string) string {
 }
 
 func TestFlowCommandPrepareAcceptsOnlyLiteralRefusalRespond(t *testing.T) {
+	t.Parallel()
 	tables := map[string]bool{"work_items": true}
 	compile := func(source string) error {
 		_, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(source), tables)
@@ -71,6 +72,7 @@ func TestFlowCommandPrepareAcceptsOnlyLiteralRefusalRespond(t *testing.T) {
 }
 
 func TestFlowCommandRefusalInsideLoopIsRefusedAtCompile(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(commandFixture,
 		"          id: {type: string, maxLength: 64}\n        required: [id]",
 		"          id: {type: string, maxLength: 64}\n          items: {type: array, maxItems: 2, items: {type: object, additionalProperties: false, properties: {id: {type: string, maxLength: 64}}, required: [id]}}\n        required: [id]", 1)

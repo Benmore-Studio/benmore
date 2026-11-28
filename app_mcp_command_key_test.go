@@ -60,6 +60,7 @@ func hasCommandKeyFinding(report CheckReport) bool {
 // The router runs the detection over a tenant's directory: it needs mcp.yaml
 // and a real command flow, and never follows a link out of the app.
 func TestAppSourceDeclaresMCPCommandsShape(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "flows/plain.yaml", "on: {request: {method: GET, path: /api/x}}\njobs: {}\n")
 	writeTestFile(t, dir, "flows/approve.yaml", "command:\n  version: 1\n")

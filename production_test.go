@@ -17,6 +17,7 @@ import (
 // CDN caches the 200-HTML for a not-yet-deployed flow path, shadows the
 // flow once it ships.
 func TestNotFoundHandler_APIPathReturnsJSON404(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	h := notFoundHandler(app)
@@ -49,6 +50,7 @@ func TestNotFoundHandler_APIPathReturnsJSON404(t *testing.T) {
 // A non-/api unmatched path is NOT hijacked by the JSON-404 guard (it still
 // goes through the SPA/HTML 404 path).
 func TestNotFoundHandler_NonAPIPathNotJSON(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	h := notFoundHandler(app)
@@ -189,6 +191,7 @@ func TestUploadsPrivateSymlinkBypassBlocked(t *testing.T) {
 }
 
 func TestStaticMissingAssetNoStore(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := os.MkdirAll(filepath.Join(app.Dir, "static"), 0o755); err != nil {
@@ -207,6 +210,7 @@ func TestStaticMissingAssetNoStore(t *testing.T) {
 }
 
 func TestUploadsMissingAssetNoStore(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := os.MkdirAll(filepath.Join(app.Dir, "uploads"), 0o755); err != nil {

@@ -26,6 +26,7 @@ func parseNullableLabel(t *testing.T, property string) *AppMCPSchema {
 }
 
 func TestAppMCPSchemaNullableSpellingsNormalizeToOneRepresentation(t *testing.T) {
+	t.Parallel()
 	var encoded []string
 	for _, property := range []string{
 		`{type: [string, "null"], maxLength: 5}`,
@@ -61,6 +62,7 @@ func TestAppMCPSchemaNullableSpellingsNormalizeToOneRepresentation(t *testing.T)
 }
 
 func TestAppMCPSchemaNullableRefusesUnionsAndUnknownKeywords(t *testing.T) {
+	t.Parallel()
 	for _, property := range []string{
 		`{type: [string, null]}`,
 		`{type: [null, string]}`,
@@ -87,6 +89,7 @@ func TestAppMCPSchemaNullableRefusesUnionsAndUnknownKeywords(t *testing.T) {
 }
 
 func TestAppMCPSchemaNullableValueValidation(t *testing.T) {
+	t.Parallel()
 	nullable := &AppMCPSchema{Type: "string", Nullable: true, MaxLength: intPointer(3)}
 	strict := &AppMCPSchema{Type: "string", MaxLength: intPointer(3)}
 	if err := validateAppMCPSchemaValue(nullable, nil); err != nil {
@@ -125,6 +128,7 @@ func TestAppMCPSchemaNullableValueValidation(t *testing.T) {
 }
 
 func TestAppMCPSchemaNullabilityChangesContractDigest(t *testing.T) {
+	t.Parallel()
 	digest := func(property string) string {
 		manifest, err := parseAppMCPManifest([]byte(nullableManifest(property)))
 		if err != nil {
@@ -149,6 +153,7 @@ func TestAppMCPSchemaNullabilityChangesContractDigest(t *testing.T) {
 }
 
 func TestAppMCPSchemaNullableSurvivesYAMLRoundTrip(t *testing.T) {
+	t.Parallel()
 	manifest, err := parseAppMCPManifest([]byte(nullableManifest(`{type: [string, "null"]}`)))
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +175,7 @@ func TestAppMCPSchemaNullableSurvivesYAMLRoundTrip(t *testing.T) {
 }
 
 func TestAppMCPSchemaNullableIsAdvertisedToSDKClients(t *testing.T) {
+	t.Parallel()
 	manifest, err := parseAppMCPManifest([]byte(strings.Replace(nullableManifest(`{type: [string, "null"]}`), "input_schema: {type: object, additionalProperties: false}",
 		"input_schema: {type: object, additionalProperties: false, properties: {q: {type: string, nullable: true}}}", 1)))
 	if err != nil {

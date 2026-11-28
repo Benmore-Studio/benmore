@@ -11,6 +11,7 @@ import (
 )
 
 func TestReadAuditPageLimitsPreserveActorIsolation(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureReadAuditTable(app.DB)

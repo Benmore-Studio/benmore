@@ -41,38 +41,6 @@ import (
 	"strings"
 )
 
-// ScaffoldNewHTML creates a vanilla HTML+JS app. Counterpart to
-// ScaffoldNewReact (legacy) and ScaffoldNew (gotmpl). This is the
-// direction we want everyone going.
-func ScaffoldNewHTML(name string) {
-	title := strings.Title(name)
-	if err := WriteHTMLScaffoldFiles(name, title); err != nil {
-		fmt.Printf("Error scaffolding %s: %s\n", name, err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Created %s/ (TSX-by-default; auto-compiled by embedded esbuild)\n", name)
-	fmt.Printf("  app.yaml          - auth + theme\n")
-	fmt.Printf("  schema.prisma     - example Note model\n")
-	fmt.Printf("  mcp.yaml          - reviewed read-only Notes connector (owner opt-in)\n")
-	fmt.Printf("  static/index.html - home page\n")
-	fmt.Printf("  static/login.html - login UI\n")
-	fmt.Printf("  static/signup.html - signup UI\n")
-	fmt.Printf("  static/verify-mfa.html, mfa-setup.html, verify-otp.html,\n")
-	fmt.Printf("    forgot-password.html, reset-password.html - sign-in step pages\n")
-	fmt.Printf("  static/app.tsx           - thin entry (orchestration only)\n")
-	fmt.Printf("  static/lib/auth.ts       - auth state + sign-out (logic → lib/)\n")
-	fmt.Printf("  static/components/ui.tsx - shared UI primitives (Button, Input, Field, Card, Badge, EmptyState)\n")
-	fmt.Printf("  static/views/notes.tsx   - example feature (one file per feature → views/)\n")
-	fmt.Printf("  static/styles.css        - opt-in custom CSS (Tailwind is the primary styling engine; served from binary)\n")
-	fmt.Printf("  tsconfig.json     - paths { bm: src/bm.d.ts }\n")
-	fmt.Printf("  src/bm.d.ts       - per-app TS types (auto-regen on push)\n")
-	fmt.Printf("  AGENTS.md         - shared app contract (Codex + Claude)\n\n")
-	fmt.Printf("Edit static/*.tsx; the framework auto-compiles to /static/*.js\n")
-	fmt.Printf("on every request via embedded esbuild. Add features as\n")
-	fmt.Printf("static/views/<name>.tsx + import from app.tsx (keep app.tsx thin).\n")
-}
-
 // WriteHTMLScaffoldFiles writes the HTML+JS starter into `dir`. Shared
 // between the CLI scaffold (`benmore new --html`) and the MCP
 // `create_app` tool (once it learns about the HTML stack).

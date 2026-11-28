@@ -258,10 +258,6 @@ func beginAppMCPPolicyChangeMode(ctx context.Context, dir string, keepWriteBindi
 	return func() { once.Do(func() { _ = owner.Close(); releaseGate() }) }, lease, nil
 }
 
-func beginAppMCPWritePolicyChange(ctx context.Context, dir string) (func(), *appMCPAuthorityLease, error) {
-	return beginAppMCPPolicyChange(ctx, dir)
-}
-
 func acquireAppMCPWritePolicy(ctx context.Context, dir string) (context.Context, func(), *appMCPAuthorityLease, error) {
 	var err error
 	dir, err = normalizeLegacyAppMCPPath(dir)

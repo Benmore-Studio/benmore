@@ -2,9 +2,12 @@
 
 package main
 
-// Private-upload ownership for `run: serve_file` and `run: delete_upload`.
+// Private-upload ownership for `run: serve_file` and `run: delete_upload`,
+// and for the two PDF steps that read a private upload with an optional
+// `record:` (`run: inspect_private_upload`, `run: render_pdf_signatures`:
+// pdfStepSourceRefusal).
 //
-// Both steps act on a reference the flow read from a row, and the flow's SQL
+// These steps act on a reference the flow read from a row, and the flow's SQL
 // decides which row a caller reaches. A reference is only a column value,
 // though: a user who learned another user's private reference could store it
 // in a row of their own through auto-CRUD, and the documented owner-scoped
@@ -65,6 +68,12 @@ func ghaUploadRecord(v any) *FlowUploadRecord {
 // through backend. recordID is the step's interpolated `record.id`. It
 // returns "" when the file may be served or deleted, else why not.
 func flowPrivateUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, logical string) string {
+	return flowStepUploadOwnerRefusal(ctx, "serve_file/delete_upload", record, recordID, backend, logical)
+}
+
+// flowStepUploadOwnerRefusal is flowPrivateUploadOwnerRefusal for the step
+// named step, which the advisory log line of a read without `record:` names.
+func flowStepUploadOwnerRefusal(ctx *FlowContext, step string, record *FlowUploadRecord, recordID string, backend StorageBackend, logical string) string {
 	app := ctx.App
 	if app == nil || app.DB == nil {
 		if record == nil {
@@ -78,7 +87,7 @@ func flowPrivateUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, r
 		// table has neither a user_id nor a tenant column). Advisory for now
 		// (see the file comment): the flow's own SQL stays the gate.
 		if !privateUploadVouched(app, ctx.Session, "", "", key) {
-			logUnvouchedPrivateUpload(app, logical)
+			logUnvouchedPrivateUpload(app, step, logical)
 		}
 		return ""
 	}
@@ -145,17 +154,47 @@ func flowCallerCanReadRecord(ctx *FlowContext, table, id string) bool {
 // unvouchedUploadLogged throttles logUnvouchedPrivateUpload per app.
 var unvouchedUploadLogged sync.Map // app dir -> time.Time
 
-// logUnvouchedPrivateUpload notes a serve_file or delete_upload without
-// `record:` that acted on a private file the caller did not upload, at most
-// once per app every ten minutes, so the owner can add `record:` before the
-// rule is enforced.
-func logUnvouchedPrivateUpload(app *App, logical string) {
+// logUnvouchedPrivateUpload notes a step without `record:` (serve_file,
+// delete_upload, inspect_private_upload, render_pdf_signatures) that acted on
+// a private file the caller did not upload, at most once per app every ten
+// minutes, so the owner can add `record:` before the rule is enforced.
+func logUnvouchedPrivateUpload(app *App, step, logical string) {
 	now := time.Now()
 	if last, ok := unvouchedUploadLogged.Load(app.Dir); ok && now.Sub(last.(time.Time)) < 10*time.Minute {
 		return
 	}
 	unvouchedUploadLogged.Store(app.Dir, now)
-	log.Printf("serve_file/delete_upload [%s]: acted on %s, a private file the caller did not upload, with no `record:` naming the row that owns it. A later release will refuse this: add `with: { record: { table: <table>, id: <row id> } }` (api(at:\"uploads\") private_ownership)", filepath.Base(app.Dir), logical)
+	log.Printf("%s [%s]: acted on %s, a private file the caller did not upload, with no `record:` naming the row that owns it. A later release will refuse this: add `with: { record: { table: <table>, id: <row id> } }` (api(at:\"uploads\") private_ownership)", step, filepath.Base(app.Dir), logical)
+}
+
+// pdfStepSourceRefusal applies the uploader rule to the private upload raw
+// that `run: inspect_private_upload` or `run: render_pdf_signatures` is about
+// to read, before any byte of it is: enforced when the step names the row
+// with `with.record`, advisory (one log line) when it does not, exactly as
+// for serve_file. A reference the reader itself refuses (not this app's
+// private upload in its stored form) is left to the reader and its error. It
+// returns "" when the file may be read, else why not.
+func pdfStepSourceRefusal(ctx *FlowContext, step *FlowStep, raw string) string {
+	return pdfStepUploadRefusal(ctx, step.Type, step.UploadRecord, raw)
+}
+
+func pdfStepUploadRefusal(ctx *FlowContext, stepType string, record *FlowUploadRecord, raw string) string {
+	if ctx == nil || ctx.App == nil || raw == "" || appMCPArtifactStorageReference(raw) {
+		return ""
+	}
+	backend := storageBackendForApp(ctx.App)
+	if backend == nil {
+		return ""
+	}
+	logical, err := privateUploadPath(ctx.App, backend, raw)
+	if err != nil {
+		return ""
+	}
+	recordID := ""
+	if record != nil {
+		recordID = strings.TrimSpace(interpolateCtx(record.ID, ctx))
+	}
+	return flowStepUploadOwnerRefusal(ctx, stepType, record, recordID, backend, logical)
 }
 
 // recordReferencesPrivateUpload reports whether table/id stores the upload at

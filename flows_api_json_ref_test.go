@@ -13,6 +13,7 @@ import (
 // `json: ${{ steps.x.outputs }}` names the value to send. It used to be
 // dropped, so the upstream (Slack, in the report) received an empty request.
 func TestAPIStepJSONReferenceSendsTheValue(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	var sent []byte
@@ -58,6 +59,7 @@ func TestAPIStepJSONReferenceSendsTheValue(t *testing.T) {
 
 // `body:` that is one reference to an object sends it as JSON, not Go's %v.
 func TestAPIStepTextBodyReferenceToObjectSendsJSON(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	var sent []byte
@@ -77,6 +79,7 @@ func TestAPIStepTextBodyReferenceToObjectSendsJSON(t *testing.T) {
 
 // An unresolved reference fails the step before anything is sent.
 func TestAPIStepJSONReferenceUnresolvedSendsNothing(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	calls := 0
@@ -95,6 +98,7 @@ func TestAPIStepJSONReferenceUnresolvedSendsNothing(t *testing.T) {
 }
 
 func TestAPIStepJSONValueProblems(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		with map[string]any
 		want string

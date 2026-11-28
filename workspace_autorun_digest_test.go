@@ -10,6 +10,7 @@ import (
 // Hosted apps refuse auto-run config and deploy skips it, so a reviewed digest
 // must not cover the developer's local copy, or the review could never match.
 func TestAppMCPDigestLeavesOutAutoRunConfig(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +34,7 @@ func TestAppMCPDigestLeavesOutAutoRunConfig(t *testing.T) {
 }
 
 func TestWorkspaceAutoRunPath(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]bool{
 		".vscode/tasks.json": true, ".vscode": true, "a/.claude/settings.json": true, ".mcp.json": true,
 		"mise.toml/.": true, "static/../.envrc": true, "x.code-workspace": true, "CLAUDE~1/x": true,

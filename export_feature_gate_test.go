@@ -9,6 +9,7 @@ import (
 )
 
 func TestExportFeatureGateBeforeSessionOrRendering(t *testing.T) {
+	t.Parallel()
 	// A known protected page avoids mistaking an unknown-page 404 for an export denial.
 	app := &App{Design: &DesignConfig{Features: parseFeaturesConfig(map[string]any{"exports": false})}, Pages: map[string]*Page{"/refer": {Route: "/refer", Auth: "required"}}}
 	mux := http.NewServeMux()

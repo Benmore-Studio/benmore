@@ -121,6 +121,7 @@ func (f *consoleGateFixture) count(t *testing.T, query string, args ...any) int 
 
 // Published-app feedback carries every visitor's comment and email.
 func TestScopedAdminCredentialCannotReadPublishedFeedback(t *testing.T) {
+	t.Parallel()
 	f := newConsoleGateFixture(t)
 	crudScopeMustExec(t, f.app.DB, `INSERT INTO _benmore_feedback (page_url, origin_host, body, visitor_email)
 		VALUES ('/', 'live.example.com', 'checkout is broken', 'visitor@example.com')`)
@@ -152,6 +153,7 @@ func TestScopedAdminCredentialCannotReadPublishedFeedback(t *testing.T) {
 // The detailed health report (uptime, per-subsystem checks) is the admin's
 // view; everyone else gets the status line.
 func TestScopedAdminCredentialGetsBasicHealthOnly(t *testing.T) {
+	t.Parallel()
 	f := newConsoleGateFixture(t)
 	health := func(tok string) (int, map[string]any) {
 		rec := crudScopeRequest(t, f.mux, http.MethodGet, "/health", tok, nil)
@@ -179,6 +181,7 @@ func TestScopedAdminCredentialGetsBasicHealthOnly(t *testing.T) {
 // Stopping a stream deletes the publisher's record. The publisher may; an
 // admin may stop anyone's.
 func TestScopedAdminCredentialCannotStopAnotherUsersBroadcast(t *testing.T) {
+	t.Parallel()
 	f := newConsoleGateFixture(t)
 	publish := func(slug string, publisher int64) {
 		t.Helper()
@@ -241,6 +244,7 @@ func TestScopedAdminCredentialCannotStopAnotherUsersBroadcast(t *testing.T) {
 // A lock blocks other editors until its holder releases it or it expires. An
 // admin may release anyone's.
 func TestScopedAdminCredentialCannotReleaseAnotherUsersLock(t *testing.T) {
+	t.Parallel()
 	f := newConsoleGateFixture(t)
 	crudScopeMustExec(t, f.app.DB, fmt.Sprintf(`INSERT INTO notes (user_id, title) VALUES (%d, 'theirs')`, f.otherID)) // id 1
 	lock := func(holder int64) {
@@ -278,6 +282,7 @@ func TestScopedAdminCredentialCannotReleaseAnotherUsersLock(t *testing.T) {
 // An approved row is evidence that the assigned approver (or an admin
 // stepping in for them) decided.
 func TestScopedAdminCredentialCannotDecideAnotherUsersApproval(t *testing.T) {
+	t.Parallel()
 	f := newConsoleGateFixture(t)
 	request := func(approver int64) int64 {
 		t.Helper()

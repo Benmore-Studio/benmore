@@ -290,6 +290,7 @@ func TestRecordSharingSwitchPerTable(t *testing.T) {
 // With sharing off the canonical row scope carries no grant branch under any
 // access mode; with it on, each mode's predicate has one.
 func TestRecordSharingOffRemovesTheGrantBranchOfEveryMode(t *testing.T) {
+	t.Parallel()
 	member := &Session{UserID: 7, Email: "member@example.com", Verified: true, GroupID: "1"}
 	tenantless := &Session{UserID: 8, Email: "outsider@example.com", Verified: true}
 	for name, tc := range map[string]struct {
@@ -335,6 +336,7 @@ func TestRecordSharingOffRemovesTheGrantBranchOfEveryMode(t *testing.T) {
 
 // A misspelled switch is refused when it is written, never read as "on".
 func TestRecordSharingSwitchSpellingIsCheckedAtWriteTime(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"features typo":         {"features:\n  sharng: false\n", "features.sharng is not a feature switch"},
 		"features plural":       {"features:\n  shares: false\n", "features.shares is not a feature switch"},

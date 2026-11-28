@@ -88,6 +88,7 @@ func TestWorkflowTransitionRoleListIsAnyOf(t *testing.T) {
 // `role:<list>` counts it (the tenant bound), and the users.role column passes
 // any listed role.
 func TestWorkflowRoleListMatchesAccessRoleMode(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	app.Group = &GroupConfig{Table: "members", Key: "org_id", UserField: "user_id"}
 	authzTable(t, app, "members", "CREATE TABLE members (id INTEGER PRIMARY KEY, org_id TEXT, user_id INTEGER)")
@@ -133,6 +134,7 @@ func TestWorkflowRoleListMatchesAccessRoleMode(t *testing.T) {
 // workflows.yaml takes a transition role as one name, a comma-separated
 // string or a YAML list (flow or block style); all store the same any-of list.
 func TestWorkflowRoleYAMLForms(t *testing.T) {
+	t.Parallel()
 	for name, role := range map[string]string{
 		"plain":       `role: owner,manager`,
 		"quoted":      `role: "owner, manager"`,

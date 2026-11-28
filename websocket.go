@@ -814,22 +814,6 @@ func wsHubSnapshot(keep func(*wsClient) bool) []*wsClient {
 	return out
 }
 
-func BroadcastWSNotification(app *App, userID int64, title, body string) {
-	msg, _ := json.Marshal(wsServerMsg{Type: "notification", Title: title, Body: body})
-
-	targets := wsHubSnapshot(func(c *wsClient) bool {
-		return c.userID == userID && realtimeSameApp(app, c.principal.app)
-	})
-	for _, client := range targets {
-		if client.principal.canRead(notificationsTable, userID) {
-			select {
-			case client.send <- msg:
-			default:
-			}
-		}
-	}
-}
-
 // wsClientSubscribed reports whether a named change event for table passes
 // the connection's subscription: every table until a subscribe has named
 // tables, then only the subscribed ones.

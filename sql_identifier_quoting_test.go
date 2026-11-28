@@ -28,6 +28,7 @@ var hostileNames = []string{
 }
 
 func TestQuoteIdentRoundTrips(t *testing.T) {
+	t.Parallel()
 	// An ordinary name is written exactly as a bare name would be, so a plain
 	// app's SQL text is unchanged at every quoteIdent call site.
 	if got := quoteIdent("members"); got != `"members"` {
@@ -66,6 +67,7 @@ func TestQuoteIdentRoundTrips(t *testing.T) {
 }
 
 func TestQuoteDeclType(t *testing.T) {
+	t.Parallel()
 	// Ordinary declared types pass through unchanged (byte-identical DDL for a
 	// plain app).
 	for _, ok := range []string{"TEXT", "INTEGER", "REAL", "DATETIME", "VARCHAR(255)", "DECIMAL(10,2)", "DOUBLE PRECISION", ""} {
@@ -96,6 +98,7 @@ func TestQuoteDeclType(t *testing.T) {
 }
 
 func TestConfigIdentError(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []string{"members", "org_id", "_benmore_users", "Name", "a1"} {
 		if err := configIdentError("x", ok); err != nil {
 			t.Errorf("configIdentError rejected a plain identifier %q: %v", ok, err)
@@ -116,6 +119,7 @@ func TestConfigIdentError(t *testing.T) {
 // checked only non-empty; the encrypted/retention/workflow table and column
 // names were not identifier-checked), so each sub-case fails there.
 func TestConfigLoadRefusesNonIdentifierNames(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"groups.table":     "groups:\n  table: 'a\"; --'\n  key: org_id\n  user_field: email\n",
 		"groups.key":       "groups:\n  table: members\n  key: 'a b'\n  user_field: email\n",
@@ -139,6 +143,7 @@ func TestConfigLoadRefusesNonIdentifierNames(t *testing.T) {
 }
 
 func TestEncryptedYAMLRefusesNonIdentifierNames(t *testing.T) {
+	t.Parallel()
 	if validateEncryptedYAML("tables:\n  'a\"; --':\n    fields: [ssn]\n") == "" {
 		t.Error("encrypted.yaml with a non-identifier table name was accepted")
 	}
@@ -175,6 +180,7 @@ func TestWorkflowConfigRefusesNonIdentifierTableField(t *testing.T) {
 // either way (the brief's hostile-name class), but the drift check read the
 // wrong schema.
 func TestLiveColumnsReadsHostileCatalogTable(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +210,7 @@ func TestLiveColumnsReadsHostileCatalogTable(t *testing.T) {
 // a plain identifier to reach GetTableColumns, which guards table reads with
 // isValidColumnName; the column name is whatever the migration wrote.)
 func TestVersioningQuotesHostileColumn(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +251,7 @@ func TestVersioningQuotesHostileColumn(t *testing.T) {
 // bare quoteIdent only where the column is proven to exist (hasColumn) or is
 // an INSERT/UPDATE target (not a comparison).
 func TestDoubleQuotedStringFallbackNeedsQualification(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

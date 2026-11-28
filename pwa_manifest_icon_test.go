@@ -91,6 +91,7 @@ func TestScaffoldManifestIconsAllLoad(t *testing.T) {
 // /static/icon-512.png) whenever it can be served, and otherwise names the
 // first later choice the app does have, ending with static/favicon.svg.
 func TestManifestIconFallsBackToAFileTheAppHas(t *testing.T) {
+	t.Parallel()
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg"/>`
 	for _, c := range []struct {
 		name       string
@@ -180,6 +181,7 @@ func TestManifestIconFallsBackToAFileTheAppHas(t *testing.T) {
 
 // A link out of static/ is not served, so it is not an icon the app has.
 func TestManifestIconIgnoresALinkOutOfStatic(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir(), Design: &DesignConfig{PWA: map[string]string{"icon": "/static/icon.png"}, SEO: map[string]string{}}}
 	static := filepath.Join(app.Dir, "static")
 	if err := os.MkdirAll(static, 0o755); err != nil {

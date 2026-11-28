@@ -15,6 +15,7 @@ import (
 // row is the only evidence of the effect's outcome (operation status reads
 // it, and push reconciliation reads a failed transfer job).
 func TestPruneOldJobsRemovesStaleFailedJobs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

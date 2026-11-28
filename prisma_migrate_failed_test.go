@@ -15,6 +15,7 @@ import (
 // and removed once the schema migrates; the runner's quarantined source file
 // (NNNN_x.sql.failed.sql) stays app source.
 func TestFailedGeneratedMigrationIsNotSourceAndIsCleared(t *testing.T) {
+	t.Parallel()
 	const (
 		plain = `model Note {
   id   Int    @id @default(autoincrement())
@@ -90,6 +91,7 @@ func TestFailedGeneratedMigrationIsNotSourceAndIsCleared(t *testing.T) {
 // A failed migration resolved by reverting schema.prisma (the database is
 // back at the declared schema without a new file) is cleared too.
 func TestFailedGeneratedMigrationClearedWhenSchemaIsReverted(t *testing.T) {
+	t.Parallel()
 	const plain = `model Note {
   id   Int    @id @default(autoincrement())
   body String
@@ -109,6 +111,7 @@ func TestFailedGeneratedMigrationClearedWhenSchemaIsReverted(t *testing.T) {
 }
 
 func TestIsGeneratedFailedMigration(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]bool{
 		"migrations/0003_20261024T000000Z_add_x.sql.failed": true,
 		"migrations/0003_hand.sql.failed.sql":               false,

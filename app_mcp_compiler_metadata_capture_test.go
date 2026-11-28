@@ -33,6 +33,7 @@ func appMCPComputeFixture(t *testing.T, files map[string]string) (*App, context.
 }
 
 func TestAppMCPReviewedComputeUsesCapturedPackageMetadata(t *testing.T) {
+	t.Parallel()
 	for _, warmCache := range []bool{false, true} {
 		name := "cold"
 		if warmCache {
@@ -59,6 +60,7 @@ func TestAppMCPReviewedComputeUsesCapturedPackageMetadata(t *testing.T) {
 }
 
 func TestOrdinaryComputeUsesChangedPackageMetadata(t *testing.T) {
+	t.Parallel()
 	app, _ := appMCPComputeFixture(t, map[string]string{
 		"static/entry.ts":                           `import { value } from "choice"; export function result() { return value; }`,
 		"static/node_modules/choice/package.json":   `{"exports":{".":{"default":"./reviewed.ts"}}}`,
@@ -79,6 +81,7 @@ func TestOrdinaryComputeUsesChangedPackageMetadata(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeUsesCapturedTSConfig(t *testing.T) {
+	t.Parallel()
 	app, ctx := appMCPComputeFixture(t, map[string]string{
 		"static/entry.ts":       `import { value } from "@choice"; export function result() { return value; }`,
 		"static/tsconfig.json":  `{"compilerOptions":{"baseUrl":".","paths":{"@choice":["reviewed.ts"]}}}`,
@@ -92,6 +95,7 @@ func TestAppMCPReviewedComputeUsesCapturedTSConfig(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeIgnoresLateHigherPrecedenceSource(t *testing.T) {
+	t.Parallel()
 	app, ctx := appMCPComputeFixture(t, map[string]string{
 		"static/entry.ts":  `import { value } from "./choice"; export function result() { return value; }`,
 		"static/choice.js": `export const value = "reviewed";`,
@@ -140,6 +144,7 @@ func TestAppMCPCompilerStagingCancelsAndCleansUp(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeIgnoresPackageShippedConfig(t *testing.T) {
+	t.Parallel()
 	app, ctx := appMCPComputeFixture(t, map[string]string{
 		"static/entry.ts":                          `import {value} from "choice"; export function result() { return value; }`,
 		"static/node_modules/choice/package.json":  `{"main":"index.js"}`,

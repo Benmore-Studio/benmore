@@ -44,6 +44,7 @@ func TestFlowWriteGateRefusesUnknownVerifyKeys(t *testing.T) {
 // flowVerifyKeys is exactly the set parseVerifyMap reads: every key sets a
 // field, and every field is set by some key.
 func TestFlowVerifyKeysMatchParser(t *testing.T) {
+	t.Parallel()
 	all := map[string]any{}
 	for k := range flowVerifyKeys {
 		switch k {

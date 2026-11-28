@@ -16,6 +16,7 @@ import (
 // empty paragraphs retained 140 MB, and a long xmlns URI was copied for
 // every element.
 func TestOOXMLRefusesNamesAndIDsThatAmplify(t *testing.T) {
+	t.Parallel()
 	ingest := func(body string) error {
 		t.Helper()
 		data := testDOCX(t, body, "", "")
@@ -46,6 +47,7 @@ func TestOOXMLRefusesNamesAndIDsThatAmplify(t *testing.T) {
 // Package lookups ignore case, so two relationships to header1.xml and
 // HEADER1.xml name one part; the package must be refused, not parsed twice.
 func TestOOXMLDuplicatePartCheckIgnoresCase(t *testing.T) {
+	t.Parallel()
 	rels := `<Relationship Id="h1" Type="` + ooxmlWordRelBase + `header" Target="header1.xml"/>` +
 		`<Relationship Id="h2" Type="` + ooxmlWordRelBase + `header" Target="HEADER1.xml"/>`
 	data := testDOCX(t, `<p><r><t>body</t></r></p>`, rels, `<Override PartName="/word/header1.xml" ContentType="`+ooxmlWordCTBase+`header+xml"/>`)

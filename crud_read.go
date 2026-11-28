@@ -13,43 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
-
-// coerceSQLValue normalises the values database/sql returns so the
-// JSON-encoded response matches what a fresh GET /api/<table>/{id}
-// would yield. SQLite returns []byte for TEXT in some drivers and
-// time.Time for DATETIME in others - both serialize ugly without
-// this nudge.
-//
-// v2.7.60+: a zero time.Time (the Go zero value, which the driver
-// can emit when it scans a NULL DATETIME column into time.Time
-// destination types) maps to nil → JSON null. Pre-v2.7.60 we
-// formatted the zero value verbatim and shipped
-// "0001-01-01T00:00:00Z" to API callers - a clear-as-day bug for
-// any nullable DateTime column. Non-zero times still format to
-// RFC3339Nano in UTC, preserving optimistic-concurrency version precision.
-func coerceSQLValue(v any) any {
-	switch t := v.(type) {
-	case []byte:
-		return string(t)
-	case time.Time:
-		if t.IsZero() {
-			return nil
-		}
-		return t.UTC().Format(time.RFC3339Nano)
-	case *time.Time:
-		// Defensive: a *time.Time scan destination would yield
-		// either nil (NULL column) or a pointer to a populated
-		// value. Treat nil-pointer and zero-time identically - both
-		// map to JSON null.
-		if t == nil || t.IsZero() {
-			return nil
-		}
-		return t.UTC().Format(time.RFC3339Nano)
-	}
-	return v
-}
 
 // crudSelectFields resolves the `?fields=` projection for a list/read
 // request, but - unlike the bare selectFields helper - intersects the

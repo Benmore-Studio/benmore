@@ -1009,6 +1009,25 @@ func generatePWATests(app *App) AppTestFile {
 		}},
 	}
 
+	// Web push (push: in app.yaml): the worker shows a received message, and the key a
+	// browser subscribes with is for signed-in callers.
+	if webPushMode(app) != "" {
+		tests["pwa_push_worker_handler"] = AppTestCase{
+			Anon: true,
+			Steps: []AppTestStep{{
+				Get:    pushWorkerPath,
+				Expect: AppTestExpect{Status: 200, Contains: "showNotification"},
+			}},
+		}
+		tests["pwa_push_config_requires_sign_in"] = AppTestCase{
+			Anon: true,
+			Steps: []AppTestStep{{
+				Get:    "/api/_push/config",
+				Expect: AppTestExpect{Status: 401},
+			}},
+		}
+	}
+
 	// The worker stores this page for whoever is offline on the device, so
 	// it must not carry a CSRF token.
 	tests["pwa_offline_page"] = AppTestCase{
@@ -1403,16 +1422,4 @@ func pageExists(app *App, route string) bool {
 		return true
 	}
 	return false
-}
-
-func findTestableTextCol(cols []Column) string {
-	for _, col := range cols {
-		if col.PK || strings.HasSuffix(col.Name, "_id") || col.Name == "created_at" || col.Name == "updated_at" || col.Name == "deleted_at" {
-			continue
-		}
-		if strings.Contains(strings.ToUpper(col.Type), "TEXT") || col.Type == "" {
-			return col.Name
-		}
-	}
-	return "id"
 }

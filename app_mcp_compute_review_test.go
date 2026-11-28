@@ -13,6 +13,7 @@ import (
 )
 
 func TestAppMCPReviewedComputeAcceptsExactColdCacheHashes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "static/entry.ts", `import { value } from "./dependency"; export function result() { return value; }`)
 	writeTestFile(t, dir, "static/dependency.ts", `export const value = "reviewed";`)
@@ -38,6 +39,7 @@ func TestAppMCPReviewedComputeAcceptsExactColdCacheHashes(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeAcceptsRelativeAllowedRoot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "static/entry.ts", `import { value } from "./dependency"; export function result() { return value; }`)
 	writeTestFile(t, dir, "static/dependency.ts", `export const value = "reviewed";`)
@@ -70,6 +72,7 @@ func TestAppMCPReviewedComputeAcceptsRelativeAllowedRoot(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeRejectsChangedSources(t *testing.T) {
+	t.Parallel()
 	for _, changed := range []string{"static/entry.ts", "static/dependency.ts"} {
 		for _, warmCache := range []bool{false, true} {
 			t.Run(filepath.Base(changed)+map[bool]string{false: "/cold", true: "/ordinary-cache"}[warmCache], func(t *testing.T) {
@@ -102,6 +105,7 @@ func TestAppMCPReviewedComputeRejectsChangedSources(t *testing.T) {
 }
 
 func TestOrdinaryComputeModuleStillCompilesAndRuns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	entry := filepath.Join(dir, "static/entry.ts")
 	root := filepath.Join(dir, "static")
@@ -119,6 +123,7 @@ func TestOrdinaryComputeModuleStillCompilesAndRuns(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputeContextUsesStagedGeneration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	original := `export function result() { return "reviewed"; }`
 	writeTestFile(t, dir, "static/entry.ts", original)
@@ -146,6 +151,7 @@ func TestAppMCPReviewedComputeContextUsesStagedGeneration(t *testing.T) {
 }
 
 func TestAppMCPReviewedComputePreservesConflictingLoadedFingerprint(t *testing.T) {
+	t.Parallel()
 	hashes := map[string]string{}
 	path := filepath.Join(t.TempDir(), "dependency.ts")
 	unreviewed := hashBytesSHA256([]byte("unreviewed entry bytes"))

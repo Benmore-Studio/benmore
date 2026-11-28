@@ -102,6 +102,7 @@ func TestDevInstanceRobotsHeaderYieldsToTheHandler(t *testing.T) {
 }
 
 func TestGeneratedRobotsUnchangedOutsideDev(t *testing.T) {
+	t.Parallel()
 	base := "https://notes-ab12cd.benmore.ai"
 	if got := generateRobotsFor(base, false); got != GenerateRobots(base) {
 		t.Fatalf("prod robots.txt changed:\n%s", got)

@@ -1,0 +1,20 @@
+# flows/invoice-docx.yaml: the worker exports the uploaded PDF's text to a DOCX
+on:
+  request: { method: POST, path: /api/invoices/:id/docx, auth: required, mode: async }
+jobs:
+  export:
+    steps:
+      - id: invoice
+        run: sql
+        query: SELECT id, pdf_url FROM invoices WHERE id = :id AND user_id = :user_id
+        expect_rows: 1
+      - id: docx
+        run: export_docx
+        with:
+          source_path: "${{ steps.invoice.outputs.first.pdf_url }}"
+          record: { table: invoices, id: "${{ steps.invoice.outputs.first.id }}" }
+      - run: sql
+        query: UPDATE invoices SET docx_path = :p WHERE id = :id
+        params:
+          p: "${{ steps.docx.outputs.path }}"
+          id: "${{ steps.invoice.outputs.first.id }}"

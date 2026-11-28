@@ -23,6 +23,7 @@ func migrationSafetyDB(t *testing.T) *sql.DB {
 }
 
 func TestCustomFieldDropPreservesRelatedDataAndDependencies(t *testing.T) {
+	t.Parallel()
 	for _, indexed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "supported", true: "dependent index refuses"}[indexed], func(t *testing.T) {
 			db := migrationSafetyDB(t)
@@ -68,6 +69,7 @@ func TestCustomFieldDropPreservesRelatedDataAndDependencies(t *testing.T) {
 }
 
 func TestRebuildPreservesConstraintsIndexesTriggersAndSequence(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	for _, q := range []string{
 		`CREATE TABLE owners(id INTEGER PRIMARY KEY)`, `INSERT INTO owners VALUES(1)`,
@@ -120,6 +122,7 @@ func TestRebuildPreservesConstraintsIndexesTriggersAndSequence(t *testing.T) {
 }
 
 func TestRebuildRefusesReferencedParentAndRollsBackInvalidData(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	for _, q := range []string{`CREATE TABLE parents(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`, `CREATE TABLE children(parent_id INTEGER REFERENCES parents(id) ON DELETE CASCADE)`, `INSERT INTO parents VALUES(1,'saved')`, `INSERT INTO children VALUES(1)`} {
 		mustExec(t, db, q)
@@ -154,6 +157,7 @@ func TestRebuildRefusesReferencedParentAndRollsBackInvalidData(t *testing.T) {
 }
 
 func TestRebuildPreservesCompositeKeyAndTableOptions(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	mustExec(t, db, `CREATE TABLE pairs(a TEXT,b INTEGER,value TEXT NOT NULL,PRIMARY KEY(a,b)) WITHOUT ROWID, STRICT`)
 	mustExec(t, db, `INSERT INTO pairs VALUES('x',1,'old')`)
@@ -174,6 +178,7 @@ func TestRebuildPreservesCompositeKeyAndTableOptions(t *testing.T) {
 }
 
 func TestRebuildPreservesHiddenRowIDs(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	mustExec(t, db, `CREATE TABLE notes(id TEXT PRIMARY KEY,body TEXT NOT NULL); INSERT INTO notes(rowid,id,body) VALUES(7,'one','first'),(900,'two','second')`)
 	if err := rebuildTable(db, "notes", func(c Column) *Column {

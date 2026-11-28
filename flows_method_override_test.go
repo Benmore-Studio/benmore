@@ -14,6 +14,7 @@ import (
 // OData) run another method: a request value in that header turned a
 // reviewed GET into an upstream DELETE.
 func TestAPIMethodOverrideHeaderIsNotRequestControlled(t *testing.T) {
+	t.Parallel()
 	var sent []http.Header
 	client := &http.Client{Transport: apiStatusRoundTripper(func(r *http.Request) (*http.Response, error) {
 		sent = append(sent, r.Header.Clone())

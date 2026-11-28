@@ -156,6 +156,7 @@ func TestParamsSetKeyInAsyncWorker(t *testing.T) {
 // never request fields (the request's are stripped), and a set key or loop
 // variable named like one does not make them missing.
 func TestParamsIdentityKeysUnchanged(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		Data:        map[string]any{"user_id": int64(7), "user_role": "admin", "user": map[string]any{"id": int64(7)}, "page": "2"},
 		Params:      map[string]string{},

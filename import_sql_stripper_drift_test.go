@@ -7,6 +7,7 @@ package main
 import "testing"
 
 func TestStripRestoreSQLCommentsMatchesStripSQLComments(t *testing.T) {
+	t.Parallel()
 	corpus := []string{
 		"",
 		"SELECT 1",
@@ -40,6 +41,7 @@ func TestStripRestoreSQLCommentsMatchesStripSQLComments(t *testing.T) {
 }
 
 func TestStripRestoreSQLCommentsHandlesBracketAndBacktick(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		input string

@@ -17,6 +17,7 @@ const emailInjectedMarkup = `<a href="https://phish.fixturemail.net/login">Your 
 // of an email from the app's own sender: a link, an image, a whole fake
 // notice. A substituted value is text.
 func TestHookEmailBodyKeepsAuthorMarkup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	SetAppEnv(dir, "FOOTER_HTML", `<p class="footer">Fixture Co</p>`)
 	if err := os.MkdirAll(filepath.Join(dir, "emails"), 0o755); err != nil {
@@ -72,6 +73,7 @@ func TestHookEmailBodyKeepsAuthorMarkup(t *testing.T) {
 }
 
 func TestFlowEmailHTMLBodyKeepsAuthorMarkup(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "FOOTER_HTML", `<p class="footer">Fixture Co</p>`)

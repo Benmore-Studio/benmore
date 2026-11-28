@@ -197,6 +197,9 @@ func GenerateServiceWorker(app *App) string {
 	if pwaOfflineEnabled(app) {
 		sw += strings.ReplaceAll(swOfflineJS, "__OFFLINE_URL__", pwaOfflinePath)
 	}
+	if webPushMode(app) != "" {
+		sw += pushWorkerSource(app)
+	}
 	return sw
 }
 
@@ -533,6 +536,10 @@ func IsPWAEnabled(app *App) bool {
 	if app.Design == nil {
 		return false
 	}
+	// Push in a browser needs the service worker, whatever else is set.
+	if webPushMode(app) != "" {
+		return true
+	}
 	if len(app.Design.PWA) > 0 {
 		return true
 	}
@@ -608,6 +615,19 @@ func RegisterPWARoutes(mux appRouteRegistrar, app *App) {
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.Write([]byte(pwaRegisterJS))
+	})
+
+	// The push handlers on their own, for an app's own worker to
+	// importScripts. Served with web push off too, as a comment: a worker
+	// whose importScripts fails does not install.
+	mux.HandleFunc("GET "+pushWorkerPath, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		if webPushMode(app) == "" {
+			w.Write([]byte("// push is off (push: in app.yaml)\n"))
+			return
+		}
+		w.Write([]byte(pushWorkerSource(app)))
 	})
 
 	// The worker stores this page and shows it to whoever is offline on the

@@ -44,6 +44,37 @@ func gitProtectedPath(path string) bool {
 	return false
 }
 
+// gitStagingExcluded is what the history's staging leaves out, and what a
+// selected-file copy between instances never takes: every gitProtectedPath,
+// and the same state, database and secret names under any spelling a file
+// system that ignores case resolves to them (fsFoldName). An instance can
+// hold such a file: ENV.YAML is the app's env.yaml on the Mac it was deployed
+// from. The checks that refuse to work on a history that already tracks a
+// protected path (gitRejectProtectedPaths) stay with the exact names: a
+// history holding Site.PEM keeps working, it is only never added to.
+func gitStagingExcluded(path string) bool {
+	if gitProtectedPath(path) {
+		return true
+	}
+	folded := fsFoldName(filepath.ToSlash(path))
+	if restoreStagePath(folded) {
+		return true
+	}
+	parts := strings.Split(folded, "/")
+	for i, part := range parts {
+		if part == ".git" || part == ".benmore" || part == "data.db" || part == "data.db-wal" || part == "data.db-shm" {
+			return true
+		}
+		// A secret file's name anywhere in the path. A database's name as a
+		// prefix counts for the file itself only: data.db-tools/ is a
+		// source directory.
+		if secretFileName(part) && (i == len(parts)-1 || !strings.HasPrefix(part, "data.db")) {
+			return true
+		}
+	}
+	return false
+}
+
 // Require a repo owned by this app directory, not a parent repo, worktree file,
 // symlink or core.worktree redirect. Callers hold gitDirLock for mutations.
 func gitAppRepoExists(dir string) (bool, error) {
@@ -135,6 +166,26 @@ func gitCheckCurrentTree(dir string) error {
 	return err
 }
 
+// protectedGitignore returns a root .gitignore with the mandatory rules as its
+// last block, and whether that changed it. The rules go last because a later
+// line overrides an earlier one, so an app rule such as `!env.yaml` cannot
+// undo them. A file that carries the block somewhere else (rules were added
+// after it) has that copy removed, so the file does not gain one block per
+// edit. A file already ending in the block is left byte for byte.
+//
+// The CLI applies this to the workspace's file before it sends it
+// (pushOneFileWithTypes). The platform used to be the only one to do it, after
+// the write, so the server's file differed from the one just pushed and
+// `benmore sync-status` reported the file as changed until a `pull --force`.
+func protectedGitignore(data []byte) ([]byte, bool) {
+	s := string(data)
+	if strings.HasSuffix(s, gitignoreContents) {
+		return data, false
+	}
+	own := strings.ReplaceAll(s, gitignoreContents, "")
+	return []byte(own + "\n" + gitignoreContents), true
+}
+
 // Mandatory rules are appended after app rules and restored after source mirrors.
 // Atomic replacement also rejects symlinked .gitignore files. The file is
 // written with the shared source mode: under the router tenant-data lock,
@@ -167,10 +218,10 @@ func gitProtectHistory(dir string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if strings.HasSuffix(string(data), gitignoreContents) {
+	data, changed := protectedGitignore(data)
+	if !changed {
 		return nil
 	}
-	data = append(data, []byte("\n"+gitignoreContents)...)
 	name := ".history-ignore-" + generateToken(12)
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, appSourceFileMode)
 	if err != nil {
@@ -191,7 +242,7 @@ func gitSourcePaths(dir string, args ...string) (string, error) {
 	}
 	var source strings.Builder
 	for _, path := range strings.Split(paths, "\x00") {
-		if path != "" && !gitProtectedPath(path) {
+		if path != "" && !gitStagingExcluded(path) {
 			// Literal pathspecs prevent wildcard/colon/newline filenames from
 			// selecting other files. stdin avoids command-line length limits.
 			source.WriteString(":(literal)" + path + "\x00")

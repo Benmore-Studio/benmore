@@ -13,6 +13,7 @@ import (
 // shared prefix (its pre-split uploads and the production references
 // refresh-dev copies into it); prod never reads dev's.
 func TestAppMediaPrefix_PerInstance(t *testing.T) {
+	t.Parallel()
 	prod := &App{Dir: "/srv/apps/myapp-a1b2c3"}
 	dev := &App{Dir: "/srv/apps/myapp-a1b2c3-dev"}
 	if got := appMediaPrefix(prod); got != "myapp-a1b2c3" {

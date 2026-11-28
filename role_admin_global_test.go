@@ -196,6 +196,7 @@ func TestWorkflowRoleAdminOnUngroupedTableNeedsGlobalAdmin(t *testing.T) {
 // role named admin opens no other role's section. A held "admin" from any
 // source (the membership role included) used to open every role section.
 func TestRoleSectionAdminIsTheGlobalAdmin(t *testing.T) {
+	t.Parallel()
 	f := newRoleAdminApp(t)
 	page := &Page{Route: "/roles", RawHTML: `<p>{{user.app_role}}</p>` +
 		`{{#role "admin"}}ADMIN_SECTION{{/role}}` +
@@ -242,6 +243,7 @@ func TestRoleSectionAdminIsTheGlobalAdmin(t *testing.T) {
 // (tenant roles included, no hierarchy), so it listed a page the route
 // refused and left out one the route served.
 func TestDocsPageListFollowsThePageRoleGate(t *testing.T) {
+	t.Parallel()
 	f := newRoleAdminApp(t)
 	app := f.app
 	managerID := authzUser(t, app, "manager@example.com", "manager")

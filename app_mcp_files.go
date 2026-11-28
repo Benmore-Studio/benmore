@@ -18,9 +18,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,21 +35,56 @@ const appMCPFileSnapshotVersion = 1
 const appMCPFileSnapshotMaxBytes = 128 << 20
 const appMCPFileSnapshotBudgetBytes = 1 << 30
 
-// appMCPFileWorkSlot admits one private file ingest or verify at a time per
-// process. A single call can hold the source bytes, its blocks, a snapshot
-// encoding of up to 128 MiB plus SQLite's copy of it, or a PDF child at its
-// 512 MiB address-space cap; a hosted app unit has 768 MiB in total and an
-// OOM kill there stops the whole unit, so concurrent calls wait their turn
-// (until their request ends) instead of multiplying that peak.
-var appMCPFileWorkSlot = make(chan struct{}, 1)
+// appMCPFileWorkSlots admits one private file ingest or verify, or one
+// document step of a flow (`run: extract_text`, `run: convert_to_pdf`, `run:
+// export_docx`), at a time per app. A single call can hold the source bytes,
+// its blocks, a snapshot encoding of up to 128 MiB plus SQLite's copy of it, a
+// PDF child at its 512 MiB address-space cap, or a Word conversion in this
+// process (docxConversionHeapCeiling); a hosted app unit has 768 MiB in total
+// and an OOM kill there stops the whole unit, so concurrent calls wait their
+// turn (until their request ends) instead of multiplying that peak.
+var appMCPFileWorkSlots sync.Map // app dir -> chan struct{}
 
-func appMCPAcquireFileWork(ctx context.Context) (func(), bool) {
+// appMCPFileWorkProcessSlots bounds the same work across every app of this
+// process. One slot per app is the whole bound in a hosted unit, which serves
+// one app and has its own memory limit. `benmore host` serves many apps from
+// one process with no limit per app, and there every app's slot admitted its
+// own parser child or conversion at once: as many as there are apps.
+//
+// The limit is the number of CPUs the process may use when it starts, and at
+// least two. A parser child is one busy thread for minutes (Tesseract runs
+// with OMP_THREAD_LIMIT=1; Poppler and the Word reader are single-threaded),
+// so more of them than CPUs finish no sooner and only hold their memory for
+// longer. Two as the least keeps one app's ten-minute OCR from stopping every
+// other app's file work on a one-CPU host. A process that serves one app
+// never waits here: the app's own slot admits one call and the limit is at
+// least two, so a hosted unit behaves as it did before this limit.
+var appMCPFileWorkProcessSlots = make(chan struct{}, appMCPFileWorkProcessLimit())
+
+func appMCPFileWorkProcessLimit() int { return max(2, runtime.GOMAXPROCS(0)) }
+
+// appMCPAcquireFileWork waits for the app's file-work slot and then for one
+// of the process's, until ctx ends. The app's slot comes first, so the calls
+// of one app queue there and hold no process slot while they wait.
+func appMCPAcquireFileWork(ctx context.Context, appDir string) (func(), bool) {
+	slot, _ := appMCPFileWorkSlots.LoadOrStore(appDir, make(chan struct{}, 1))
+	work := slot.(chan struct{})
 	select {
-	case appMCPFileWorkSlot <- struct{}{}:
+	case work <- struct{}{}:
 	case <-ctx.Done():
 		return nil, false
 	}
-	release := func() { <-appMCPFileWorkSlot }
+	process := appMCPFileWorkProcessSlots
+	select {
+	case process <- struct{}{}:
+	case <-ctx.Done():
+		<-work
+		return nil, false
+	}
+	release := func() {
+		<-process
+		<-work
+	}
 	if ctx.Err() != nil {
 		release()
 		return nil, false
@@ -815,7 +852,7 @@ func runAppMCPFileTool(ctx context.Context, origin *App, generation *appMCPRunti
 	if ctx.Err() != nil || !appMCPGenerationCurrent(origin, generation) {
 		return nil, appMCPResultFailure("denied")
 	}
-	releaseWork, admitted := appMCPAcquireFileWork(ctx)
+	releaseWork, admitted := appMCPAcquireFileWork(ctx, app.Dir)
 	if !admitted {
 		return nil, appMCPResultFailure("denied")
 	}
@@ -900,11 +937,17 @@ func runAppMCPFileTool(ctx context.Context, origin *App, generation *appMCPRunti
 					}
 					quality = append(quality, flag)
 				}
+				if errors.Is(parseErr, errAppMCPPDFResourceExhausted) {
+					quality = append(quality, "resource_exhausted")
+				}
 				if processingID, err = appMCPRecordFileProcessing(app, actor.UserID, logical, result.SHA256, "private_upload", result.SHA256, contentType, limits, false, quality); err != nil {
 					return nil, appMCPResultFailure("incomplete_result")
 				}
 				if errors.Is(parseErr, errAppMCPPDFUnavailable) {
 					return nil, &appMCPResultError{Code: "unavailable_provider", Message: "pdf extraction tools or English language data are unavailable"}
+				}
+				if errors.Is(parseErr, errAppMCPPDFResourceExhausted) {
+					return nil, &appMCPResultError{Code: "incomplete_result", Message: "pdf extraction exceeded its memory or CPU limits"}
 				}
 				return nil, appMCPResultFailure("incomplete_result")
 			}
@@ -1487,7 +1530,7 @@ func appMCPDecodeFileProcessingLimits(parser, encoded string) (any, error) {
 		if err := decoder.Decode(&limits); err != nil {
 			return nil, errors.New("file processing limits metadata is invalid")
 		}
-	} else if parser == appMCPPDFParserVersion {
+	} else if parser == appMCPPDFParserVersion || slices.Contains(appMCPPDFLegacyParserVersions, parser) {
 		var persisted struct {
 			Ingest IngestLimits `json:"ingest"`
 			PDF    struct {

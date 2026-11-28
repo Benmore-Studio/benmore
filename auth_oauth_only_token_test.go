@@ -14,6 +14,7 @@ import (
 // leaves POST /api/_auth/token open as a silent password sign-in path
 // (v2.7.208).
 func TestOAuthOnlyRefusesTokenEndpoint(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 

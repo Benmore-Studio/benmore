@@ -211,6 +211,14 @@ func hostedAppInstanceDir(dir string) bool {
 	return err == nil
 }
 
+// testCopyLeavesOut reports whether a file of this name stays out of the copy
+// a test run works on: secret files, key material and SQLite databases.
+func testCopyLeavesOut(base string) bool {
+	return base == "env.yaml" || base == "secrets.yaml" || base == ".env" || strings.HasPrefix(base, ".env.") ||
+		base == "data.db" || strings.HasPrefix(base, "data.db-") || strings.HasSuffix(base, ".db") ||
+		strings.HasSuffix(base, ".sqlite") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".pem")
+}
+
 // copyTestSource copies an app's source tree for a test run. It leaves out
 // framework and version-control state (.benmore, .git), dependencies
 // (node_modules), stored data (uploads/, data.db and other SQLite files),
@@ -236,18 +244,22 @@ func copyTestSource(src, dst string, keepEnv bool) error {
 		}
 		relSlash := filepath.ToSlash(rel)
 		first := strings.Split(relSlash, "/")[0]
-		if first == ".benmore" || first == ".git" || first == "uploads" || first == "node_modules" || restoreStagePath(relSlash) {
+		// Names also compare as a file system that ignores case compares
+		// them (fsFoldName): there ENV.YAML is the app's env.yaml.
+		folded := fsFoldName(relSlash)
+		foldedFirst := strings.Split(folded, "/")[0]
+		foldedBase := folded[strings.LastIndexByte(folded, '/')+1:]
+		if first == ".benmore" || first == ".git" || first == "uploads" || first == "node_modules" || restoreStagePath(relSlash) ||
+			foldedFirst == ".benmore" || foldedFirst == ".git" || foldedFirst == "uploads" || restoreStagePath(folded) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		base := filepath.Base(relSlash)
-		if keepEnv && relSlash == "env.yaml" {
+		if keepEnv && folded == "env.yaml" {
 			// The app's own environment file, at the app root.
-		} else if base == "env.yaml" || base == "secrets.yaml" || base == ".env" || strings.HasPrefix(base, ".env.") ||
-			base == "data.db" || strings.HasPrefix(base, "data.db-") || strings.HasSuffix(base, ".db") ||
-			strings.HasSuffix(base, ".sqlite") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".pem") {
+		} else if testCopyLeavesOut(base) || testCopyLeavesOut(foldedBase) {
 			return nil
 		}
 		target := filepath.Join(dst, rel)

@@ -47,6 +47,8 @@ var knownAppYAMLKeys = map[string]bool{
 	"csp":              true, // per-directive CSP allowlist extensions: script_src, style_src, img_src, font_src, connect_src, frame_src
 	"table_scopes":     true, // `access`: auto-CRUD table access comes from access: alone; roles: scopes gate capabilities (bindRoleTableScopes)
 	"compliance":       true, // `hipaa`: opt-in stricter defaults (compliance.go, api(at:"compliance"))
+	"push":             true, // true/generic: notifications on the user's devices (webpush.go, api(at:"push"))
+	"push_contact":     true, // contact sent to push services with each message
 	"ws_rooms":         true, // v2.7.164 WS room-name patterns bound to membership tables (join-time authorization)
 	// Legacy inline encryption (encryption.go EncryptedYAML): runtime reads
 	// it and api(at:"encryption") documents it, but this list refused it.

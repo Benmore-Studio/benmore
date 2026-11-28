@@ -258,6 +258,7 @@ func TestAppMCPCommandInsertsIntoRewrittenTableAfterReload(t *testing.T) {
 // (sqlite_schema rowid order). The revision trigger order check and the load
 // steps that put the revision triggers first rely on exactly this.
 func TestSQLiteRunsNewestTriggerFirst(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "order.db")
 	open := func() *sql.DB {
 		t.Helper()
@@ -337,6 +338,7 @@ func reseatRevisionTriggersForTest(t *testing.T, db *sql.DB) {
 }
 
 func TestAppMCPRevisionReseatPutsRevisionTriggersFirstWithoutChangingThem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ table, ddl string }{
 		{"notes", `CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT, shadow TEXT)`},
 		// An alternate UNIQUE key installs the unique-reconciling trigger set.
@@ -414,6 +416,7 @@ func TestAppMCPRevisionReseatPutsRevisionTriggersFirstWithoutChangingThem(t *tes
 // A revision trigger whose text was changed is not recreated: only an
 // explicit repair replaces it, and verification keeps refusing it.
 func TestAppMCPRevisionReseatLeavesChangedRevisionTriggersAlone(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	initRevisionStorage(t, db, "notes")
 	deleteTrigger := appMCPRevisionTriggerSQL("notes")[3]

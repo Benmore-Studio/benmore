@@ -73,6 +73,7 @@ jobs:
 }
 
 func TestFlowSQLBooleanParametersPreserveTextAndNull(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE param_values (value, kind TEXT)")
@@ -180,6 +181,7 @@ jobs:
 // an `&&`/`||` operand keeps its own type (a number stays a number, null
 // binds NULL), and other pipes keep producing text.
 func TestFlowSQLParamExpressionResultTypes(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE expr_values (kind TEXT, value)")

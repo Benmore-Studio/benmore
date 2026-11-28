@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net"
@@ -44,6 +45,7 @@ func ipv6LockoutApp(t *testing.T) *App {
 // cap on the full address let it pick a fresh address per guess and never
 // reach the cap.
 func TestSignInIPLockCountsIPv6ByPrefix(t *testing.T) {
+	t.Parallel()
 	app := ipv6LockoutApp(t)
 	hash, err := generateBcryptHash([]byte("Spray!Target1"))
 	if err != nil {
@@ -94,4 +96,51 @@ func itoa4(n int) string {
 		n /= 16
 	}
 	return string(b)
+}
+
+// A failed sign-in recorded while another writer holds the database must
+// still be counted: a dropped record is a guess the lockout never sees.
+func TestLoginAttemptRecordSurvivesBusyDatabase(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "data.db")
+	// busy_timeout 0: a held write lock refuses at once, so the test shows the
+	// retry rather than SQLite's own wait.
+	db, err := sql.Open("sqlite3_benmore", path+"?_journal_mode=WAL&_busy_timeout=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	EnsureLoginAttemptsTable(db)
+	holder, err := sql.Open("sqlite3_benmore", path+"?_journal_mode=WAL&_busy_timeout=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { holder.Close() })
+	ctx := context.Background()
+	conn, err := holder.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO _benmore_login_attempts (email, success) VALUES ('probe', 0)"); !isDatabaseBusyError(err) {
+		t.Fatalf("the held write lock must refuse a plain insert as busy, got %v", err)
+	}
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(80 * time.Millisecond)
+		conn.ExecContext(ctx, "COMMIT")
+	}()
+	recordLoginAttempt(db, "Victim@Example.com", false)
+	<-released
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM _benmore_login_attempts WHERE email = 'victim@example.com' AND success = 0").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("failed attempt rows after a busy database: %d, want 1", n)
+	}
 }

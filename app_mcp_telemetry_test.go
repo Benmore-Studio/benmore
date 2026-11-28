@@ -17,6 +17,7 @@ import (
 )
 
 func TestAppMCPWorkflowTrackingKeepsOriginalStateAndTerminalRules(t *testing.T) {
+	t.Parallel()
 	cap := &appMCPCommandCapability{
 		generation: &appMCPRuntimeGeneration{workflows: &WorkflowConfig{Workflows: map[string]*Workflow{"tasks": {
 			Name: "tasks", Table: "tasks", Field: "status", States: []string{"open", "done"},
@@ -50,6 +51,7 @@ func TestAppMCPWorkflowTrackingKeepsOriginalStateAndTerminalRules(t *testing.T) 
 }
 
 func TestAppMCPTelemetrySchemaRevisionHashesCapturedSchemaSources(t *testing.T) {
+	t.Parallel()
 	manifest := &AppMCPManifest{ExecutionDigest: "execution", sourceHashes: map[string]string{
 		"schema.sql": "schema-one", "migrations/001.sql": "migration-one", "hooks.yaml": "hook-one",
 	}}

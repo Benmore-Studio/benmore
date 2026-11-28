@@ -177,6 +177,7 @@ func TestPathParamPageTitle(t *testing.T) {
 // hyphens beside them separate segments. A `:` that is not a well-formed
 // parameter keeps the literal route it always had (the write gate refuses it).
 func TestPageRouteForFile(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ file, route string }{
 		{"index.html", "/"},
 		{"about.html", "/about"},

@@ -12,6 +12,7 @@ import (
 // the tenant key (an admin create honours an explicit tenant), and owns the
 // rows by the importing admin instead of leaving user_id NULL.
 func TestImportColumnsAndOwnerMatchAutoCRUDCreate(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE ledger (

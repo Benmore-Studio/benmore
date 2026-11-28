@@ -16,6 +16,7 @@ import (
 // backtick could close, so a stranger could fill the database and post
 // formatted @channel messages into the developer's channel.
 func TestErrorCaptureIsBoundedAndSlackSafe(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

@@ -149,6 +149,7 @@ func TestAppMCPEmptyCapturedShorthandIgnoresLateDiskFile(t *testing.T) {
 }
 
 func TestSchemaShorthandFlatStructuredAndDiskWrappers(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"notes: title, +user\n",
 		"models:\n  notes: title, +user\n",

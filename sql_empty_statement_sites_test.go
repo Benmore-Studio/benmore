@@ -44,6 +44,7 @@ func newEmptyStmtTestDB(t *testing.T) *sql.DB {
 // isReadOnlyQuery("SELECT 1; -- x") is true, so the empty trailing statement
 // reaches this executor; it must run the statement and never the empty tail.
 func TestReadOnlyQuerySurvivesEmptyTrailingStatement(t *testing.T) {
+	t.Parallel()
 	db := newEmptyStmtTestDB(t)
 	// The read-only gate strips comments before counting statements, so a
 	// statement followed by one comment passes it (the driver would answer
@@ -83,6 +84,7 @@ func TestReadOnlyQuerySurvivesEmptyTrailingStatement(t *testing.T) {
 // the describe/ops helpers and more. Author SQL and tool input reach it, so the
 // one guard there covers every caller.
 func TestQueryRowsSurvivesEmptyTrailingStatement(t *testing.T) {
+	t.Parallel()
 	db := newEmptyStmtTestDB(t)
 	for _, q := range emptyStatementTexts {
 		rows, err := QueryRows(db, q)
@@ -111,6 +113,7 @@ func TestQueryRowsSurvivesEmptyTrailingStatement(t *testing.T) {
 // unit process. A step without expect_rows keeps the historical Query routing;
 // the rendered text can end in a comment (`SELECT ... ; -- note`) and must run.
 func TestFlowSQLStepSurvivesEmptyTrailingStatement(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
@@ -149,6 +152,7 @@ func TestFlowSQLStepSurvivesEmptyTrailingStatement(t *testing.T) {
 // the app's unit process. A trailing comment in the author's SQL must not cost
 // the aggregate its value (or, on an older driver, the process) at refresh time.
 func TestRefreshAggregateSurvivesEmptyTrailingStatement(t *testing.T) {
+	t.Parallel()
 	db := newEmptyStmtTestDB(t)
 	EnsureAggregatesTable(db)
 	for _, q := range emptyStatementTexts {

@@ -130,6 +130,7 @@ func TestRunImportStartsRowsInWorkflowInitial(t *testing.T) {
 // state is written there too, an object that names the state column cannot
 // choose it, and an empty object is a row in `initial`.
 func TestRunImportNDJSONStartsRowsInWorkflowInitial(t *testing.T) {
+	t.Parallel()
 	app, uid, _ := newWorkflowImportApp(t)
 	content := `{"title":"full","note":"n"}` + "\n" +
 		`{"title":"no-note"}` + "\n" +
@@ -159,6 +160,7 @@ func TestRunImportNDJSONStartsRowsInWorkflowInitial(t *testing.T) {
 // What must not change: a file still cannot name the state column, and a
 // workflow that declares no `initial` leaves the column to its default.
 func TestRunImportWorkflowStateStaysOutOfTheFile(t *testing.T) {
+	t.Parallel()
 	app, uid, _ := newWorkflowImportApp(t)
 
 	err := runWorkflowImport(t, app, "wfimport0005", "docs", "csv", "title,status\nx,published\n", uid)
@@ -193,6 +195,7 @@ func TestRunImportWorkflowStateStaysOutOfTheFile(t *testing.T) {
 // The state is a bound value placed before the generated UUID expressions of
 // an existing Prisma table, on the prepared statement and on the per-row one.
 func TestRunImportWorkflowInitialWithGeneratedUUIDColumns(t *testing.T) {
+	t.Parallel()
 	const schema = `model Item {
  id String @id @default(uuid())
  userId Int?

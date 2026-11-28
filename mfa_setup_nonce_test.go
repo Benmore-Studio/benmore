@@ -29,6 +29,7 @@ func mfaTestGrantValid(app *App, grant string) bool {
 }
 
 func TestMFASetupGrantRevokedByIdenticalCredentialWrite(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "owner@example.test", "", 1)
 	// The supported default-password reset can repeat this exact state.
@@ -56,6 +57,7 @@ func TestMFASetupGrantRevokedByIdenticalCredentialWrite(t *testing.T) {
 }
 
 func TestMFASetupNonceRotationIsTransactional(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "owner@example.test", "", 1)
 	passwordChangeExec(t, app.DB, "UPDATE _benmore_users SET password_hash='original-fixture-hash' WHERE id=?", uid)
@@ -108,6 +110,7 @@ func legacyMFANonceApp(t *testing.T) *App {
 }
 
 func TestMFASetupNonceMigratesAndSurvivesReload(t *testing.T) {
+	t.Parallel()
 	app := legacyMFANonceApp(t)
 	if err := EnsureUsersTable(app.DB); err != nil {
 		t.Fatal(err)
@@ -131,6 +134,7 @@ func TestMFASetupNonceMigratesAndSurvivesReload(t *testing.T) {
 }
 
 func TestMFASetupNonceMigrationRollsBackOnFailure(t *testing.T) {
+	t.Parallel()
 	app := legacyMFANonceApp(t)
 	passwordChangeExec(t, app.DB, `CREATE TRIGGER fixture_refuse_backfill BEFORE UPDATE ON _benmore_users BEGIN
 		SELECT RAISE(ABORT, 'synthetic backfill failure'); END`)
@@ -196,6 +200,7 @@ func TestMFASetupNonceWaitsForConcurrentWriter(t *testing.T) {
 }
 
 func TestMFASetupNonceMalformedOrMissingTriggerFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"empty", "short", "not_hex", "missing_trigger"} {
 		t.Run(state, func(t *testing.T) {
 			app := recoveryHardeningApp(t)
@@ -221,6 +226,7 @@ func TestMFASetupNonceMalformedOrMissingTriggerFailsClosed(t *testing.T) {
 }
 
 func TestMFASetupNonceRecreatedAccountCannotReuseGrant(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "owner@example.test", "", 1)
 	passwordChangeExec(t, app.DB, "UPDATE _benmore_users SET created_at='2026-01-01 00:00:00' WHERE id=?", uid)

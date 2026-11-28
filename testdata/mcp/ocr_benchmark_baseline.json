@@ -1,0 +1,142 @@
+{
+  "tesseract-4": {
+    "aggregate": {
+      "cer": 0.03313400900233064,
+      "wer": 0.08758152416689002,
+      "dose_recall": 0.925,
+      "invented_rate": 0
+    },
+    "cases": {
+      "clean": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "dose_strings": {
+        "cer": 0.005714285714285714,
+        "wer": 0.04878048780487805,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "dose_strings_fax": {
+        "cer": 0.2857142857142857,
+        "wer": 0.6585365853658537,
+        "dose_recall": 0.375,
+        "invented_rate": 0
+      },
+      "fax_noise": {
+        "cer": 0.028833551769331587,
+        "wer": 0.1,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "mixed_native_and_scanned": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "skew": {
+        "cer": 0.00655307994757536,
+        "wer": 0.04285714285714286,
+        "dose_recall": 0.875,
+        "invented_rate": 0
+      },
+      "table": {
+        "cer": 0.004524886877828055,
+        "wer": 0.02564102564102564,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn180": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn270": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn90": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      }
+    }
+  },
+  "tesseract-5": {
+    "aggregate": {
+      "cer": 0.0342175622542595,
+      "wer": 0.08745644599303136,
+      "dose_recall": 0.9375,
+      "invented_rate": 0
+    },
+    "cases": {
+      "clean": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "dose_strings": {
+        "cer": 0.005714285714285714,
+        "wer": 0.04878048780487805,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "dose_strings_fax": {
+        "cer": 0.29714285714285715,
+        "wer": 0.6829268292682927,
+        "dose_recall": 0.375,
+        "invented_rate": 0
+      },
+      "fax_noise": {
+        "cer": 0.03407601572739188,
+        "wer": 0.10714285714285714,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "mixed_native_and_scanned": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "skew": {
+        "cer": 0.005242463958060288,
+        "wer": 0.03571428571428571,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "table": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn180": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn270": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      },
+      "turn90": {
+        "cer": 0,
+        "wer": 0,
+        "dose_recall": 1,
+        "invented_rate": 0
+      }
+    }
+  }
+}

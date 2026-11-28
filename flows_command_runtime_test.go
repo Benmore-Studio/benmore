@@ -12,6 +12,7 @@ import (
 )
 
 func TestPrimeFullTextIndexesRestoresPriorAuthorizerPolicy(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestPrimeFullTextIndexesRestoresPriorAuthorizerPolicy(t *testing.T) {
 }
 
 func TestCommandFTSStorageIsOnlyWritableThroughCapturedTableTriggers(t *testing.T) {
+	t.Parallel()
 	source, err := appMCPCommandFullTextTriggerWrites(&appMCPRuntimeGeneration{
 		sourceFiles: map[string][]byte{"schema.prisma": []byte(`model Task {
   id Int @id
@@ -119,6 +121,7 @@ func TestCommandFTSStorageIsOnlyWritableThroughCapturedTableTriggers(t *testing.
 }
 
 func TestAppMCPCommandWholeSQLOutputLookupUsesJSONArray(t *testing.T) {
+	t.Parallel()
 	first := map[string]any{
 		"id":       json.Number("9007199254740991"),
 		"literal":  "${{ params.secret }}",
@@ -188,6 +191,7 @@ func TestAppMCPCommandWholeSQLOutputLookupUsesJSONArray(t *testing.T) {
 }
 
 func TestAppMCPCommandWholeSQLOutputRespondValidatesRowsBeforeEncoding(t *testing.T) {
+	t.Parallel()
 	validRows := []map[string]any{
 		{"id": json.Number("9007199254740991"), "literal": "${{ params.secret }}", "nullable": nil},
 		{"id": int64(2), "literal": "{{ user.id }}", "nullable": nil},

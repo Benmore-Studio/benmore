@@ -13,6 +13,7 @@ import (
 // non-transactional flows and api/enqueue steps are left alone. They are
 // warned about, never refused: deployed flow files carry them.
 func TestTransactionalSendProblems(t *testing.T) {
+	t.Parallel()
 	const (
 		requestTx   = "on:\n  request: { method: POST, path: /x, auth: required, transaction: true }\njobs:\n  j:\n    steps:\n"
 		requestNoTx = "on:\n  request: { method: POST, path: /x, auth: required }\njobs:\n  j:\n    steps:\n"

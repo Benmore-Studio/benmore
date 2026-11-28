@@ -153,6 +153,7 @@ func TestAsyncFlowQueuedBodyCannotBeForged(t *testing.T) {
 // A queued body is not read back by job status surfaces: values named like
 // hidden columns stay redacted inside it, as everywhere in a payload.
 func TestAsyncFlowQueuedBodyRedactedOnRead(t *testing.T) {
+	t.Parallel()
 	payload := `{"` + flowRequestBodyPayloadField + `":{"value":{"id":"evt_1","password":"hunter2"}}}`
 	got, _ := redactJobPayloadForRead(nil, payload).(string)
 	if strings.Contains(got, "hunter2") || !strings.Contains(got, "evt_1") {
