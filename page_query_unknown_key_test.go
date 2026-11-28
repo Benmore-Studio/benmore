@@ -71,6 +71,7 @@ func TestQueryTagUnknownKeyStopsThePage(t *testing.T) {
 // literal): a URL value the request leaves out, the identity of an anonymous
 // viewer, and their user.<column> values. The page renders its empty state.
 func TestQueryTagOptionalKeysBindNull(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (id, user_id, title) VALUES (1, 1, 'row-one'), (2, NULL, 'row-null')`)
 	list := func(sql string) string {

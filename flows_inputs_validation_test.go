@@ -12,6 +12,7 @@ import (
 )
 
 func TestValidateFlowInputValuesJSONAndForm(t *testing.T) {
+	t.Parallel()
 	min, max := 1.0, 5.0
 	inputs := map[string]FlowInput{
 		"name":    {Type: "text", Required: true},

@@ -92,6 +92,7 @@ func TestHTMLScaffoldMCPStarterReadOnlyAndOwnerScoped(t *testing.T) {
 }
 
 func TestBareScaffoldDoesNotAddMCPDemo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteBareScaffoldFiles(dir, "Existing app"); err != nil {
 		t.Fatal(err)

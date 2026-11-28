@@ -14,6 +14,7 @@ import (
 // feature_export returned data.db or env.yaml, and an editor's install
 // overwrote them.
 func TestFeaturePackTrailingDotCannotReachProtectedFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "app.yaml", "name: fixture\n")
 	writeTestFile(t, dir, "data.db", "SQLITE-DATABASE-BYTES")

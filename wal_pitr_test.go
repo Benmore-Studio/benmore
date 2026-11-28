@@ -10,6 +10,7 @@ import (
 )
 
 func TestAssertContiguousWALSegments(t *testing.T) {
+	t.Parallel()
 	mk := func(seq int) string {
 		return fmt.Sprintf("app/litestream/20260623T120000Z/wal/%016d-0000000000001000-20260623T120010Z.wal.gz", seq)
 	}
@@ -31,6 +32,7 @@ func TestAssertContiguousWALSegments(t *testing.T) {
 }
 
 func TestChooseWALPITRPlan(t *testing.T) {
+	t.Parallel()
 	asOf := time.Date(2026, 6, 23, 12, 0, 30, 0, time.UTC)
 	objs := []S3Object{
 		{Key: "app/litestream/20260623T110000Z/snapshot.db.gz"},

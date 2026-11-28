@@ -27,6 +27,7 @@ func newAppMCPReadConnectionTestDB(t *testing.T) *sql.DB {
 }
 
 func TestOpenReadOnlyQueryConnDiscardsPooledTransaction(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`BEGIN`); err != nil {
 		t.Fatal(err)
@@ -49,6 +50,7 @@ func TestOpenReadOnlyQueryConnDiscardsPooledTransaction(t *testing.T) {
 }
 
 func TestCloseReadOnlyQueryConnDiscardsUnexpectedTransaction(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	conn, _, closeConn, err := openReadOnlyQueryConn(context.Background(), db)
 	if err != nil {

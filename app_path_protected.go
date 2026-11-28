@@ -12,18 +12,22 @@ func appPathProtected(rel string) bool {
 	if rel == "." || rel == "" {
 		return false
 	}
+	// Names compare as a file system that ignores case compares them
+	// (fsFoldName): strings.ToLower leaves "ſecrets.yaml" looking unprotected
+	// where such a file system opens secrets.yaml for it.
+	rel = fsFoldName(rel)
 	// A restore's copies of a database (restore_stage.go).
-	if restoreStagePath(strings.ToLower(rel)) {
+	if restoreStagePath(rel) {
 		return true
 	}
 	segs := strings.Split(rel, "/")
 	for _, seg := range segs {
-		switch strings.ToLower(seg) {
+		switch seg {
 		case ".git", ".benmore":
 			return true
 		}
 	}
-	base := strings.ToLower(segs[len(segs)-1])
+	base := segs[len(segs)-1]
 	switch base {
 	case "env.yaml", "secrets.yaml", ".env", ".gitmodules":
 		return true

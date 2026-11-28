@@ -68,6 +68,7 @@ func TestMFASetupOtpauthURIEncodesSiteName(t *testing.T) {
 
 // A plain name keeps the familiar shape authenticators expect.
 func TestTOTPKeyURIPlainName(t *testing.T) {
+	t.Parallel()
 	got := totpKeyURI("App", "member@example.test", "SECRETB32")
 	want := "otpauth://totp/App:member%40example.test?secret=SECRETB32&issuer=App&digits=6&period=30"
 	if got != want {

@@ -1656,6 +1656,56 @@ export function PdfButton(target, opts) {
   });
   return { destroy: () => { el.innerHTML = ''; } };
 }
+// PdfViewer(target, { src, title?, height?, record? }) - an uploaded PDF inline
+// in an <iframe> (the browser's own viewer) with an "Open PDF" link under it.
+// The URL comes from bm.signedUrl, the same authorized route as every other
+// private file: a private `src` needs its owning row in `record` ({ table, id }).
+// The page CSP allows frames from the page's own origin only, and the page's
+// frame policy may not include its own origin either, so the link always
+// shows; a file served from another origin (the media CDN) shows only the link.
+// The link signs again when it is clicked, so it works after the frame's
+// short-lived URL has expired.
+export async function PdfViewer(target, opts = {}) {
+  const el = resolveEl(target);
+  const title = opts.title || 'PDF document';
+  const height = typeof opts.height === 'number' ? `${opts.height}px` : (opts.height || '70vh');
+  const sign = async () => safeUrl(await bm.signedUrl(opts.src, opts.record ? { record: opts.record } : undefined));
+  const unopened = 'This PDF could not be opened.';
+  let live = true;
+  el.innerHTML = Spinner();
+  try {
+    const url = await sign();
+    if (!live) return { destroy: () => {} };
+    const framable = new URL(url, location.href).origin === location.origin;
+    el.innerHTML = `<div data-bm-pdfviewer>${framable ? `<iframe data-bm-pdfframe src="${esc(url)}" title="${esc(title)}" style="width:100%;height:${esc(height)};border:1px solid rgba(128,128,128,.2);border-radius:8px"></iframe>` : ''}<p class="text-sm" style="margin-top:8px"><a data-bm-pdfopen href="#" class="underline">Open PDF</a><span data-bm-pdfnote role="alert" class="text-red-600" style="margin-left:8px"></span></p></div>`;
+    const note = el.querySelector('[data-bm-pdfnote]');
+    el.querySelector('[data-bm-pdfopen]').addEventListener('click', async (e) => {
+      e.preventDefault();
+      note.textContent = '';
+      // Open the tab inside the click, then point it at a freshly signed URL.
+      const win = window.open('', '_blank');
+      if (win) win.opener = null;
+      try {
+        const fresh = await sign();
+        if (win) win.location.href = fresh; else window.open(fresh, '_blank');
+      } catch (ex) {
+        if (win) win.close();
+        console.warn('PdfViewer:', ex);
+        note.textContent = unopened;
+      }
+    });
+  } catch (ex) {
+    console.warn('PdfViewer:', ex);
+    if (live) el.innerHTML = `<p data-bm-pdfviewer role="alert" class="text-sm text-red-600">${unopened}</p>`;
+  }
+  return { destroy: () => { live = false; el.innerHTML = ''; } };
+}
+// openPdf({ src, title?, record? }) - PdfViewer in an extra-large Modal → { close, el, panel }
+export function openPdf(opts = {}) {
+  const modal = Modal({ title: opts.title || 'PDF document', size: 'xl' });
+  PdfViewer(modal.el, { ...opts, title: opts.title });
+  return modal;
+}
 // MediaGallery(target, { table, urlField?, captionField?, signed? }) - grid of images from an app table
 export async function MediaGallery(target, opts) {
   const el = resolveEl(target);
@@ -3521,7 +3571,7 @@ export default {
   Badge, Avatar, Spinner, Skeleton, ProgressBar,
   Login, Signup, Forgot, Reset, ProfileForm, MfaSetup, OAuthConnect, SessionManager, ApiTokenManager, ActAs,
   VersionHistory, AuditLog, RecordLock, ShareDialog, DownloadMyData,
-  SignedImage, PdfButton, MediaGallery,
+  SignedImage, PdfButton, PdfViewer, openPdf, MediaGallery,
   FlowButton, WorkflowBadge, JobStatus, JobsDashboard,
   NotificationBell, Presence, Chat, CommentThread, ActivityFeed,
   Dashboard, UsageMeter, WebhookManager,

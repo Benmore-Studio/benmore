@@ -15,6 +15,7 @@ import (
 // (after the IdP disabled the user, for instance). In an oauth_only app
 // passkeys are now off unless app.yaml says auth.passkeys: true.
 func TestPasskeysOffInOAuthOnlyAppsUnlessExplicit(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		auth map[string]string
 		want bool

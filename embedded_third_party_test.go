@@ -54,6 +54,7 @@ var sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // named as first-party. A swapped, partially refreshed or unrecorded vendored
 // file fails here.
 func TestEmbeddedThirdPartyManifest(t *testing.T) {
+	t.Parallel()
 	m := loadEmbeddedThirdPartyManifest(t)
 	if len(m.UpdateProcedure) == 0 {
 		t.Error("THIRD_PARTY.json has no update_procedure")
@@ -113,6 +114,7 @@ func TestEmbeddedThirdPartyManifest(t *testing.T) {
 // sdui.js loads each cdn_loaded file with exactly the recorded URL and
 // integrity, and the page CSP allows exactly those Leaflet files.
 func TestSDUILeafletURLsMatchCSP(t *testing.T) {
+	t.Parallel()
 	m := loadEmbeddedThirdPartyManifest(t)
 	src, err := os.ReadFile("embedded/sdui.js")
 	if err != nil {

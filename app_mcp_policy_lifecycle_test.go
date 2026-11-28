@@ -380,6 +380,7 @@ func joinLifecycleError(t *testing.T, label string, result <-chan error) {
 }
 
 func TestAppMCPPolicyLifecycleProcessHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("BENMORE_MCP_POLICY_LIFECYCLE_HELPER") != "1" {
 		return
 	}
@@ -759,6 +760,7 @@ func TestPublishLifecycleMarkerAtomicReplacement(t *testing.T) {
 }
 
 func TestPublishLifecycleMarkerCreateFailurePreservesSibling(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker")
 	if err := publishLifecycleMarker(marker, "busy"); err != nil {
@@ -803,6 +805,7 @@ func TestPublishLifecycleMarkerCreateFailurePreservesSibling(t *testing.T) {
 }
 
 func TestPublishLifecycleMarkerRenameFailurePreservesDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker-directory")
 	valid := filepath.Join(dir, "valid-marker")

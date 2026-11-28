@@ -138,6 +138,7 @@ func TestRichSchemaDefaultsAndControlsMatchColumnValues(t *testing.T) {
 // table_info dflt_value, parentheses removed). Only a literal has a value a
 // form can show; anything SQLite computes at insert time has none.
 func TestSchemaDefaultValueParsesSQLLiterals(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		typ, def string
 		want     any
@@ -180,6 +181,7 @@ func TestSchemaDefaultValueParsesSQLLiterals(t *testing.T) {
 // types a text box would corrupt: a DATE is a date, a DATETIME an instant
 // (datetime-local), a BOOLEAN a checkbox even when it is called has_file.
 func TestSchemaControlForDeclaredTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, typ, want string }{
 		{"starts_at", "DATETIME", "datetime"},
 		{"logged", "TIMESTAMP", "datetime"},

@@ -112,6 +112,7 @@ func TestLegacyStepCookieWithShiftedFieldsIsRefused(t *testing.T) {
 }
 
 func TestStepValueRoundTripsAnyFieldContent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ email, key string }{
 		{"person@corp.example", "person@corp.example"},
 		{"person@corp.example", ""},

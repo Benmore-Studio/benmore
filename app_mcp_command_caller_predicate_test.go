@@ -46,6 +46,7 @@ func callerPredicateWrites(t *testing.T, source string, hooks *HookConfig, workf
 }
 
 func TestCommandCallerPredicateWarnsOnlyWithoutACallerBinding(t *testing.T) {
+	t.Parallel()
 	idOnly := "{id: '${{ params.arguments.id }}'}"
 	cases := []struct {
 		name, source string
@@ -78,6 +79,7 @@ func TestCommandCallerPredicateWarnsOnlyWithoutACallerBinding(t *testing.T) {
 
 // A write inside an if branch is found, and a binding inside one counts.
 func TestCommandCallerPredicateReadsNestedSteps(t *testing.T) {
+	t.Parallel()
 	nested := func(params, where string) string {
 		return callerFixtureWith(t, "      - run: sql\n        expect_rows: \">0\"\n        with:\n"+callerFixtureApply,
 			"      - id: found\n        run: sql\n        with:\n          query: SELECT count(*) AS n FROM work_items WHERE id = :id\n          params: {id: '${{ params.arguments.id }}'}\n"+
@@ -94,6 +96,7 @@ func TestCommandCallerPredicateReadsNestedSteps(t *testing.T) {
 // Before-hooks and workflow guards run inside the command with the actor, so
 // one that reads the caller may be the predicate.
 func TestCommandCallerPredicateLeavesHookAndWorkflowGuardedWritesAlone(t *testing.T) {
+	t.Parallel()
 	warns := func(hooks *HookConfig, workflows *WorkflowConfig) bool {
 		return len(callerPredicateWrites(t, commandFixture, hooks, workflows)) == 1
 	}
@@ -127,6 +130,7 @@ func TestCommandCallerPredicateLeavesHookAndWorkflowGuardedWritesAlone(t *testin
 }
 
 func TestCommandCallerPredicateWarningSaysWhatToAdd(t *testing.T) {
+	t.Parallel()
 	flow, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(commandFixture), map[string]bool{"work_items": true})
 	if err != nil {
 		t.Fatal(err)

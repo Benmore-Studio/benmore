@@ -58,6 +58,7 @@ func condData(fields map[string]any) map[string]any {
 }
 
 func TestUnresolvedReferenceNeverEqualsAValue(t *testing.T) {
+	t.Parallel()
 	const placeholder = "{{t.token}}"
 	runUnresolvedCondCases(t, []unresolvedCondCase{
 		// The token check: the lookup found no row.
@@ -104,6 +105,7 @@ func TestUnresolvedReferenceNeverEqualsAValue(t *testing.T) {
 // against a literal, a missing request field on the left compares as empty
 // against anything, and a value is a value whatever it looks like.
 func TestMissingValuesKeepTheirDocumentedReading(t *testing.T) {
+	t.Parallel()
 	runUnresolvedCondCases(t, []unresolvedCondCase{
 		// Optional request field against a literal.
 		{"${{ params.x }} == ''", condData(nil), true},
@@ -191,6 +193,7 @@ func TestUnresolvedReferenceInAJoinedCondition(t *testing.T) {
 // `success_when:` shares the evaluator: its text is the author's, with the
 // reference still in braces on the left.
 func TestSuccessWhenWithAnUnresolvedReference(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		when string
 		data map[string]any

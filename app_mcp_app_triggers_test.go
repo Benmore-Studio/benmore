@@ -121,6 +121,7 @@ END`); err != nil {
 }
 
 func TestAppMCPMigrationTriggersUseTheLastStatementAndOnlyMainTriggers(t *testing.T) {
+	t.Parallel()
 	sources := map[string][]byte{
 		"migrations/0001_a.sql":   []byte("CREATE TABLE t(id INTEGER);\nCREATE TRIGGER IF NOT EXISTS a_trg AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END;\nCREATE TEMP TRIGGER tmp_trg AFTER INSERT ON t BEGIN SELECT 1; END;\n-- DOWN --\nCREATE TRIGGER down_trg AFTER INSERT ON t BEGIN SELECT 1; END;"),
 		"migrations/0002_b.sql":   []byte("DROP TRIGGER a_trg;\nCREATE TRIGGER b_trg AFTER DELETE ON t BEGIN DELETE FROM t2 WHERE id = OLD.id; UPDATE t3 SET n = n + 1; END;\n"),
@@ -156,6 +157,7 @@ func TestAppMCPMigrationTriggersUseTheLastStatementAndOnlyMainTriggers(t *testin
 }
 
 func TestFlowCommandAppTriggersShapeIsClosed(t *testing.T) {
+	t.Parallel()
 	tables := map[string]bool{"tasks": true, "activities": true, "members": true, "projects": true, "_hidden": true}
 	parse := func(entries string) error {
 		source := strings.Replace(commandTaskFlowFixture, "  writes: [tasks, activities]\n", "  writes: [tasks, activities]\n  app_triggers:\n"+entries, 1)
@@ -219,7 +221,6 @@ func TestAppMCPAppTriggerReadsAndFunctionsAreCheckedAtEnrollment(t *testing.T) {
 		"reads a non-app table":    {"NEW.status = 'done'", "EXISTS (SELECT 1 FROM sqlite_schema)", "reserved table"},
 		"unlisted function":        {"NEW.status = 'done'", "randomblob(4) IS NOT NULL", "calls function \"randomblob\""},
 		"unlisted function (body)": {"NEW.completed_by IS NULL", "random() > 0", "calls function \"random\""},
-		"bare current_date":        {"NEW.status = 'done'", "current_date IS NOT NULL", "current_date"},
 		"comma join":               {"NEW.status = 'done'", "EXISTS (SELECT 1 FROM projects, members)", "comma joins"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -230,9 +231,19 @@ func TestAppMCPAppTriggerReadsAndFunctionsAreCheckedAtEnrollment(t *testing.T) {
 			}
 		})
 	}
+	// The standard current-time keywords read only the clock, like the
+	// datetime('now') a trigger may already call, and are accepted.
+	t.Run("bare current_date is accepted", func(t *testing.T) {
+		migration := strings.Replace(appTriggerMigration, "NEW.status = 'done'", "current_date IS NOT NULL", 1)
+		app, _ := newAppTriggerFixture(t, migration, true)
+		if _, err := initializeAppTriggerEnrollment(app); err != nil {
+			t.Fatalf("a trigger that reads current_date was refused at enrollment: %v", err)
+		}
+	})
 }
 
 func TestAppMCPTriggerFunctionErrorReadsCallsNotKeywords(t *testing.T) {
+	t.Parallel()
 	ok := []string{
 		"AFTER INSERT ON t BEGIN INSERT INTO main.t2(a, b) VALUES (1, 2) ON CONFLICT(a) DO UPDATE SET b = 3; END",
 		"AFTER INSERT ON t WHEN NEW.a IN (1, 2) AND NOT EXISTS (SELECT 1 FROM u) BEGIN SELECT RAISE(ABORT, 'x') WHERE CAST(NEW.a AS TEXT) = coalesce(NEW.b, datetime('now', current_timestamp)); END",

@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestParseEnv(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in      string
 		want    AppEnv
@@ -38,6 +39,7 @@ func TestParseEnv(t *testing.T) {
 }
 
 func TestInstanceSubdomain(t *testing.T) {
+	t.Parallel()
 	const sub = "myapp-a3f9c1"
 	cases := []struct {
 		name string
@@ -65,6 +67,7 @@ func TestInstanceSubdomain(t *testing.T) {
 }
 
 func TestLogicalSubdomain(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"myapp-a3f9c1":     "myapp-a3f9c1", // prod: identity
 		"myapp-a3f9c1-dev": "myapp-a3f9c1", // dev: stripped
@@ -82,6 +85,7 @@ func TestLogicalSubdomain(t *testing.T) {
 }
 
 func TestEnvOfSubdomain(t *testing.T) {
+	t.Parallel()
 	cases := map[string]AppEnv{
 		"myapp-a3f9c1":     EnvProd,
 		"myapp-a3f9c1-dev": EnvDev,
@@ -99,6 +103,7 @@ func TestEnvOfSubdomain(t *testing.T) {
 }
 
 func TestResolveBuildEnv(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		requested      string
@@ -136,6 +141,7 @@ func TestResolveBuildEnv(t *testing.T) {
 }
 
 func TestInstanceAddressing(t *testing.T) {
+	t.Parallel()
 	const appsDir = "/opt/benmore/apps"
 	const sub = "myapp-a3f9c1"
 
@@ -177,6 +183,7 @@ func TestInstanceAddressing(t *testing.T) {
 // taking its logical form must return the original - the property the rest
 // of the feature (promote, --env threading, dashboard pairing) relies on.
 func TestSubdomainRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, sub := range []string{"myapp-a3f9c1", "x-q7r2tk", "my-dev-abc234", "report-gen-99zz88"} {
 		dev := InstanceSubdomain(sub, EnvDev)
 		if got := LogicalSubdomain(dev); got != sub {

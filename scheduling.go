@@ -340,14 +340,62 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "the approver must be someone other than the requester"})
 			return
 		}
+		fail := func(err error) {
+			serverErrorJSON(w, r, app, "_approvals", err, "request failed")
+		}
+		// The approver's binding, resolved before anything is stored
+		// (approvalApproverBinding): a read that fails here stores nothing.
+		binding := func() (*approvalBinding, error) {
+			if !approverID.Valid {
+				return nil, nil
+			}
+			return approvalApproverBinding(app, approverID.Int64, b.Table, string(b.RowID), session.EffectiveGroupID())
+		}
 		// The same request while it is still pending returns that approval
 		// rather than storing and notifying again (a double submit, or a
 		// loop aimed at the approver's notifications).
+		const pendingTwin = `SELECT id, approver_id FROM _benmore_approvals WHERE table_name = ? AND row_id = ? AND requested_by = ?
+			AND approver_email = ? COLLATE NOCASE AND title = ? AND status = 'pending' ORDER BY id LIMIT 1`
 		var existing int64
-		if app.DB.QueryRow(`SELECT id FROM _benmore_approvals WHERE table_name = ? AND row_id = ? AND requested_by = ?
-			AND approver_email = ? COLLATE NOCASE AND title = ? AND status = 'pending' ORDER BY id LIMIT 1`,
-			b.Table, string(b.RowID), session.UserID, b.ApproverEmail, b.Title).Scan(&existing) == nil {
-			httpJSON(w, http.StatusOK, map[string]any{"id": existing, "status": "pending"})
+		var existingApprover sql.NullInt64
+		err = app.DB.QueryRowContext(r.Context(), pendingTwin, b.Table, string(b.RowID), session.UserID, b.ApproverEmail, b.Title).Scan(&existing, &existingApprover)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			fail(err)
+			return
+		}
+		if err == nil {
+			// A pending request that names no approver although an account
+			// holds the address was stored by a build that inserted first
+			// and bound afterwards, and whose bind failed: its approver was
+			// never told. It is completed here (bound and notified, once)
+			// or the attempt fails; it is not answered as if it were whole.
+			if !existingApprover.Valid && approverID.Valid {
+				bound, err := binding()
+				if err != nil {
+					fail(err)
+					return
+				}
+				if bound != nil {
+					tx, err := app.DB.BeginTx(r.Context(), nil)
+					if err != nil {
+						fail(err)
+						return
+					}
+					defer tx.Rollback()
+					notice, err := bound.bind(r.Context(), tx, existing, b.Title)
+					if err == nil {
+						err = tx.Commit()
+					}
+					if err != nil {
+						fail(err)
+						return
+					}
+					if notice != nil {
+						announceNotification(app.DB, notice.id, notice.userID, notice.kind, approvalNoticeTitle)
+					}
+				}
+			}
+			httpJSON(w, http.StatusOK, map[string]any{"id": existing, "status": approvalStatusPending})
 			return
 		}
 		if ok, retry, _ := approvalRequestLimiter.Check(appLimiterKey(app, "approval", strconv.FormatInt(session.UserID, 10))); !ok {
@@ -355,10 +403,25 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many approval requests; try again later"})
 			return
 		}
-		// One statement runs under SQLite's write lock, so a concurrent
-		// identical submit that stored the pending request first makes this
-		// insert nothing; answer the stored one.
-		res, err := app.DB.Exec(
+		bound, err := binding()
+		if err != nil {
+			fail(err)
+			return
+		}
+		// The request, its approver and the approver's notification are
+		// stored in one transaction: a bind that fails leaves no request, so
+		// a retry starts clean instead of finding one nobody was told about.
+		tx, err := app.DB.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer tx.Rollback()
+		// The transaction holds SQLite's write lock, so a concurrent
+		// identical submit has either committed its pending request (this
+		// insert then stores nothing; answer the stored one, which that
+		// submit bound itself) or waits for this one.
+		res, err := tx.ExecContext(r.Context(),
 			`INSERT INTO _benmore_approvals (table_name, row_id, requested_by, requested_email, approver_email, title)
 			SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM _benmore_approvals WHERE table_name = ? AND row_id = ? AND requested_by = ?
 				AND approver_email = ? AND title = ? AND status = 'pending')`,
@@ -366,14 +429,14 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 			b.Table, string(b.RowID), session.UserID, b.ApproverEmail, b.Title,
 		)
 		if err != nil {
-			serverErrorJSON(w, r, app, "_approvals", err, "request failed")
+			fail(err)
 			return
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			if err := app.DB.QueryRow(`SELECT id FROM _benmore_approvals WHERE table_name = ? AND row_id = ? AND requested_by = ?
+			if err := tx.QueryRowContext(r.Context(), `SELECT id FROM _benmore_approvals WHERE table_name = ? AND row_id = ? AND requested_by = ?
 				AND approver_email = ? AND title = ? AND status = 'pending' ORDER BY id LIMIT 1`,
 				b.Table, string(b.RowID), session.UserID, b.ApproverEmail, b.Title).Scan(&existing); err != nil {
-				serverErrorJSON(w, r, app, "_approvals", err, "request failed")
+				fail(err)
 				return
 			}
 			httpJSON(w, http.StatusOK, map[string]any{"id": existing, "status": approvalStatusPending})
@@ -384,15 +447,19 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		// requester's) is not bound or notified: the request is stored and
 		// answered like one naming an address nobody holds, which says
 		// nothing about the account.
-		if approverID.Valid {
-			bound, err := approvalBindApprover(app, id, approverID.Int64, b.Table, string(b.RowID), session.EffectiveGroupID())
-			if err != nil {
-				serverErrorJSON(w, r, app, "_approvals", err, "request failed")
+		var notice *approvalNotice
+		if bound != nil {
+			if notice, err = bound.bind(r.Context(), tx, id, b.Title); err != nil {
+				fail(err)
 				return
 			}
-			if bound {
-				CreateNotification(app.DB, approverID.Int64, "Approval requested", approvalNotificationText(b.Title), "info", "")
-			}
+		}
+		if err := tx.Commit(); err != nil {
+			fail(err)
+			return
+		}
+		if notice != nil {
+			announceNotification(app.DB, notice.id, notice.userID, notice.kind, approvalNoticeTitle)
 		}
 		httpJSON(w, http.StatusOK, map[string]any{"id": id, "status": "pending"})
 	})

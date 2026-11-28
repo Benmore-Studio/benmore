@@ -83,6 +83,7 @@ func TestExplicitSelf_OwnerOnlyOnGroupKeyedTable(t *testing.T) {
 
 // A `default:` declaration is just as explicit as a per-table one.
 func TestExplicitSelf_DefaultRuleIsOwnerOnly(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Group:  &GroupConfig{Key: "org_id"},
 		Access: &AccessConfig{rules: map[string]map[AccessOp]string{"default": {OpRead: "self"}}},

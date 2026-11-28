@@ -8,6 +8,7 @@ import (
 // a capability-only roles: block shuts auto-CRUD for
 // everyone unless `table_scopes: access` hands table access to access:.
 func TestRolesTableScopesFromAccess(t *testing.T) {
+	t.Parallel()
 	tables := []Table{{Name: "notes"}, {Name: "leads"}}
 	yaml := "roles:\n  user: {scopes: \"app:read\"}\n  manager: {scopes: \"notes:approve\"}\n"
 	session := func(rc *RolesConfig, role, cred string) *Session {
@@ -56,6 +57,7 @@ func TestRolesTableScopesFromAccess(t *testing.T) {
 }
 
 func TestRolesWithoutTableScopesWarning(t *testing.T) {
+	t.Parallel()
 	models := []PrismaModel{{Name: "Note", Table: "notes"}}
 	cases := map[string]string{
 		"roles:\n  user: {scopes: \"app:read\"}\n":                       "names no table",

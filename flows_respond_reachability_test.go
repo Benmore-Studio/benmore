@@ -28,6 +28,7 @@ func TestFlowStepAfterConditionalRespondIsAccepted(t *testing.T) {
 }
 
 func TestFlowResponseReachabilityNestedAndBackground(t *testing.T) {
+	t.Parallel()
 	response := FlowStepGHA{Run: "respond", With: map[string]any{"status": 200, "body": map[string]any{"ok": true}}}
 	work := FlowStepGHA{Run: "sql", With: map[string]any{"query": "SELECT 1 AS ok"}}
 	conditional := response
@@ -73,6 +74,7 @@ func TestFlowResponseReachabilityNestedAndBackground(t *testing.T) {
 }
 
 func TestFlowResponseReachabilityKeepsExistingSourceLoadable(t *testing.T) {
+	t.Parallel()
 	flow := "on:\n  request: { method: POST, path: /api/x }\njobs:\n  main:\n    steps:\n" +
 		"      - run: respond\n        with: { status: 200, body: { ok: true } }\n" +
 		"      - run: sql\n        with: { query: SELECT 1 AS ok }\n"

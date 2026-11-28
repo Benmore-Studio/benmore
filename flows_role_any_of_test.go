@@ -19,6 +19,7 @@ import (
 // in a list too, and any other name is matched against every role the caller
 // holds, the tenant role included.
 func TestFlowRoleListAdmitsAnyOfItsRoles(t *testing.T) {
+	t.Parallel()
 	warehouse := &Session{UserID: 3, Role: "warehouse", Roles: []string{"warehouse"}}
 	managerByGrant := &Session{UserID: 4, Role: "user", Roles: []string{"user", "manager"}}
 	clerk := &Session{UserID: 5, Role: "clerk", Roles: []string{"clerk"}}

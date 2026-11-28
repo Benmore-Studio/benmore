@@ -252,12 +252,6 @@ func appMCPSupportedScopes(manifest *AppMCPManifest) string {
 	return strings.Join(values, " ")
 }
 
-// Reuses canonical account/membership/role resolution without creating a login.
-// Tenant selection is explicit, and delegated identities cannot use admin bypass.
-func appMCPGrantActor(app *App, grant *appMCPGrant, now time.Time) (*Session, error) {
-	return appMCPGrantActorFor(context.Background(), app, grant, now)
-}
-
 func appMCPGrantActorFor(ctx context.Context, app *App, grant *appMCPGrant, now time.Time) (*Session, error) {
 	return appMCPGrantActorForGeneration(ctx, app, snapshotAppMCPGeneration(app), grant, now)
 }
@@ -419,11 +413,6 @@ func createAppMCPGrantWithScopeSet(ctx context.Context, app *App, userID int64, 
 		return nil, errAppMCPGrantDenied
 	}
 	return persistAppMCPGrantForScopes(ctx, app, grant, now, allowed)
-}
-
-// The supplied grant keeps the original consent epoch/account/tenant binding.
-func persistAppMCPGrant(app *App, grant *appMCPGrant, now time.Time) (*appMCPTokenPair, error) {
-	return persistAppMCPGrantFor(context.Background(), app, grant, now)
 }
 
 func persistAppMCPGrantFor(ctx context.Context, app *App, grant *appMCPGrant, now time.Time) (*appMCPTokenPair, error) {

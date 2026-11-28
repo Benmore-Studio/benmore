@@ -41,7 +41,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -374,38 +373,6 @@ func installBlindIndexTriggersMode(db mutationTx, config *EncryptedFieldConfig, 
 	return nil
 }
 
-// RebuildAllBlindIndices recomputes every `<col>_blind` value under the
-// database's current key in one transaction: every blind-indexed column is
-// rebuilt, or nothing changes. It returns the number of rows that hold a
-// value; each now carries the index its plaintext hashes to.
-//
-// Key rotation does the same work inside its own transaction
-// (rebuildBlindIndicesTx), so re-sealed values and their indexes commit
-// together. This entry point repairs indexes left stale some other way.
-// Writing a blind sibling is not an edit of the row: updated_at, computed
-// values and content history stay as they were.
-func RebuildAllBlindIndices(app *App) (int, error) {
-	if app == nil || app.DB == nil || app.Encrypted == nil {
-		return 0, nil
-	}
-	key := cryptoKeyForQuerier(app.DB)
-	if len(key) == 0 {
-		return 0, fmt.Errorf("no encryption key is registered for this database")
-	}
-	var total int
-	err := withRowMaintenanceTx(app.DB, "blind index rebuild", func(tx *sql.Tx) error {
-		var err error
-		total, err = rebuildBlindIndicesTx(tx, app.Encrypted, key)
-		return err
-	})
-	if err != nil {
-		return 0, err
-	}
-	LogAudit(app, "blind_index_rebuilt", "_benmore_blind_index", "",
-		nil, nil, map[string]any{"rows_rebuilt": total})
-	return total, nil
-}
-
 // rebuildBlindIndicesTx rebuilds every configured blind column under key
 // within tx and returns the rows that hold a value. A configured column whose
 // sibling does not exist yet (encrypted.yaml changed without a reload) has
@@ -726,31 +693,6 @@ func RegisterBlindIndexRoutes(mux appRouteRegistrar, app *App) {
 	})
 }
 
-// applyBlindIndexRewrite returns a (column, hashed-value, ok) tuple
-// when `col` is blind-indexed on `table`. Callers swap `col` for
-// `<col>_blind` and substitute the hashed value for the user-supplied
-// equality target.
-//
-// This is the auto-CRUD integration point: `?email=foo@bar` on a
-// blind-indexed column rewrites to `WHERE email_blind = HMAC(foo@bar)`.
-// Operators other than equality (__gt, __lt, __like, __in) cannot be
-// satisfied by a blind index and pass through unchanged - the query
-// will then match against the raw (encrypted) column and return zero
-// rows, which is the safest failure mode.
-func applyBlindIndexRewrite(app *App, table, col, plaintext string) (string, string, bool) {
-	if app == nil || app.Encrypted == nil {
-		return col, plaintext, false
-	}
-	if !BlindIndexColumnsForTable(app.Encrypted, table)[col] {
-		return col, plaintext, false
-	}
-	hash, err := blindIndexForApp(app, plaintext)
-	if err != nil || hash == "" {
-		return col, plaintext, false
-	}
-	return col + blindColSuffix, hash, true
-}
-
 // blindFilterAccess is how far a caller may use a blind index as a filter.
 type blindFilterAccess int
 
@@ -901,14 +843,6 @@ func writeBlindFilterRefusal(w http.ResponseWriter, table, col string) {
 	httpJSON(w, http.StatusForbidden, map[string]any{
 		"error": fmt.Sprintf("filtering %s by encrypted column %s is not allowed: you would see %s masked, and an equality filter would confirm guessed values. Only callers in the column's unmask roles (encrypted.yaml) may filter on it; `self`/`owner` unmask allows filtering your own rows.", table, col, col),
 	})
-}
-
-// blindKeyMatchesEncryptionKey is a debug helper used only by tests -
-// asserts the derivation actually executes (and isn't returning the
-// raw encryption key by mistake). Constant-time compare avoids
-// accidentally creating a timing oracle if a test exposes the result.
-func blindKeyMatchesEncryptionKey(encKey, blindKey []byte) bool {
-	return subtle.ConstantTimeCompare(encKey, blindKey) == 1
 }
 
 // blindIndexForApp binds lookup/rebuild HMACs to the same key as SQL triggers.

@@ -22,6 +22,7 @@ func recordingBeacon(mux *http.ServeMux, ip, body string) int {
 // the app decode a 4 MiB batch. One address now gets a fixed budget per
 // minute; other addresses are unaffected.
 func TestRecordingBeaconIsRateLimitedPerClient(t *testing.T) {
+	t.Parallel()
 	app := &App{DevMode: true}
 	mux := http.NewServeMux()
 	RegisterRecordingRoutes(mux, app)
@@ -46,6 +47,7 @@ func TestRecordingBeaconIsRateLimitedPerClient(t *testing.T) {
 // batches decoded at once is capped so concurrent beacons from many
 // addresses can't multiply that.
 func TestRecordingBeaconDecodesAreBounded(t *testing.T) {
+	t.Parallel()
 	app := &App{DevMode: true}
 	mux := http.NewServeMux()
 	RegisterRecordingRoutes(mux, app)

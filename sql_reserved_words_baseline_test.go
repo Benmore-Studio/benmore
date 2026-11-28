@@ -366,6 +366,7 @@ func TestCurrentCodeWritesTheSameMigrationsAndDDL(t *testing.T) {
 // No schema among the fixture apps declares a name the generators now write
 // differently (the platform app's is checked in the platform build).
 func TestShippedSchemasKeepTheirDDLText(t *testing.T) {
+	t.Parallel()
 	var prismaFiles []string
 	for _, pattern := range []string{"testdata/*/schema.prisma", "testdata/*/*/schema.prisma"} {
 		matches, err := filepath.Glob(pattern)

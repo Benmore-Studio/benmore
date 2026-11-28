@@ -55,6 +55,7 @@ func assertCDNOrigins(t *testing.T, d map[string]string, want ...string) {
 // served (tests, docs, root Markdown, type declarations, hidden dirs,
 // uploads) do not count.
 func TestPageCSPNoCDNWithoutSourceReference(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeCDNTestFile(t, dir, "static/index.html", `<script type="module" src="/static/app.js"></script><script src="/_internal/chart.js"></script>`)
 	writeCDNTestFile(t, dir, "static/app.tsx", `import bm from 'bm'; console.log(bm)`)
@@ -76,6 +77,7 @@ func TestPageCSPNoCDNWithoutSourceReference(t *testing.T) {
 // Each host is allowed exactly when served source names it: a TSX import,
 // an HTML script tag, an SSR page at the app root, a partial, a flow.
 func TestPageCSPAllowsReferencedCDNOnly(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		rel, body string
 		want      []string
@@ -100,6 +102,7 @@ func TestPageCSPAllowsReferencedCDNOnly(t *testing.T) {
 // An app importing sdui gets the exact Leaflet files its Map loads, not the
 // unpkg origin.
 func TestPageCSPSDUIGetsOnlyLeafletFiles(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		`import { Map } from 'sdui'`,
 		`const S = await import("sdui")`,
@@ -124,6 +127,7 @@ func TestPageCSPSDUIGetsOnlyLeafletFiles(t *testing.T) {
 
 // The app.yaml csp: block still widens the policy on its own.
 func TestPageCSPExplicitCSPStillAppended(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeCDNTestFile(t, dir, "static/index.html", `<p>hi</p>`)
 	refreshCDNSources(dir)
@@ -133,6 +137,7 @@ func TestPageCSPExplicitCSPStillAppended(t *testing.T) {
 
 // A reference split across the scanner's read chunks is still found.
 func TestPageCSPReferenceAcrossChunkBoundary(t *testing.T) {
+	t.Parallel()
 	for _, offset := range []int{-20, -9, -1, 0, 1, cdnScanOverlap - 1, cdnScanOverlap, cdnScanOverlap + 1} {
 		dir := t.TempDir()
 		pad := strings.Repeat("x", cdnScanChunk+cdnScanOverlap+1+offset)
@@ -148,6 +153,7 @@ func TestPageCSPReferenceAcrossChunkBoundary(t *testing.T) {
 
 // Edits are picked up: a new reference is allowed, a removed one dropped.
 func TestPageCSPFollowsSourceEdits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeCDNTestFile(t, dir, "static/app.tsx", `console.log(1)`)
 	assertCDNOrigins(t, cdnTestDirectives(t, dir))
@@ -187,6 +193,7 @@ func TestPageCSPFallsBackToEveryCDN(t *testing.T) {
 // The scan stops reading a file once every flag is set and skips binary
 // media without opening it.
 func TestCDNScanSkipRules(t *testing.T) {
+	t.Parallel()
 	for rel, skip := range map[string]bool{
 		"static/a.png": true, "static/a.svg": false, "static/a.wasm": false, "src/bm.d.ts": true,
 		"README.md": true, "static/README.md": false, "env.yaml": true, "data.db-wal": true, "static/x.json": false,

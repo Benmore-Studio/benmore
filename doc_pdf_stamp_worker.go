@@ -26,9 +26,53 @@ const (
 
 var errPDFStampWorkerRequest = errors.New("invalid PDF stamp worker request")
 
+// pdfWorkerFailureLine prefixes the one line a worker writes on stderr when it
+// refuses its input. Only a fixed code follows it, never parser text.
+const pdfWorkerFailureLine = "pdf_stamp_failed"
+
+var pdfWorkerFailureCodes = []struct {
+	code string
+	err  error
+}{
+	{"encrypted", errPDFSourceEncrypted},
+	{"signed", errPDFSourceSigned},
+	{"limit", errPDFStampLimit},
+	{"form_appearance", errPDFFormAppearanceMissing},
+	{"unreadable", errPDFSourceUnreadable},
+}
+
+// pdfWorkerFailureCode is what the worker reports for a refused input. A
+// malformed request is the framework's fault, not the file's: it gets no code
+// and the parent keeps reporting unavailable tooling.
+func pdfWorkerFailureCode(err error) string {
+	if errors.Is(err, errPDFStampWorkerRequest) {
+		return ""
+	}
+	for _, c := range pdfWorkerFailureCodes {
+		if errors.Is(err, c.err) {
+			return c.code
+		}
+	}
+	return "unreadable"
+}
+
+// pdfWorkerFailure maps the worker's stderr to the reason it refused the file;
+// nil when the worker did not report one (setup failure, crash, kill), which
+// the caller keeps reporting as unavailable tooling.
+func pdfWorkerFailure(stderr []byte) error {
+	line := string(bytes.TrimSpace(stderr))
+	for _, c := range pdfWorkerFailureCodes {
+		if line == pdfWorkerFailureLine+":"+c.code {
+			return c.err
+		}
+	}
+	return nil
+}
+
 type pdfStampWorkerHeader struct {
 	SourceBytes uint64                    `json:"source_bytes"`
 	Placements  []pdfStampWorkerPlacement `json:"placements"`
+	Flatten     bool                      `json:"flatten,omitempty"`
 }
 
 type pdfInspectWorkerHeader struct {
@@ -121,11 +165,11 @@ type pdfStampWorkerPlacement struct {
 // encodePDFStampWorkerRequest writes a length-prefixed JSON header followed by
 // the source PDF and each PNG in header order. Payload bytes are never encoded
 // into JSON, command arguments, or temporary files.
-func encodePDFStampWorkerRequest(source []byte, placements []pdfStampPlacement) ([]byte, error) {
+func encodePDFStampWorkerRequest(source []byte, placements []pdfStampPlacement, flatten bool) ([]byte, error) {
 	if len(source) == 0 || len(source) > pdfStampMaxInputBytes || len(placements) == 0 || len(placements) > pdfStampMaxPlacements {
 		return nil, errPDFStampWorkerRequest
 	}
-	header := pdfStampWorkerHeader{SourceBytes: uint64(len(source)), Placements: make([]pdfStampWorkerPlacement, len(placements))}
+	header := pdfStampWorkerHeader{SourceBytes: uint64(len(source)), Placements: make([]pdfStampWorkerPlacement, len(placements)), Flatten: flatten}
 	var totalImages uint64
 	for i, placement := range placements {
 		if len(placement.Signature) == 0 || len(placement.Signature) > pdfStampMaxImageBytes || uint64(len(placement.Signature)) > uint64(pdfStampMaxImagesBytes)-totalImages {
@@ -156,68 +200,68 @@ func encodePDFStampWorkerRequest(source []byte, placements []pdfStampPlacement) 
 
 // decodePDFStampWorkerRequest validates all declared lengths before allocating
 // the corresponding buffers, and rejects trailing bytes after the final PNG.
-func decodePDFStampWorkerRequest(reader io.Reader) ([]byte, []pdfStampPlacement, error) {
+func decodePDFStampWorkerRequest(reader io.Reader) ([]byte, []pdfStampPlacement, bool, error) {
 	var prefix [4]byte
 	if _, err := io.ReadFull(reader, prefix[:]); err != nil {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	headerLength := binary.BigEndian.Uint32(prefix[:])
 	if headerLength == 0 || headerLength > pdfStampWorkerHeaderMaxBytes {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	headerBytes := make([]byte, int(headerLength))
 	if _, err := io.ReadFull(reader, headerBytes); err != nil {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	decoder := json.NewDecoder(bytes.NewReader(headerBytes))
 	decoder.DisallowUnknownFields()
 	var header pdfStampWorkerHeader
 	if err := decoder.Decode(&header); err != nil {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	canonicalHeader, err := json.Marshal(header)
 	if err != nil || !bytes.Equal(headerBytes, canonicalHeader) {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	if header.SourceBytes == 0 || header.SourceBytes > pdfStampMaxInputBytes || len(header.Placements) == 0 || len(header.Placements) > pdfStampMaxPlacements {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	var totalImages uint64
 	for _, placement := range header.Placements {
 		if placement.Page < 1 || placement.SignatureBytes == 0 || placement.SignatureBytes > pdfStampMaxImageBytes || placement.SignatureBytes > uint64(pdfStampMaxImagesBytes)-totalImages || validatePDFStampRect(placement.Rect) != nil {
-			return nil, nil, errPDFStampWorkerRequest
+			return nil, nil, false, errPDFStampWorkerRequest
 		}
 		totalImages += placement.SignatureBytes
 	}
 	source := make([]byte, int(header.SourceBytes))
 	if _, err := io.ReadFull(reader, source); err != nil {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
 	placements := make([]pdfStampPlacement, len(header.Placements))
 	for i, headerPlacement := range header.Placements {
 		image := make([]byte, int(headerPlacement.SignatureBytes))
 		if _, err := io.ReadFull(reader, image); err != nil {
-			return nil, nil, errPDFStampWorkerRequest
+			return nil, nil, false, errPDFStampWorkerRequest
 		}
 		placements[i] = pdfStampPlacement{Page: headerPlacement.Page, Rect: headerPlacement.Rect, Signature: image}
 	}
 	var extra [1]byte
 	if n, err := io.ReadFull(reader, extra[:]); n != 0 || !errors.Is(err, io.EOF) {
-		return nil, nil, errPDFStampWorkerRequest
+		return nil, nil, false, errPDFStampWorkerRequest
 	}
-	return source, placements, nil
+	return source, placements, header.Flatten, nil
 }
 
 func runPDFStampWorker(input io.Reader, output io.Writer) error {
-	source, placements, err := decodePDFStampWorkerRequest(input)
+	source, placements, flatten, err := decodePDFStampWorkerRequest(input)
 	if err != nil {
 		return err
 	}
-	result, err := stampPDFSignatures(context.Background(), source, placements)
+	result, err := stampPDFSignatures(context.Background(), source, placements, flatten)
 	if err != nil {
 		return fmt.Errorf("stamp PDF: %w", err)
 	}
@@ -232,11 +276,11 @@ func runPDFStampWorker(input io.Reader, output io.Writer) error {
 
 // appMCPPDFStamp runs the fixed, isolated worker. It returns a hash of the
 // exact PDF bytes received from the child; stdout contains only the PDF.
-func appMCPPDFStamp(ctx context.Context, appDir string, source []byte, placements []pdfStampPlacement) (pdfStampResult, error) {
+func appMCPPDFStamp(ctx context.Context, appDir string, source []byte, placements []pdfStampPlacement, flatten bool) (pdfStampResult, error) {
 	if ctx == nil || ctx.Err() != nil || appDir == "" || len(source) == 0 || len(source) > pdfStampMaxInputBytes {
 		return pdfStampResult{}, errAppMCPPDFUnavailable
 	}
-	request, err := encodePDFStampWorkerRequest(source, placements)
+	request, err := encodePDFStampWorkerRequest(source, placements, flatten)
 	if err != nil {
 		return pdfStampResult{}, err
 	}
@@ -265,6 +309,9 @@ func appMCPPDFStamp(ctx context.Context, appDir string, source []byte, placement
 		}
 		if stdout.overflow || stderr.overflow {
 			return pdfStampResult{}, errPDFStampLimit
+		}
+		if refused := pdfWorkerFailure(stderr.Bytes()); refused != nil {
+			return pdfStampResult{}, refused
 		}
 		return pdfStampResult{}, errAppMCPPDFUnavailable
 	}
@@ -303,6 +350,9 @@ func appMCPInspectPrivateUpload(ctx context.Context, appDir, kind string, source
 	if err := cmd.Run(); err != nil || stdout.overflow || len(stdout.Bytes()) == 0 {
 		if workerCtx.Err() != nil {
 			return privateUploadInspection{}, workerCtx.Err()
+		}
+		if refused := pdfWorkerFailure(stderr.Bytes()); refused != nil {
+			return privateUploadInspection{}, refused
 		}
 		return privateUploadInspection{}, errAppMCPPDFUnavailable
 	}

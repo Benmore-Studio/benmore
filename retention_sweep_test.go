@@ -9,6 +9,7 @@ import (
 )
 
 func TestRetentionKeysToDeleteKeepsExpectedWindows(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	objs := []S3Object{
 		{Key: "app/2026-06-23-12.db.gz"},                  // hourly
@@ -35,6 +36,7 @@ func TestRetentionKeysToDeleteKeepsExpectedWindows(t *testing.T) {
 }
 
 func TestLitestreamKeysToDeleteGCsOldGenerationsAtomically(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	objs := []S3Object{
 		// app: newest generation (1h old) - kept entirely.
@@ -59,6 +61,7 @@ func TestLitestreamKeysToDeleteGCsOldGenerationsAtomically(t *testing.T) {
 }
 
 func TestRetentionKeepsNewestSnapshotForEveryIdleApp(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
 	objects := []S3Object{
 		{Key: "idle/2026-08-01-12.db.gz"},

@@ -249,6 +249,7 @@ func TestAdminYAMLColumnsSearchAndReadOnlyColumns(t *testing.T) {
 // admin.yaml takes `readonly: true` and `readonly: [columns]`, and its
 // lookups compare table and column names as SQLite does.
 func TestAdminConfigReadsBothReadOnlyShapes(t *testing.T) {
+	t.Parallel()
 	cfg := parseAdminConfig([]byte(adminConfigYAML))
 	if cfg == nil || !cfg.TableReadOnly("clients") || cfg.TableReadOnly("invoices") {
 		t.Fatalf("readonly: true: %+v", cfg)

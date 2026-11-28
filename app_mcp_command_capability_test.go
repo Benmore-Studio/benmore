@@ -178,6 +178,7 @@ func TestAppMCPCommandCapabilityScopeGatesRuntimeAndRoleBindingsAreLive(t *testi
 }
 
 func TestCommandActorIdentityBindingsStayInSQLBindings(t *testing.T) {
+	t.Parallel()
 	for _, ref := range []string{"${{ user.role }}", "${{user.is_admin}}"} {
 		if got := commandActorIdentityKind(ref); got == "" {
 			t.Fatalf("%q not recognized", ref)

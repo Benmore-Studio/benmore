@@ -13,6 +13,7 @@ import (
 // Removing the Function global left every function's prototype chain
 // pointing at the constructors; each of these compiled a string to code.
 func TestComputeFunctionConstructorsUnreachable(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "ctor.ts", `
 		function attempt(f: () => any): string {
 			try { const r = f(); return 'escaped: ' + String(r); }
@@ -91,6 +92,7 @@ func TestFileStampDetectsRestoredMtimeEdit(t *testing.T) {
 }
 
 func TestReviewedComputeProgramKey(t *testing.T) {
+	t.Parallel()
 	a := reviewedComputeProgramKey("m", map[string]string{"static/m.ts": "h1", "static/x.ts": "h2"})
 	if a != reviewedComputeProgramKey("m", map[string]string{"static/x.ts": "h2", "static/m.ts": "h1"}) {
 		t.Fatal("key must not depend on map order")

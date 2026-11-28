@@ -59,6 +59,7 @@ func TestRequestLogWriterBatchesAndFlushesOnStop(t *testing.T) {
 }
 
 func TestRequestLogWriterDropsWhenBufferFull(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	w := newRequestLogWriter(db, 3, 100)
 	for i := 0; i < 10; i++ {
@@ -71,6 +72,7 @@ func TestRequestLogWriterDropsWhenBufferFull(t *testing.T) {
 
 // The ring prune keeps exactly the newest rows and is a no-op below the cap.
 func TestPruneRingTableKeepsNewest(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	for i := 0; i < 30; i++ {
 		if _, err := db.Exec(`INSERT INTO _benmore_request_log (method, path, status, duration_ms) VALUES ('GET', '/', 200, ?)`, i); err != nil {
@@ -92,6 +94,7 @@ func TestPruneRingTableKeepsNewest(t *testing.T) {
 }
 
 func TestRequestLogWriterPrunesToCap(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	w := newRequestLogWriter(db, 4096, 150)
 	for i := 0; i < 1000; i++ {
@@ -108,6 +111,7 @@ func TestRequestLogWriterPrunesToCap(t *testing.T) {
 // End to end through the middleware: the request is logged once the app's
 // workers stop, without a goroutine per request.
 func TestRequestLogMiddlewareWritesThroughWriter(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	app := &App{Dir: t.TempDir(), DB: db, Stop: make(chan struct{})}
 	h := requestLogMiddleware(app, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -137,6 +141,7 @@ func TestRequestLogMiddlewareWritesThroughWriter(t *testing.T) {
 // every ring row in the app's storage-capped database, so it is capped
 // (rune-safe) instead of stored at the full header-limited length.
 func TestRequestLogCapsVisitorPathLength(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	app := &App{Dir: t.TempDir(), DB: db, Stop: make(chan struct{})}
 	h := requestLogMiddleware(app, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +174,7 @@ func TestRequestLogCapsVisitorPathLength(t *testing.T) {
 // already sent (0 when none was) and its error marked aborted; the abort
 // still reaches net/http.
 func TestRequestLogRecordsAbortedResponse(t *testing.T) {
+	t.Parallel()
 	db := requestLogTestDB(t)
 	app := &App{Dir: t.TempDir(), DB: db, Stop: make(chan struct{})}
 	h := requestLogMiddleware(app, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

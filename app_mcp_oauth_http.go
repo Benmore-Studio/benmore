@@ -141,10 +141,6 @@ var appMCPOAuthGrantTypes = []string{"authorization_code", "refresh_token"}
 func appMCPOAuthFields(p oauthAuthorizeParams) map[string]string {
 	return map[string]string{"response_type": "code", "client_id": p.ClientID, "redirect_uri": p.RedirectURI, "state": p.State, "scope": p.Scope, "code_challenge": p.CodeChallenge, "code_challenge_method": p.CodeChallengeMethod, "resource": p.Resource}
 }
-func appMCPOAuthWorkspaces(app *App, session *Session) ([]string, error) {
-	return appMCPOAuthWorkspacesFor(context.Background(), app, session)
-}
-
 func appMCPOAuthWorkspacesFor(ctx context.Context, app *App, session *Session) ([]string, error) {
 	g := app.Group
 	if g == nil || g.Table == "" {

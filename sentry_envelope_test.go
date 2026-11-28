@@ -18,6 +18,7 @@ import (
 )
 
 func TestSentryDSN(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ raw, endpoint string }{
 		{"https://public@sentry.example/123", "https://sentry.example/api/123/envelope/"},
 		{"https://public@sentry.example:8443/prefix/123", "https://sentry.example:8443/prefix/api/123/envelope/"},
@@ -54,6 +55,7 @@ func TestSentryDSN(t *testing.T) {
 }
 
 func TestSentryEnvelopeBytes(t *testing.T) {
+	t.Parallel()
 	id := "0123456789abcdef0123456789abcdef"
 	payload := []byte(`{"message":"line\nnext ✓"}`)
 	body := buildEnvelope(id, envelopeItem{Type: "event", Payload: payload}, envelopeItem{Type: "client_report", Payload: []byte(`{}`)})
@@ -104,6 +106,7 @@ func (tr sentryTestTransport) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 func TestSentryDeliveryAndMute(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                             string
 		status                           int
@@ -163,6 +166,7 @@ func TestSentryDeliveryAndMute(t *testing.T) {
 }
 
 func TestSentryRateLimitsSeparateDurations(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	h := http.Header{"X-Sentry-Rate-Limits": []string{"60:error:organization, 7:monitor;transaction:organization"}}
 	limits := parseSentryRateLimits(h, now)

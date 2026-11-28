@@ -146,6 +146,7 @@ func decodeHIPAAFlow(t *testing.T, src string) FlowFileGHA {
 // A job is named when any of its SQL steps writes a table of the app and none
 // inserts into _benmore_audit_log, wherever the steps sit.
 func TestHIPAAUnauditedFlowWrites(t *testing.T) {
+	t.Parallel()
 	const head = "on:\n  request: { method: POST, path: /x, auth: required }\njobs:\n  j:\n    steps:\n"
 	const audit = "      - run: sql\n        with: { query: \"INSERT INTO _benmore_audit_log (action, table_name, row_id, user_id, user_email) VALUES ('update', 'notes', :id, :user_id, :user_email)\" }\n"
 	cases := map[string]struct {
@@ -200,6 +201,7 @@ func TestHIPAAUnauditedFlowWrites(t *testing.T) {
 // A respond step is named when it returns a step's rows whole and that step's
 // query selects `*` from a table with encrypted columns.
 func TestHIPAAWholeRowFlowResponses(t *testing.T) {
+	t.Parallel()
 	enc := parseEncryptedFieldsConfig([]byte("tables:\n  patients:\n    fields: [ssn, balance]\n    blind_index: [ssn]\n    unmask_roles: [admin]\n"), nil)
 	if enc == nil {
 		t.Fatal("no encrypted fields parsed")
@@ -320,6 +322,7 @@ on_delete:
 // The reference's example of a flow that writes its own audit row is the
 // fixture's flow file, which the fixture's tests run.
 func TestAuditFlowWritesExampleIsTheFixtureFlow(t *testing.T) {
+	t.Parallel()
 	example, err := os.ReadFile(filepath.Join("docs", "reference", "audit", "flow_writes_example.txt"))
 	if err != nil {
 		t.Fatal(err)

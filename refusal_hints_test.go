@@ -246,6 +246,7 @@ func TestRuntimeHintsNameThingsTheRuntimeHas(t *testing.T) {
 // The hints a caller actually receives, built by the runtime: the same
 // names hold in the finished text, and the body is the JSON a client parses.
 func TestBuiltHintsNameThingsTheRuntimeHas(t *testing.T) {
+	t.Parallel()
 	for stepType := range flowRunTypes {
 		for _, failure := range []string{"no such table: x", "unresolved template reference steps.a.outputs.b", "boom"} {
 			hint := stepFailureHint("s1", stepType, failure)
@@ -270,6 +271,7 @@ func TestBuiltHintsNameThingsTheRuntimeHas(t *testing.T) {
 // that adds the column: auth.signup_fields. (It used to say "your
 // schema.prisma model User block", a model the schema parser refuses.)
 func TestProfileUnknownFieldHintNamesWhatAddsTheColumn(t *testing.T) {
+	t.Parallel()
 	if _, err := ParsePrismaSchema("model User {\n  id Int @id @default(autoincrement())\n  company String\n}\n"); err == nil {
 		t.Fatal("schema.prisma accepts `model User`; the hint could send builders there again")
 	}

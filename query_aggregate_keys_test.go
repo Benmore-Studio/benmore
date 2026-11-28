@@ -16,6 +16,7 @@ import (
 // operand `field` or `column`, or the alias `alias`, is the mistake an agent
 // or a developer actually makes.
 func TestQueryAggregateUnknownKeyRefused(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, tc := range []struct {
 		name, aggregates, key string
@@ -51,6 +52,7 @@ func TestQueryAggregateUnknownKeyRefused(t *testing.T) {
 // Several unknown keys are all named, in a stable order, so one correction
 // fixes the request.
 func TestQueryAggregateUnknownKeysAllNamed(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/_query", strings.NewReader(
@@ -65,6 +67,7 @@ func TestQueryAggregateUnknownKeysAllNamed(t *testing.T) {
 // Valid specs are untouched, including the case-insensitive key match
 // encoding/json has always applied to these fields.
 func TestQueryAggregateKnownKeysStillWork(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	rows := callQuerySemantics(t, mux, `{"table":"entries","aggregates":[{"fn":"count"},{"fn":"sum","col":"amount","as":"total"},{"FN":"max","Col":"amount","AS":"top"}]}`)
 	if len(rows) != 1 || rows[0]["count"] != float64(4) || rows[0]["total"] != float64(60) || rows[0]["top"] != float64(100) {
@@ -74,6 +77,7 @@ func TestQueryAggregateKnownKeysStillWork(t *testing.T) {
 
 // Malformed bodies keep their generic answer; only an unknown key is named.
 func TestQueryAggregateMalformedBodyStaysGeneric(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, body := range []string{
 		`{"table":"entries","aggregates":["count"]}`,

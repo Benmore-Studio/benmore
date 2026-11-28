@@ -674,6 +674,12 @@ var commandAllowedSQLFunctions = []string{
 	"json", "json_array", "json_array_length", "json_group_array", "json_extract", "json_insert", "json_object",
 	"json_patch", "json_remove", "json_replace", "json_set", "json_type", "json_valid", "json_quote",
 	"julianday", "strftime",
+	// The SQL-standard spellings of datetime('now'), date('now') and
+	// time('now'), which are allowed above: SQLite reports each keyword to
+	// the authorizer as a function of the same name. Refusing them refused
+	// ordinary SQL (a readback's `WHERE due_at < CURRENT_TIMESTAMP`) while
+	// allowing the same clock read under another spelling.
+	"current_date", "current_time", "current_timestamp",
 }
 
 var commandAllowedSQLFunctionSet = func() map[string]bool {
@@ -994,7 +1000,7 @@ func validateAppMCPCommandRuntimePhase(phase FlowCommandPhase, name string, writ
 func validateAppMCPCommandRuntimeSteps(steps []FlowStep, phase string, writes []string) error {
 	for i := range steps {
 		step := &steps[i]
-		if step.Retry != 0 || step.RetryDelay != 0 || len(step.OnError) != 0 || step.Type == "parallel" || step.Type == "api" || step.Type == "webhook" || step.Type == "ws" || step.Type == "broadcast" || step.Type == "notify" || step.Type == "enqueue" || step.Type == "email" || step.Type == "sms" || step.Type == "redirect" || step.Type == "serve_file" || step.Type == "proxy" || step.Type == "delete_upload" || step.Type == "inspect_private_upload" || step.Type == "extract_text" || step.Type == "render_pdf_signatures" || step.Type == "parse" || step.Type == "purge_current_user" || step.Type == "transcribe" || step.Type == "sql_dynamic" {
+		if step.Retry != 0 || step.RetryDelay != 0 || len(step.OnError) != 0 || step.Type == "parallel" || step.Type == "api" || step.Type == "webhook" || step.Type == "ws" || step.Type == "broadcast" || step.Type == "notify" || step.Type == "enqueue" || step.Type == "email" || step.Type == "sms" || step.Type == "redirect" || step.Type == "serve_file" || step.Type == "proxy" || step.Type == "delete_upload" || step.Type == "inspect_private_upload" || step.Type == "extract_text" || step.Type == "convert_to_pdf" || step.Type == "export_docx" || step.Type == "render_pdf_signatures" || step.Type == "parse" || step.Type == "purge_current_user" || step.Type == "transcribe" || step.Type == "sql_dynamic" {
 			return fmt.Errorf("command phase contains an unsupported or external-effect step %q", step.Type)
 		}
 		switch step.Type {

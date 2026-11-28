@@ -56,6 +56,7 @@ func TestPrismaRuntimeJournalRollbackPreservesConventionalHistory(t *testing.T) 
 }
 
 func TestPrismaMigrationArtifactPathRejectsTraversal(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"../outside.sql", "/outside.sql", `..\outside.sql`, prismaRuntimeJournalPrefix + "../outside.sql", prismaRuntimeJournalPrefix + "nested/file.sql", "no_schema_change", ""} {
 		if _, err := prismaMigrationArtifactPath(name); err == nil {
 			t.Fatalf("accepted artifact path %q", name)

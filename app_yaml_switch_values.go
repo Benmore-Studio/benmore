@@ -223,6 +223,9 @@ func appYAMLSwitchWarnings(doc map[string]any) []string {
 		out = append(out, fmt.Sprintf("app.yaml: `features.%s` takes true or false (yes/no and on/off mean the same), and of the mapping written here only `enabled:` is read, so the switch is %s and its other keys have no effect. Write `%s: true` or `%s: false`.",
 			key, state, key, key))
 	}
+	if w := webPushAppYAMLWarning(doc); w != "" {
+		out = append(out, w)
+	}
 	recording, _ := doc["recording"].(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(recordingSwitchKeys)) {
 		v, set := recording[key]

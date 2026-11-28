@@ -82,6 +82,7 @@ func (p feedbackPost) send(mux *http.ServeMux) *httptest.ResponseRecorder {
 // injected widget sends; anonymous same-origin and non-browser posts keep
 // working.
 func TestFeedbackSubmitRefusesCrossSiteAndUntokenedSessionPosts(t *testing.T) {
+	t.Parallel()
 	const self = "http://app.example.test"
 	for _, mode := range []string{"session", "demo"} {
 		t.Run(mode, func(t *testing.T) {
@@ -134,6 +135,7 @@ func TestFeedbackSubmitRefusesCrossSiteAndUntokenedSessionPosts(t *testing.T) {
 // The framework-injected widget is the main submitter; it must send the
 // page's CSRF token or a signed-in tester's feedback would be refused.
 func TestFeedbackWidgetSendsCSRFToken(t *testing.T) {
+	t.Parallel()
 	for _, testing_ := range []bool{true, false} {
 		html := FeedbackWidgetHTML(testing_)
 		if !strings.Contains(html, `'X-CSRF-Token'`) || !strings.Contains(html, `meta[name="csrf-token"]`) {

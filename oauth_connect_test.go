@@ -99,6 +99,7 @@ func TestCustomOAuthProvidersAreIsolatedAndDiscoverable(t *testing.T) {
 }
 
 func TestOAuthDisconnectIsolationAndDatabaseFailure(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	owner := createCrudScopeSession(t, app, "owner@example.com", "user", "", "")

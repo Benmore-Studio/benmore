@@ -13,6 +13,7 @@ import (
 )
 
 func TestErrorClientIntakeRawStackAndSize(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestErrorClientIntakeRawStackAndSize(t *testing.T) {
 }
 
 func TestErrorClientExportScrubsAndHasFrames(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	storeAppEnv(app.Dir, map[string]string{"UPSTREAM_KEY": "privatevalue123", "BENMORE_APP_NAME": "demo-dev", "BENMORE_PUBLISHED_AT": "2026-10-27T12:00:00Z"})
 	body := clientErrorBody{Kind: "error", Message: "TypeError: privatevalue123 owner@example.com 123456789012", URL: "https://example.com/page?token=x", UserID: 42, UA: "test-agent", Frames: []errorFrame{{Filename: "/static/app.js", Line: 2, Col: 3, InApp: true, ContextLine: "const key = 'privatevalue123'"}}}

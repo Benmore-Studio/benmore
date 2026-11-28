@@ -77,6 +77,7 @@ func TestComputeCannotRewriteEarlierStepOutputs(t *testing.T) {
 // Containers of other types (typed maps and slices) are copied too, keeping
 // their types.
 func TestCloneComputeArgCopiesTypedContainers(t *testing.T) {
+	t.Parallel()
 	strMap := map[string]string{"a": "1"}
 	nested := map[string]any{"m": strMap, "s": [][]string{{"x"}}, "rows": []map[string]any{{"k": "v"}}}
 	got := cloneComputeArg(nested).(map[string]any)

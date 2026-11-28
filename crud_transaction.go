@@ -831,10 +831,6 @@ func applyCanonicalUpdateTxContextMode(ctx context.Context, tx *sql.Tx, app *App
 	return before, after, refreshTables, nil
 }
 
-func txUpdate(tx mutationTx, app *App, table string, id string, data map[string]any, session *Session, expectedUpdatedAt string) error {
-	return txUpdateMode(tx, app, table, id, data, session, expectedUpdatedAt, false)
-}
-
 func txUpdateMode(tx mutationTx, app *App, table string, id string, data map[string]any, session *Session, expectedUpdatedAt string, restore bool) error {
 	if restore {
 		data = map[string]any{"deleted_at": nil}

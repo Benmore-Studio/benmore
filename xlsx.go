@@ -18,11 +18,6 @@ import (
 // The .xlsx format is a ZIP of XML files (OOXML ISO 29500).
 // This handles simple tabular data - no formulas, charts, or formatting.
 
-// WriteXLSX generates an .xlsx file from column headers and rows.
-func WriteXLSX(headers []string, rows [][]string) ([]byte, error) {
-	return WriteXLSXSheets([]XLSXSheet{{Name: "Sheet1", Headers: headers, Rows: rows}})
-}
-
 // XLSXSheet is one sheet in a generated workbook. Rows are strings; without
 // Formats a cell that looks like a number is written as one (the legacy export
 // behaviour), with Formats the column's declared type decides instead.

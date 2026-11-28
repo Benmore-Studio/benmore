@@ -12,6 +12,7 @@ import (
 )
 
 func TestErrorAuditScrubsBeforeTruncationAndNormalization(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir()}
 	storeAppEnv(app.Dir, map[string]string{"OPAQUE": "opaque-private-value-abcdef", "MULTILINE": "private\nmultiline-value"})
 	for _, input := range []string{
@@ -70,6 +71,7 @@ func TestErrorAuditRequestScrubsBeforeLegacyLogCut(t *testing.T) {
 }
 
 func TestErrorAuditRejectsBreadcrumbTimestampText(t *testing.T) {
+	t.Parallel()
 	body := clientErrorBody{Breadcrumbs: []breadcrumb{{Type: "click", Timestamp: "secret@example.com"}, {Type: "http", Timestamp: "2026-10-27T12:00:00Z"}}}
 	validateClientErrorContext(&body)
 	if body.Breadcrumbs[0].Timestamp != "" || body.Breadcrumbs[1].Timestamp != "2026-10-27T12:00:00Z" {

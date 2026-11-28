@@ -104,6 +104,7 @@ func TestWorkflowTransitionRoleIsTenantScoped(t *testing.T) {
 // SSR role sections read the same in-app role; it must be the effective
 // tenant's role too.
 func TestResolveAppRoleFollowsEffectiveTenant(t *testing.T) {
+	t.Parallel()
 	app, _, cleanup := newWorkflowTenantApp(t)
 	defer cleanup()
 
@@ -180,6 +181,7 @@ func TestWorkflowTransitionHonorsUpdatePipeline(t *testing.T) {
 // read through the row scope: another tenant's record renders nothing, the
 // same as GET /api/<table>/<id>/transitions answers 404.
 func TestTransitionTagUsesRowScope(t *testing.T) {
+	t.Parallel()
 	app, wf, cleanup := newWorkflowTenantApp(t)
 	defer cleanup()
 	wf.Transitions["pending"]["cancelled"] = Transition{}

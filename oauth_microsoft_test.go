@@ -14,6 +14,7 @@ func fakeIDToken(claims map[string]any) string {
 }
 
 func TestMicrosoftConsumerAccountsTrustedWithoutGraph(t *testing.T) {
+	t.Parallel()
 	tok := fakeIDToken(map[string]any{"tid": microsoftConsumerTenantID})
 	if !microsoftEmailTrusted("unused", tok, "someone@outlook.com") {
 		t.Fatal("personal Microsoft account should be trusted")
@@ -23,6 +24,7 @@ func TestMicrosoftConsumerAccountsTrustedWithoutGraph(t *testing.T) {
 // A work/school tenant may only present emails in one of ITS verified
 // domains; the lookup failing (no network in tests) must refuse.
 func TestMicrosoftWorkAccountFailsClosed(t *testing.T) {
+	t.Parallel()
 	tok := fakeIDToken(map[string]any{"tid": "11111111-2222-3333-4444-555555555555"})
 	if microsoftEmailTrusted("invalid-token", tok, "ceo@victim.example") {
 		t.Fatal("unverifiable work-account email must be refused")
@@ -30,6 +32,7 @@ func TestMicrosoftWorkAccountFailsClosed(t *testing.T) {
 }
 
 func TestMicrosoftDomainInOrg(t *testing.T) {
+	t.Parallel()
 	orgs := []struct {
 		VerifiedDomains []struct {
 			Name string `json:"name"`
@@ -46,6 +49,7 @@ func TestMicrosoftDomainInOrg(t *testing.T) {
 }
 
 func TestIsMicrosoftGraphProvider(t *testing.T) {
+	t.Parallel()
 	ms := oauthProviders["microsoft"]
 	if !isMicrosoftGraphProvider(&ms) {
 		t.Fatal("built-in Microsoft provider not detected")

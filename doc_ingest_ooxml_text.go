@@ -4,7 +4,6 @@ package main
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -487,6 +486,9 @@ func ingestOOXML(r io.ReaderAt, size int64, limits IngestLimits, format string, 
 	if err := ingestSniffOLE(r, size); err != nil {
 		return res, err
 	}
+	if err := ingestZipDirectoryGuard(r, size, lim); err != nil {
+		return res, err
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return res, fmt.Errorf("%w: not a ZIP/OOXML package: %v", ErrIngestCorrupt, err)
@@ -526,15 +528,4 @@ func ooxmlHasExtractableText(blocks []SourceBlock) bool {
 		}
 	}
 	return false
-}
-
-func ooxmlPackage(data []byte, lim IngestLimits) (*ingestPkg, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, err
-	}
-	if err := ooxmlValidateArchive(zr); err != nil {
-		return nil, err
-	}
-	return newIngestPkg(zr, lim.normalize())
 }

@@ -169,14 +169,6 @@ type capturedBrowserCompile struct {
 	err   error
 }
 
-// compileCapturedBrowserModule returns the compiled module for urlRel (a
-// /static/ path ending in .js) of the reviewed generation; found is false when
-// the generation has no source for it.
-func compileCapturedBrowserModule(ctx context.Context, sources map[string][]byte, hashes map[string]string, urlRel string) (body []byte, found bool, err error) {
-	body, _, found, err = compileCapturedBrowserModuleKeyed(ctx, sources, hashes, urlRel)
-	return body, found, err
-}
-
 // compileCapturedBrowserAsset is compileCapturedBrowserModule in serving
 // form: the body with its ETag and gzip copy, computed once per cached body.
 func compileCapturedBrowserAsset(ctx context.Context, sources map[string][]byte, hashes map[string]string, urlRel string) (*tsxServed, bool, error) {

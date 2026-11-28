@@ -164,7 +164,14 @@ var restoreGrantTables = []restoreGrantTable{
 // _benmore_cron_state is when each cron schedule last ran: an interval
 // schedule (`every 24h`) counts from it, and with the snapshot's older time it
 // fired again as soon as the restored app started.
-var restoreLiveStateTables = []string{"_benmore_login_attempts", "_benmore_cron_state"}
+//
+// The web push tables are live state too: the key the browsers subscribed
+// with and the devices bound to it. With the snapshot's rows a restore to a
+// copy from before the key existed would leave every device subscribed to a
+// key the app no longer has, and would bring back devices removed since. A
+// message still goes only to a device whose session is live for the same
+// account in the restored copy (webPushLiveDeviceSQL).
+var restoreLiveStateTables = []string{"_benmore_login_attempts", "_benmore_cron_state", "_benmore_push_keys", "_benmore_push_subscriptions"}
 
 // credTable is one table: every column it has, and rows holding the selected
 // columns in their stored form.

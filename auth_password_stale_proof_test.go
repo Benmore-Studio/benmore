@@ -8,6 +8,7 @@ import (
 )
 
 func TestSignedInPasswordWriteRechecksAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{
 		"UPDATE _benmore_users SET password_hash='concurrent-change'",
 		"UPDATE _benmore_users SET password_change_required=1",

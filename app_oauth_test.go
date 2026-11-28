@@ -29,6 +29,7 @@ func newOAuthTestApp(t *testing.T) (*App, func()) {
 }
 
 func TestAppOAuthRegisterAndMetadata(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newOAuthTestApp(t)
 	defer cleanup()
 
@@ -72,6 +73,7 @@ func TestAppOAuthRegisterAndMetadata(t *testing.T) {
 }
 
 func TestAppOAuthTokenRejectsPendingPasswordChange(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newOAuthTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "UPDATE _benmore_users SET password_change_required=1")
@@ -158,6 +160,7 @@ func TestAppOAuthTokenExchange(t *testing.T) {
 }
 
 func TestAppOAuthTokenRejectsBadPKCE(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newOAuthTestApp(t)
 	defer cleanup()
 
@@ -194,6 +197,7 @@ func TestAppOAuthTokenRejectsBadPKCE(t *testing.T) {
 // Any website can register a client (DCR is open), so a signed-in user
 // following a link to /oauth/authorize must NOT hand that site a code.
 func TestAppOAuthAuthorizeRequiresSameOriginConsent(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newOAuthTestApp(t)
 	defer cleanup()
 	EnsureSessionsTable(app.DB)

@@ -353,20 +353,3 @@ func cascadeSoftDeleteChildren(tx *sql.Tx, app *App, childTable, fkCol, parentTa
 	}
 	return deleted, nil
 }
-
-// getCascadedChildIDs returns IDs of rows that were just cascade soft-deleted.
-func getCascadedChildIDs(app *App, childTable, fkCol, parentID string) []string {
-	rows, err := queryNativeRowsWith(app.DB, app, childTable,
-		fmt.Sprintf("SELECT id FROM %s WHERE %s = ? AND deleted_at IS NOT NULL", quoteIdent(childTable), quoteColumn(childTable, fkCol)),
-		parentID)
-	if err != nil {
-		return nil
-	}
-	var ids []string
-	for _, row := range rows {
-		if id, ok := row["id"]; ok {
-			ids = append(ids, valueText(id))
-		}
-	}
-	return ids
-}

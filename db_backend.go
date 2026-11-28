@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -26,10 +25,6 @@ type DBOpenConfig struct {
 	LocalSQLite bool
 }
 
-func resolveDatabaseURL(dir string) string {
-	return resolveDatabaseURLWithEnv(dir, nil)
-}
-
 func resolveDatabaseURLWithEnv(dir string, appEnv map[string]string) string {
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 		return dbURL
@@ -38,10 +33,6 @@ func resolveDatabaseURLWithEnv(dir string, appEnv map[string]string) string {
 		return appEnv["DATABASE_URL"]
 	}
 	return GetEnv(dir, "DATABASE_URL")
-}
-
-func buildDBOpenConfig(dir, dbURL string) DBOpenConfig {
-	return buildDBOpenConfigWithEnv(dir, dbURL, nil)
 }
 
 func buildDBOpenConfigWithEnv(dir, dbURL string, appEnv map[string]string) DBOpenConfig {
@@ -110,10 +101,6 @@ func sqliteAppDSNWithEnv(dbPath, dir string, appEnv map[string]string) string {
 		"&_cache_size=" + sqliteAppCacheSizeParam() +
 		"&_mmap_size=268435456" +
 		"&_temp_store=MEMORY"
-}
-
-func sqliteSynchronousMode(dir string) string {
-	return sqliteSynchronousModeWithEnv(dir, nil)
 }
 
 func sqliteSynchronousModeWithEnv(dir string, appEnv map[string]string) string {
@@ -186,184 +173,6 @@ func looksLikeLibpqKeywordDSN(raw string) bool {
 		}
 	}
 	return false
-}
-
-// rewritePlaceholders converts SQLite-style "?" parameter markers into the
-// numbered "$N" markers Postgres/pgx expects. It is experimental scaffolding
-// for the future pgx slice and is not yet wired into any runtime CRUD path;
-// it is exercised only by unit tests. Do not trust it for production SQL until
-// the pgx backend is actually enabled and this has broader coverage.
-//
-// The scanner emits literal/comment bodies verbatim so a "?" appearing inside
-// any of the following does NOT consume a parameter slot:
-//   - single-quoted string literals ('...'), including doubled-quote escapes
-//     and, in E'...' escape strings, backslash escapes (\' , \\)
-//   - double-quoted identifiers ("...")
-//   - dollar-quoted strings ($$...$$ and $tag$...$tag$)
-//   - line comments (-- ... newline)
-//   - block comments (/* ... */)
-func rewritePlaceholders(sqlText string, backend DatabaseBackend) string {
-	if backend != DatabaseBackendPostgres || !strings.Contains(sqlText, "?") {
-		return sqlText
-	}
-
-	var out strings.Builder
-	out.Grow(len(sqlText) + 8)
-	arg := 1
-	n := len(sqlText)
-	for i := 0; i < n; i++ {
-		ch := sqlText[i]
-		switch {
-		case ch == '-' && i+1 < n && sqlText[i+1] == '-':
-			// Line comment: copy verbatim through the next newline (or EOF).
-			j := i
-			for j < n && sqlText[j] != '\n' {
-				j++
-			}
-			out.WriteString(sqlText[i:j])
-			i = j - 1
-		case ch == '/' && i+1 < n && sqlText[i+1] == '*':
-			// Block comment: copy verbatim through the closing "*/".
-			j := i + 2
-			for j < n && !(sqlText[j] == '*' && j+1 < n && sqlText[j+1] == '/') {
-				j++
-			}
-			if j < n {
-				j += 2 // include the closing "*/"
-			} else {
-				j = n
-			}
-			out.WriteString(sqlText[i:j])
-			i = j - 1
-		case ch == '\'':
-			// Single-quoted string literal. If the immediately preceding
-			// non-emitted context was an E/e flag we still handle backslash
-			// escapes; rather than look behind, we always honor backslash
-			// escapes inside single quotes, which is safe for both '...' and
-			// E'...' bodies (a stray backslash in a standard string is just a
-			// byte and never the closing quote anyway).
-			escape := i > 0 && (sqlText[i-1] == 'E' || sqlText[i-1] == 'e')
-			j := i + 1
-			out.WriteByte(ch)
-			for j < n {
-				c := sqlText[j]
-				if escape && c == '\\' && j+1 < n {
-					out.WriteByte(c)
-					out.WriteByte(sqlText[j+1])
-					j += 2
-					continue
-				}
-				if c == '\'' {
-					if j+1 < n && sqlText[j+1] == '\'' {
-						// Doubled '' escape: emit both, stay in the literal.
-						out.WriteByte(c)
-						out.WriteByte(sqlText[j+1])
-						j += 2
-						continue
-					}
-					out.WriteByte(c)
-					j++
-					break
-				}
-				out.WriteByte(c)
-				j++
-			}
-			i = j - 1
-		case ch == '"':
-			// Double-quoted identifier. "" is a doubled-quote escape.
-			j := i + 1
-			out.WriteByte(ch)
-			for j < n {
-				c := sqlText[j]
-				if c == '"' {
-					if j+1 < n && sqlText[j+1] == '"' {
-						out.WriteByte(c)
-						out.WriteByte(sqlText[j+1])
-						j += 2
-						continue
-					}
-					out.WriteByte(c)
-					j++
-					break
-				}
-				out.WriteByte(c)
-				j++
-			}
-			i = j - 1
-		case ch == '$':
-			// Possible dollar-quoted string: $tag$...$tag$ (tag may be empty).
-			if tag, ok := dollarQuoteTag(sqlText, i); ok {
-				closing := tag
-				end := strings.Index(sqlText[i+len(tag):], closing)
-				var j int
-				if end < 0 {
-					j = n
-				} else {
-					j = i + len(tag) + end + len(closing)
-				}
-				out.WriteString(sqlText[i:j])
-				i = j - 1
-			} else {
-				out.WriteByte(ch)
-			}
-		case ch == '?':
-			out.WriteByte('$')
-			out.WriteString(strconv.Itoa(arg))
-			arg++
-		default:
-			out.WriteByte(ch)
-		}
-	}
-	return out.String()
-}
-
-// dollarQuoteTag returns the opening dollar-quote tag (e.g. "$$" or "$tag$")
-// starting at index i if sqlText[i:] begins one, along with ok=true. A tag is
-// a leading '$', an optional identifier (letters, digits, underscores; not
-// starting with a digit), and a closing '$'.
-func dollarQuoteTag(sqlText string, i int) (string, bool) {
-	if i >= len(sqlText) || sqlText[i] != '$' {
-		return "", false
-	}
-	j := i + 1
-	for j < len(sqlText) {
-		c := sqlText[j]
-		if c == '$' {
-			tag := sqlText[i : j+1]
-			// The body between the first and last '$' must be a valid tag.
-			inner := tag[1 : len(tag)-1]
-			if inner == "" || isDollarTagIdent(inner) {
-				return tag, true
-			}
-			return "", false
-		}
-		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(c >= '0' && c <= '9')) {
-			return "", false
-		}
-		if j == i+1 && c >= '0' && c <= '9' {
-			return "", false // tag may not start with a digit
-		}
-		j++
-	}
-	return "", false
-}
-
-func isDollarTagIdent(s string) bool {
-	for k := 0; k < len(s); k++ {
-		c := s[k]
-		if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-			continue
-		}
-		if c >= '0' && c <= '9' {
-			if k == 0 {
-				return false
-			}
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func unsupportedPostgresRuntimeError(scheme string) error {

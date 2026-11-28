@@ -34,6 +34,7 @@ func TestHookNestedKeysRefusedAtWriteTime(t *testing.T) {
 // An inline `body:` was dropped by the YAML hook loader, so the hook sent an
 // empty email (the _platform subscription confirmation had no link).
 func TestHookEmailInlineBodyIsSent(t *testing.T) {
+	t.Parallel()
 	cfg, err := parseHooksYAML([]byte("on_insert:\n  contacts:\n    - email:\n        to: \"{{email}}\"\n        subject: Confirm\n        body: |\n          <p>Hi {{name}}</p>\n"))
 	if err != nil || cfg == nil || len(cfg.OnInsert["contacts"]) != 1 || cfg.OnInsert["contacts"][0].Email == nil {
 		t.Fatalf("parse: %+v %v", cfg, err)

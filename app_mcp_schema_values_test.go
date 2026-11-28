@@ -10,6 +10,7 @@ import (
 )
 
 func TestValidateAppMCPSchemaValue(t *testing.T) {
+	t.Parallel()
 	falseValue := false
 	zero, two := 0, 2
 	min, max := 1.5, 9.5
@@ -49,6 +50,7 @@ func TestValidateAppMCPSchemaValue(t *testing.T) {
 }
 
 func TestValidateAppMCPSchemaValueNumbers(t *testing.T) {
+	t.Parallel()
 	integer := &AppMCPSchema{Type: "integer"}
 	for _, value := range []any{json.Number("9007199254740993"), json.Number("1e1000"), int64(math.MaxInt64)} {
 		if err := validateAppMCPSchemaValue(integer, value); err != nil {
@@ -85,6 +87,7 @@ func TestValidateAppMCPSchemaValueNumbers(t *testing.T) {
 }
 
 func TestValidateAppMCPSchemaValueEnumUsesJSONNumbers(t *testing.T) {
+	t.Parallel()
 	schema := &AppMCPSchema{Type: "number", Enum: []any{int64(1), json.Number("2.5"), float64(0.1)}}
 	for _, value := range []any{json.Number("1.0"), json.Number("2.50"), json.Number("0.1")} {
 		if err := validateAppMCPSchemaValue(schema, value); err != nil {
@@ -97,6 +100,7 @@ func TestValidateAppMCPSchemaValueEnumUsesJSONNumbers(t *testing.T) {
 }
 
 func TestValidateAppMCPSchemaValueDepthIsBounded(t *testing.T) {
+	t.Parallel()
 	schema := &AppMCPSchema{Type: "array"}
 	schema.Items = schema
 	value := any(nil)
@@ -116,6 +120,7 @@ func TestValidateAppMCPSchemaValueDepthIsBounded(t *testing.T) {
 }
 
 func TestValidateAppMCPSchemaValueJSONRepresentations(t *testing.T) {
+	t.Parallel()
 	closed := false
 	one, two := 1, 2
 	min, max := 1.0, 3.0

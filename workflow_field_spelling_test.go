@@ -6,6 +6,7 @@ import "testing"
 // identifier check (which trims) but was stored as written, so every exact
 // comparison against the column missed and the create/PATCH guard opened.
 func TestWorkflowFieldWithWhitespaceIsTrimmed(t *testing.T) {
+	t.Parallel()
 	cfg, err := parseWorkflowsYAML([]byte("order:\n  table: \" orders \"\n  field: \"status \"\n  initial: draft\n  transitions:\n    draft:\n      approve: { to: approved }\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -19,6 +20,7 @@ func TestWorkflowFieldWithWhitespaceIsTrimmed(t *testing.T) {
 // Connector route validation registers transition routes under the
 // workflow's table; it must use the schema's spelling, as the runtime does.
 func TestWorkflowTableNamesCanonicalizedForRouteValidation(t *testing.T) {
+	t.Parallel()
 	cfg := &WorkflowConfig{Workflows: map[string]*Workflow{"o": {Table: "Orders", Field: "status"}, "nil": nil}}
 	canonicalizeWorkflowTableNames(cfg, []string{"customers", "orders"})
 	if got := cfg.Workflows["o"]; got.Table != "orders" || got.ConfiguredTable != "Orders" {

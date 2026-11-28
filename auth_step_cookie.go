@@ -16,7 +16,6 @@ package main
 // for.
 
 import (
-	"database/sql"
 	"encoding/base64"
 	"strconv"
 	"strings"
@@ -72,22 +71,4 @@ func parseStepValue(verified string) (userID int64, email, key string, ok bool) 
 	}
 	userID = parseTempCookieUserID(parts[0])
 	return userID, parts[1], key, userID != 0
-}
-
-// stepAccountEmail returns the current email of the account a step value
-// names, when it is still the address the value was issued for. Everything a
-// completed step does with an email (proof, tenant resolution, the session)
-// uses this, never the value's own copy.
-func stepAccountEmail(db *sql.DB, userID int64, issuedFor string) (string, bool) {
-	if db == nil || userID <= 0 {
-		return "", false
-	}
-	var email string
-	if err := db.QueryRow("SELECT COALESCE(email, '') FROM _benmore_users WHERE id = ?", userID).Scan(&email); err != nil {
-		return "", false
-	}
-	if !strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(issuedFor)) {
-		return "", false
-	}
-	return email, true
 }

@@ -433,23 +433,3 @@ func appHasTable(app *App, name string) bool {
 	}
 	return false
 }
-
-// SignedUploadMiddleware intercepts requests to /uploads/private/ and
-// requires a valid signed URL. Public uploads (not in private/) are served normally.
-func SignedUploadMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Only protect /uploads/private/ paths
-		if len(r.URL.Path) > len("/uploads/private/") &&
-			r.URL.Path[:len("/uploads/private/")] == "/uploads/private/" {
-
-			// Extract the relative path after /uploads/
-			relativePath := r.URL.Path[len("/uploads/"):]
-
-			if !ValidateSignedURL(relativePath, r) {
-				http.Error(w, "Forbidden - invalid or expired signed URL", http.StatusForbidden)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}

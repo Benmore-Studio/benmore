@@ -165,11 +165,15 @@ const hipaaMinAuditRetention = 6 * 365 * 24 * time.Hour
 // here, not written into Design.Auth, because the presence of auth keys means
 // "auth is configured" elsewhere (NeedsAuth); an app with no auth: block and no
 // page that needs a session has no accounts to enroll.
+//
+// The design is read under the app's lock (designConfig): the enrollment
+// gate asks at every request, and a reload replaces app.Design.
 func mfaRequiredRoles(app *App) string {
-	if app == nil || app.Design == nil {
+	design := app.designConfig()
+	if design == nil {
 		return ""
 	}
-	if v, set := app.Design.Auth["require_mfa_for_roles"]; set || !app.hipaa() || !NeedsAuth(app) {
+	if v, set := design.Auth["require_mfa_for_roles"]; set || design.Compliance != complianceHIPAA || !NeedsAuth(app) {
 		return strings.TrimSpace(v)
 	}
 	return "*"

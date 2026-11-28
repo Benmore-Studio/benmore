@@ -32,6 +32,7 @@ func includeReadPolicyFixture(t *testing.T) *App {
 }
 
 func TestIncludesFollowPublicReadPolicyForParentsAndChildren(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"anon", "everyone", "self"} {
 		t.Run(mode, func(t *testing.T) {
 			app := includeReadPolicyFixture(t)
@@ -71,6 +72,7 @@ func TestIncludesFollowPublicReadPolicyForParentsAndChildren(t *testing.T) {
 }
 
 func TestIncludesRetainTableTokenTenantAndSoftDeleteGuards(t *testing.T) {
+	t.Parallel()
 	app := includeReadPolicyFixture(t)
 	user := &Session{UserID: 1, Role: "user", GroupID: "org-a", Email: "reader@example.com"}
 	for _, table := range []string{"posts", "comments"} {

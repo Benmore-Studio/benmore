@@ -155,6 +155,23 @@ func restoreRouteOwnedByFlow(app *App, table string) bool {
 }
 
 func restoreRouteIntersects(path, targetPath string) (intersects bool) {
+	// A pattern that is not open-ended (restoreRouteOpenEnded) matches only
+	// paths with its own number of segments, so two such patterns of
+	// different lengths share no request. Building two muxes for every
+	// (table, POST flow) pair cost a large app 0.8 s of CPU per route build.
+	// Of two such patterns of the same length, a segment where both are
+	// literals and differ shares no request either.
+	if !restoreRouteOpenEnded(path) && !restoreRouteOpenEnded(targetPath) {
+		a, b := strings.Split(path, "/"), strings.Split(targetPath, "/")
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] && !strings.HasPrefix(a[i], "{") && !strings.HasPrefix(b[i], "{") {
+				return false
+			}
+		}
+	}
 	defer func() { _ = recover() }() // Invalid authored routes are rejected by their own validator.
 	custom, target := http.NewServeMux(), http.NewServeMux()
 	custom.HandleFunc("POST "+path, http.NotFound)
@@ -175,4 +192,15 @@ func restoreRouteIntersects(path, targetPath string) (intersects bool) {
 		}
 	}
 	return false
+}
+
+// restoreRouteOpenEnded reports a route pattern the segment comparison does
+// not decide: one that may match paths with more segments than it has (a
+// trailing slash or a {name...} wildcard, or whose trailing-slash redirect
+// reaches a shorter path: {$}), one that path cleaning could change
+// ("//", "/./", "/../"), one whose literals may be escaped ("%"), or one that
+// does not start with a path (a host).
+func restoreRouteOpenEnded(pattern string) bool {
+	return !strings.HasPrefix(pattern, "/") || strings.HasSuffix(pattern, "/") || strings.Contains(pattern, "%") || strings.Contains(pattern, "...}") || strings.Contains(pattern, "{$}") ||
+		strings.Contains(pattern, "//") || strings.Contains(pattern, "/.")
 }

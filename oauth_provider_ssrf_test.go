@@ -14,6 +14,7 @@ import (
 // a loopback address at dial time (httptest binds 127.0.0.1), which is where a
 // re-resolved provider hostname would land.
 func TestOAuthProviderClientRefusesLoopbackDial(t *testing.T) {
+	t.Parallel()
 	var reached atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached.Store(true)

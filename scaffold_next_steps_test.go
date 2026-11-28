@@ -12,6 +12,7 @@ import (
 // runs. The framework edition printed `open http://localhost:8080` beside a
 // scaffolded AGENTS.md that says there is no localhost development mode.
 func TestNewNextStepsNameOnlyWhatThisEditionRuns(t *testing.T) {
+	t.Parallel()
 	const dir = "/srv/apps/my app"
 	out := scaffoldNextSteps(dir)
 	if !strings.HasPrefix(out, "Created "+dir+"\n") {

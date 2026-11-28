@@ -199,6 +199,7 @@ func TestEncryptedTenantBlindFiltersAndQueryScope(t *testing.T) {
 }
 
 func TestEncryptedUnmaskMissingDBFailsClosed(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Group:  &GroupConfig{Key: "company_id"},
 		Tables: []Table{{Name: "projects", Columns: []Column{{Name: "company_id"}}}},

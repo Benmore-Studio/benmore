@@ -15,6 +15,7 @@ import (
 // address in it. The source is now the same bucket every other per-address
 // limit uses (clientRateBucket).
 func TestPasskeyChallengeSourceCountsIPv6BySlash64(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := EnsureUsersTable(app.DB); err != nil {

@@ -25,6 +25,7 @@ func oneLine(t *testing.T, path string) string {
 // compiler accepts them in the SQL bindings of all three phases. Both texts
 // state what the compiler does; the actor's email stays apply-only.
 func TestConnectorTextsStateWhereTheActorRoleBinds(t *testing.T) {
+	t.Parallel()
 	tables := map[string]bool{"tasks": true, "activities": true, "members": true}
 	const readbackSQL = "WHERE t.id=:id AND t.project_id=:project_id AND t.org_id=:tenant\n          params: {id: '${{ params.id }}', project_id: '${{ params.project_id }}', tenant: '${{ user.group_id }}'}"
 	bound := func(ref string) string {

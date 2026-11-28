@@ -16,6 +16,7 @@ import (
 // page that mints on load (or a cross-site POST) mints a full-scope bmr_
 // token. (Task 4/22.)
 func TestCreateAPITokenRequiresCSRF(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 

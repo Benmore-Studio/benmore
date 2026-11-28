@@ -248,6 +248,7 @@ func TestDeclaredAdminRoleKeepsItsScopes(t *testing.T) {
 // grant named admin, and a delegated connector identity, keep what roles:
 // grants.
 func TestUndeclaredAdminScopesOnlyForGlobalAdmin(t *testing.T) {
+	t.Parallel()
 	rc := parseRolesConfig([]byte(undeclaredAdminRoles))
 	tenantAdmin := &Session{Role: "user", Roles: []string{"user", "admin"}}
 	if got := rc.sessionRoleScopes(tenantAdmin, tenantAdmin.Roles); got != "notes:write shifts:write" {

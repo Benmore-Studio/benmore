@@ -194,15 +194,22 @@ func deleteAccountPrivateUploads(ctx context.Context, app *App, uid, actorID int
 		return out
 	}
 	name := filepath.Base(app.Dir)
-	rows, err := app.DB.Query(`SELECT path, uploader_admin FROM _benmore_upload_owners WHERE user_id = ? ORDER BY path`, uid)
+	// The files made from the account's uploads by a conversion, an export or
+	// a stamp, whoever ran the step (upload_derived.go): they go with the
+	// uploads they are copies of. A copy made from an upload the account made
+	// as an admin has no person recorded, so it stays with its source.
+	derived, err := accountDerivedUploads(app, uid)
 	if err != nil {
-		if !strings.Contains(err.Error(), "no such table") {
-			log.Printf("account delete [%s]: could not list the private files of deleted account %d: %v", name, uid, err)
-		}
+		log.Printf("account delete [%s]: could not list the files made from the uploads of deleted account %d: %v", name, uid, err)
+	}
+	rows, err := app.DB.Query(`SELECT path, uploader_admin FROM _benmore_upload_owners WHERE user_id = ? ORDER BY path`, uid)
+	if err != nil && !strings.Contains(err.Error(), "no such table") {
+		log.Printf("account delete [%s]: could not list the private files of deleted account %d: %v", name, uid, err)
 		return out
 	}
 	var keys []string
-	for rows.Next() {
+	listed := map[string]bool{}
+	for rows != nil && rows.Next() {
 		var key string
 		var asAdmin int
 		if err := rows.Scan(&key, &asAdmin); err != nil {
@@ -215,14 +222,22 @@ func deleteAccountPrivateUploads(ctx context.Context, app *App, uid, actorID int
 		if appMCPArtifactStorageReference("uploads/" + key) {
 			continue
 		}
-		if asAdmin != 0 {
+		listed[key] = true
+		if asAdmin != 0 && !derived[key] {
 			out.KeptAdmin++
 			continue
 		}
 		keys = append(keys, key)
 	}
-	if err := rows.Close(); err != nil {
-		log.Printf("account delete [%s]: could not list the private files of deleted account %d: %v", name, uid, err)
+	if rows != nil {
+		if err := rows.Close(); err != nil {
+			log.Printf("account delete [%s]: could not list the private files of deleted account %d: %v", name, uid, err)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(derived)) {
+		if !listed[key] && !appMCPArtifactStorageReference("uploads/"+key) {
+			keys = append(keys, key)
+		}
 	}
 	deadline, bounded := time.Time{}, false
 	if ctx != nil {
@@ -248,6 +263,28 @@ func deleteAccountPrivateUploads(ctx context.Context, app *App, uid, actorID int
 	}
 	recordAccountUploadCleanup(app, uid, actorID, actorEmail, out)
 	return out
+}
+
+// accountDerivedUploads lists the private files recorded as made from an
+// upload of uid (paths under uploads/). A database with no such table has none.
+func accountDerivedUploads(app *App, uid int64) (map[string]bool, error) {
+	rows, err := app.DB.Query(`SELECT path FROM `+derivedUploadsTable+` WHERE source_user_id = ?`, uid)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
 }
 
 // ghaPurgeKeepsUploadsWarnings flags a flow that erases the caller with

@@ -220,6 +220,8 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"purge_current_user", "auth.account_erasure"},
 		{"revoke_user_sessions", "connector.connector_commands"},
 		{"run: extract_text", "pdf.extract_text_flow"},
+		{"run: convert_to_pdf", "pdf.convert_to_pdf"},
+		{"run: export_docx", "pdf.export_docx"},
 		{"`run: parse`", "parse.with_shape"},
 		{"inside a `run: parallel` block", "flows.parallel"},
 		{"with.attachments", "flows.email_attachments"},
@@ -397,6 +399,7 @@ var checkSourceDocs = map[string]docsRule{
 	"flows": {At: "flows.checked_values", When: []docsWhen{
 		{"on.request.role", "flows.role_gate"},
 		{"sends at once and is not undone", "flows.transactional_sends"},
+		{"is one reference to a value the caller sends", "flows.email_html_request_text"},
 		{"write-transaction limit", "flows.time_limits"},
 		{"is `mode: async` but has a respond", "async-flows.hint"},
 		{"redirects to a templated", "flows.redirect"},

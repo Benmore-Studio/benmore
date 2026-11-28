@@ -35,6 +35,7 @@ func TestWriteAppSourceFileIgnoresUmask(t *testing.T) {
 }
 
 func TestRepairAppSourceModesWidensOnlyMigrationsAndSchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	migDir := filepath.Join(dir, "migrations")
 	if err := os.MkdirAll(migDir, 0o700); err != nil {
@@ -114,6 +115,7 @@ func openTestSQLite(t *testing.T, path string) *sql.DB {
 // linked to data.db widened the database to 0664 at every start. Links are
 // left alone now, and writeAppSourceFile refuses to write through one.
 func TestAppSourceModesNeverFollowALink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "data.db")
 	if err := os.WriteFile(db, []byte("SQLite format 3\x00"), 0o600); err != nil {
@@ -147,6 +149,7 @@ func TestAppSourceModesNeverFollowALink(t *testing.T) {
 // The history .gitignore an older router wrote 0600 is widened by the app,
 // which owns it under the tenant-data lock; a linked one is left alone.
 func TestRepairAppSourceModesWidensHistoryGitignore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := filepath.Join(dir, ".gitignore")
 	if err := os.WriteFile(p, []byte(gitignoreContents), 0o600); err != nil {

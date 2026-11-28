@@ -7,6 +7,7 @@ import (
 )
 
 func TestLookupValueEdgeCases(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		data map[string]any

@@ -117,6 +117,7 @@ func conditionTestContexts(app *App) []*FlowContext {
 // exactly as in 2.7.246: it is routed to the single-comparison evaluator,
 // translated the same way, and gives the same result in every context.
 func TestFlowConditionSingleComparisonShapesUnchanged(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	shapes := []string{
@@ -239,6 +240,7 @@ func TestFlowConditionSingleComparisonShapesUnchanged(t *testing.T) {
 // Legacy (non-GHA) flow files and success_when store the condition
 // without the GHA translation; their single comparisons are unchanged too.
 func TestFlowConditionLegacyStoredShapesUnchanged(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	for _, cond := range []string{
@@ -269,6 +271,7 @@ func TestFlowConditionLegacyStoredShapesUnchanged(t *testing.T) {
 // `&&`, `||` between comparisons, `!` and parentheses evaluate with
 // JavaScript semantics.
 func TestFlowConditionExpressions(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctxs := conditionTestContexts(app)

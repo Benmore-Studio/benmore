@@ -53,6 +53,7 @@ func seedRevisionNote(t *testing.T, db *sql.DB) {
 }
 
 func TestAppMCPRevisionTriggersTrackKeysAndRetainTombstones(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`CREATE TABLE typed_keys (id BLOB NOT NULL PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
@@ -221,6 +222,7 @@ func TestAppMCPRevisionTriggersTrackKeysAndRetainTombstones(t *testing.T) {
 }
 
 func TestAppMCPRevisionTracksComputedAndCascadedSQLMutations(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`
 CREATE TABLE tasks (id INTEGER PRIMARY KEY, state TEXT, computed_state TEXT);
@@ -293,6 +295,7 @@ func TestAppMCPRevisionTracksCanonicalPatchAndTransactionHandlers(t *testing.T) 
 }
 
 func TestAppMCPRevisionInstallerRefusesUnsupportedTables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, ddl, table string
 	}{
@@ -321,6 +324,7 @@ func TestAppMCPRevisionInstallerRefusesUnsupportedTables(t *testing.T) {
 }
 
 func TestAppMCPRevisionInstallIsAtomicAndTempDecoysCannotCaptureIt(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	if _, err := db.Exec(`INSERT INTO main.notes(id,title) VALUES(1,'before')`); err != nil {
 		t.Fatal(err)
@@ -357,6 +361,7 @@ func TestAppMCPRevisionInstallIsAtomicAndTempDecoysCannotCaptureIt(t *testing.T)
 }
 
 func TestAppMCPRevisionVerificationRejectsTamperingAndBootstrapRotatesIncarnation(t *testing.T) {
+	t.Parallel()
 	t.Run("missing trigger", func(t *testing.T) {
 		db := newAppMCPReadConnectionTestDB(t)
 		initRevisionStorage(t, db, "notes")
@@ -467,6 +472,7 @@ func TestAppMCPRevisionVerificationRejectsTamperingAndBootstrapRotatesIncarnatio
 }
 
 func TestAppMCPRevisionOverflowAndTwoConnectionsDoNotLoseBusinessWrites(t *testing.T) {
+	t.Parallel()
 	db := newAppMCPReadConnectionTestDB(t)
 	seedRevisionNote(t, db)
 	initRevisionStorage(t, db, "notes")
@@ -542,6 +548,7 @@ func TestAppMCPRevisionOverflowAndTwoConnectionsDoNotLoseBusinessWrites(t *testi
 }
 
 func TestAppMCPRevisionVerificationRejectsLedgerCorruption(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*testing.T, *sql.DB)

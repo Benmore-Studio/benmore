@@ -8,6 +8,7 @@ import (
 )
 
 func TestCheckRequireFieldsRefusesGateWithNoValidPart(t *testing.T) {
+	t.Parallel()
 	user := map[string]any{"plan": "pro", "verified": int64(1)}
 	cases := map[string]bool{
 		"plan:pro":               true,

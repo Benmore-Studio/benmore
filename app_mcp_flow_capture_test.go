@@ -99,6 +99,7 @@ func TestAppMCPCapturedFlowSourcesPreserveMembershipAndCanonicalHTTP(t *testing.
 }
 
 func TestAppMCPCapturedEmptyFlowSetDoesNotFallBackToDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "flows.yaml", "root_read:\n  trigger: GET /api/root\n  steps: [{sql: SELECT 1}]\n")
 	writeTestFile(t, dir, "flows/a.yaml", capturedFlowFixture("/api/a", "late"))
@@ -113,6 +114,7 @@ func TestAppMCPCapturedEmptyFlowSetDoesNotFallBackToDisk(t *testing.T) {
 }
 
 func TestAppMCPCapturedFlowSourcesKeepCanonicalValidation(t *testing.T) {
+	t.Parallel()
 	gha := []byte(capturedFlowFixture("/api/a", "reviewed"))
 	legacy := []byte("a:\n  trigger: GET /api/root\n  steps: [{sql: SELECT 1}]\n")
 	for name, sources := range map[string]map[string][]byte{

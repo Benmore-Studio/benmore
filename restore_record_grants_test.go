@@ -123,6 +123,7 @@ func TestRestoreDoesNotReviveRevokedRecordGrants(t *testing.T) {
 // hold view and not each other, and a name the access check does not know
 // holds nothing.
 func TestLowerRecordPermission(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][3]string{
 		{"view", "view", "view"},
 		{"admin", "admin", "admin"},
@@ -247,6 +248,7 @@ func TestRestoreKnowsATextKeyedRecordByItsRowOrAuditRow(t *testing.T) {
 // With no readable live database nothing says which shares were revoked: they
 // stay as the snapshot has them and the summary says so.
 func TestRestoreLeavesRecordGrantsWhenLiveIsUnreadable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := recordGrantFixtureDB(t, filepath.Join(dir, "source.db"), 2)
@@ -273,6 +275,7 @@ func TestRestoreLeavesRecordGrantsWhenLiveIsUnreadable(t *testing.T) {
 // Under compliance: hipaa the rewrite deletes shares and nothing else: the
 // audit tables stay append-only and the restore's row carries the counts.
 func TestRestoreDoesNotReviveRevokedRecordGrantsUnderHIPAA(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := hipaaAuditFixture(t, livePath)
@@ -310,6 +313,7 @@ func TestRestoreDoesNotReviveRevokedRecordGrantsUnderHIPAA(t *testing.T) {
 // refresh-dev's copy of production keeps its record grants: nothing on dev
 // says which are current.
 func TestRefreshCopyKeepsItsRecordGrants(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "copy.db")
 	db := recordGrantFixtureDB(t, path, 1)
@@ -432,6 +436,7 @@ func TestRestoreKeepsAVerifiedAdminWhenTheSettingCannotBeRead(t *testing.T) {
 
 // The restore counts usable admins with the last-admin guard's own condition.
 func TestRestoreUsableAdminConditionIsTheLastAdminGuards(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := roleFixtureDB(t, filepath.Join(dir, "data.db"))
 	users, err := readCredTable(t.Context(), db, "_benmore_users", true, []string{"id"})

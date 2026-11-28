@@ -12,6 +12,7 @@ import (
 )
 
 func TestErrorGroupListFilters(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	now := time.Now()
 	for _, ev := range []errorEvent{
@@ -41,6 +42,7 @@ func TestErrorGroupListFilters(t *testing.T) {
 }
 
 func TestErrorHealthAdminOnly(t *testing.T) {
+	t.Parallel()
 	app := newGateApp(t)
 	if err := ensureErrorGroups(app.DB); err != nil {
 		t.Fatal(err)

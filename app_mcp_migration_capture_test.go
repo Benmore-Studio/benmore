@@ -191,6 +191,7 @@ func TestAppMCPEmptyCapturedMigrationSetIgnoresLateFiles(t *testing.T) {
 	}
 }
 func TestAppMCPRejectsNonDirectoryMigrationSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	manifest, err := parseAppMCPManifest([]byte(appMCPManifestFixture()))
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRetentionKeepsUnknownTimestampsAndUnconfiguredTables(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	EnsureAuditLogTable(db)
 	mustExec(t, db, `CREATE TABLE archived_events (id INTEGER PRIMARY KEY, created_at TEXT, deleted_at TEXT)`)
@@ -50,6 +51,7 @@ func TestRetentionKeepsUnknownTimestampsAndUnconfiguredTables(t *testing.T) {
 // A table without a rowid (a hand-written migration) cannot be deleted in
 // batches by rowid; it is still swept, in the one statement it always was.
 func TestRetentionSweepsWithoutRowidTables(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	EnsureAuditLogTable(db)
 	mustExec(t, db, `CREATE TABLE codes (code TEXT PRIMARY KEY, created_at TEXT) WITHOUT ROWID`)

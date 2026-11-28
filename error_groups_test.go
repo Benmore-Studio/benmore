@@ -27,6 +27,7 @@ func errorGroupsFixture(t *testing.T) *App {
 }
 
 func TestErrorGroupsPersistThrottleAndReopen(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 	ev := errorEvent{Source: "server", Kind: "server", Level: "error", Type: "query", Message: "missing row 123", Route: "/api/items/:id", RequestID: "abc12345", UserID: 42}
@@ -69,6 +70,7 @@ func TestErrorGroupsPersistThrottleAndReopen(t *testing.T) {
 }
 
 func TestErrorGroupsConcurrentAppInstances(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	other := &App{Dir: app.Dir, DB: app.DB}
 	now := time.Now()
@@ -107,6 +109,7 @@ func TestErrorGroupsConcurrentAppInstances(t *testing.T) {
 }
 
 func TestErrorMessageNormalization(t *testing.T) {
+	t.Parallel()
 	a := normalizeErrorMessage(`row 123 owner alice@example.com token deadbeef id 123e4567-e89b-12d3-a456-426614174000 value "first"`)
 	b := normalizeErrorMessage(`row 456 owner bob@example.net token cafefeed id 223e4567-e89b-12d3-a456-426614174001 value "second"`)
 	if a != b {

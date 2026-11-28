@@ -63,6 +63,7 @@ func ooxmlParseContentTypes(pkg *ingestPkg) (ooxmlContentTypes, error) {
 	err := pkg.withPart("[Content_Types].xml", func(r io.Reader) error {
 		x := newIngestXML(r, pkg.lim, "Types")
 		root := false
+		budget := ingestRecordBudget{pkg: pkg, name: "MaxContentTypes"}
 		for {
 			tok, err := x.next()
 			if err == io.EOF {
@@ -98,6 +99,9 @@ func ooxmlParseContentTypes(pkg *ingestPkg) (ooxmlContentTypes, error) {
 				if _, exists := out.defaults[ext]; exists {
 					return fmt.Errorf("%w: duplicate default content type", ErrIngestCorrupt)
 				}
+				if err := budget.add(ext, ct); err != nil {
+					return err
+				}
 				out.defaults[ext] = ct
 			case "Override":
 				part := ooxmlAttr(se, "PartName")
@@ -107,6 +111,9 @@ func ooxmlParseContentTypes(pkg *ingestPkg) (ooxmlContentTypes, error) {
 				}
 				if _, exists := out.overrides[part[1:]]; exists {
 					return fmt.Errorf("%w: duplicate content type override", ErrIngestCorrupt)
+				}
+				if err := budget.add(part, ct); err != nil {
+					return err
 				}
 				out.overrides[part[1:]] = ct
 			}
@@ -151,6 +158,7 @@ func ooxmlParseRels(pkg *ingestPkg, relsPath string) (map[string]ooxmlRelationsh
 	err := pkg.withPart(relsPath, func(r io.Reader) error {
 		x := newIngestXML(r, pkg.lim, "Relationships")
 		root := false
+		budget := ingestRecordBudget{pkg: pkg, name: "MaxRelationships"}
 		for {
 			tok, err := x.next()
 			if err == io.EOF {
@@ -182,6 +190,9 @@ func ooxmlParseRels(pkg *ingestPkg, relsPath string) (map[string]ooxmlRelationsh
 			}
 			if _, duplicate := out[id]; duplicate {
 				return fmt.Errorf("%w: duplicate relationship id", ErrIngestCorrupt)
+			}
+			if err := budget.add(id, typ, target); err != nil {
+				return err
 			}
 			external := ooxmlAttr(se, "TargetMode") == "External"
 			if tm := ooxmlAttr(se, "TargetMode"); tm != "" && tm != "External" && tm != "Internal" {

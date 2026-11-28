@@ -17,6 +17,7 @@ var injectedCSRFValueRe = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
 // URL, so a token there would reach browser history, logs and Referer
 // headers; InjectCSRF used to add it to every <form>.
 func TestCSRFInjectionOnlyInBodyForms(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		tag  string
 		want bool

@@ -122,6 +122,7 @@ func TestRunnerStepSQLOnAuditTablePointsToSetup(t *testing.T) {
 // An auth.idle_timeout that is not a duration says so under compliance: hipaa
 // too. `15` got "between 2m0s and 15m0s ... got 15", which reads as in range.
 func TestComplianceIdleTimeoutMessagesNameTheFormat(t *testing.T) {
+	t.Parallel()
 	hipaa := func(v string) string {
 		return complianceAppYAMLProblem(map[string]any{"compliance": "hipaa", "auth": map[string]any{"idle_timeout": v}})
 	}
@@ -161,6 +162,7 @@ func TestComplianceIdleTimeoutMessagesNameTheFormat(t *testing.T) {
 // The missing-setup-page warning names where the requirement comes from: under
 // compliance: hipaa the builder never wrote auth.require_mfa_for_roles.
 func TestMFASetupPageWarningNamesTheHIPAADefault(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	byDefault := mfaSetupPageWarning(dir, []byte("compliance: hipaa\nauth:\n  identifier: email\n"))
 	if !strings.Contains(byDefault, "compliance: hipaa") || !strings.Contains(byDefault, "default") || !strings.Contains(byDefault, "/mfa-setup") {
@@ -187,6 +189,7 @@ func TestMFASetupPageWarningNamesTheHIPAADefault(t *testing.T) {
 // compliance` (and mfa, audit, which the compliance contract points to) used
 // to answer "Unknown topic".
 func TestAgentDocsCoverTheComplianceTopics(t *testing.T) {
+	t.Parallel()
 	build := AgentDocs("build")
 	const section = "`compliance: hipaa` - stricter defaults for apps holding PHI"
 	if !strings.Contains(build, "\n## "+section+"\n") {

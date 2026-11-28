@@ -16,6 +16,7 @@ import (
 )
 
 func TestContext7ManifestTargetsPublicBuilderAndSDKDocs(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("context7.json")
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +57,7 @@ func discoveryContainsString(values []string, want string) bool {
 }
 
 func TestOpenAPIAliasesMatchCanonical(t *testing.T) {
+	t.Parallel()
 	for _, visibility := range []string{"public", "auth"} {
 		t.Run(visibility, func(t *testing.T) {
 			app := &App{

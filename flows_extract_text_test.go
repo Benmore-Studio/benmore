@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -272,6 +274,36 @@ func TestExtractTextRepeatIsServedFromCache(t *testing.T) {
 	}
 }
 
+// The step takes the same per-process work slot as the connector's file
+// tools: two extractions at once could exceed the app unit's memory.
+func TestExtractTextWaitsForTheProcessWorkSlot(t *testing.T) {
+	app, _, cleanup := signedURLApp(t)
+	defer cleanup()
+	if err := os.WriteFile(filepath.Join(app.Dir, "uploads", "private", "secret.pdf"), []byte("%PDF-1.4 waits for the slot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, ok := appMCPAcquireFileWork(context.Background(), app.Dir)
+	if !ok {
+		t.Fatal("work slot unavailable")
+	}
+	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}, Writes: newFlowWriteLog(), backgroundRun: true}
+	step := &FlowStep{Name: "text", Type: "extract_text", ExtractText: &FlowExtractText{SourcePath: "uploads/private/secret.pdf"}, UploadRecord: &FlowUploadRecord{Table: "docs", ID: "1"}}
+	done := make(chan error, 1)
+	go func() { done <- execStepExtractText(ctx, step) }()
+	select {
+	case err := <-done:
+		release()
+		t.Fatalf("the step ran while a file call held the work slot: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-done: // the extraction itself fails or succeeds; it only has to run
+	case <-time.After(30 * time.Second):
+		t.Fatal("the step did not take the work slot once it was free")
+	}
+}
+
 func TestExtractTextUserBudget(t *testing.T) {
 	key := extractTextBudgetKey(t.TempDir(), 7)
 	start := time.Now()
@@ -307,5 +339,172 @@ func TestExtractTextCacheBounds(t *testing.T) {
 	extractTextCachePut(c, extractTextResult{pages: []string{"small"}}, now)
 	if _, ok := extractTextCacheGet(c, now.Add(extractTextCacheTTL+time.Second)); ok {
 		t.Fatal("expired entry was served")
+	}
+}
+
+// The conversion steps (`run: convert_to_pdf`, `run: export_docx`) obey the
+// rules of extract_text: background runs only, no transaction, a `record:`
+// that vouches for the uploader, references with no value refused before
+// anything is read, and a stored, hash-checked output named by its input.
+func TestPrivateConversionStepsFollowExtractTextRules(t *testing.T) {
+	sync := "on:\n  request: { method: POST, path: /x, auth: required }\njobs:\n  j:\n    steps:\n      - run: convert_to_pdf\n        with: { source_path: \"uploads/private/a.docx\", record: { table: docs, id: 1 } }\n"
+	if problems := extractTextProblemsFor(t, sync); !hasProblem(problems, "`run: convert_to_pdf` can take minutes") {
+		t.Fatalf("a synchronous flow passed the write gate: %q", problems)
+	}
+	tx := "on:\n  schedule: { cron: \"*/5 * * * *\", transaction: true }\njobs:\n  j:\n    steps:\n      - run: export_docx\n        with: { source_path: \"uploads/private/a.pdf\", record: { table: docs, id: 1 } }\n"
+	if problems := extractTextProblemsFor(t, tx); !hasProblem(problems, "`run: export_docx` can't run in a `transaction: true` flow") {
+		t.Fatalf("a transactional flow passed the write gate: %q", problems)
+	}
+	noRecord := "on:\n  schedule: { cron: \"*/5 * * * *\" }\njobs:\n  j:\n    steps:\n      - run: export_docx\n        with: { source_path: \"uploads/private/a.pdf\" }\n"
+	if problems := extractTextProblemsFor(t, noRecord); !hasProblem(problems, "`run: export_docx` needs `with.record") {
+		t.Fatalf("a step without record: passed the write gate: %q", problems)
+	}
+
+	app, _, cleanup := signedURLApp(t)
+	defer cleanup()
+	if err := EnsureUploadOwnersTable(app.DB); err != nil {
+		t.Fatal(err)
+	}
+	docx := docxTestPackage(t)
+	if err := os.WriteFile(filepath.Join(app.Dir, "uploads", "private", "report.docx"), docx, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, app.DB, `INSERT INTO _benmore_upload_owners (path, user_id) VALUES ('private/report.docx', 1)`)
+	mustExec(t, app.DB, `UPDATE docs SET file_url = '/uploads/private/report.docx' WHERE id = 1`)
+	mustExec(t, app.DB, `INSERT INTO docs (id, user_id, file_url) VALUES (2, 2, '/uploads/private/report.docx')`)
+	actor := int64(1)
+	run := func(runType, source string, record *FlowUploadRecord, background bool) (map[string]any, error) {
+		ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}, Writes: newFlowWriteLog(), backgroundRun: background, Session: &Session{UserID: actor}}
+		step := &FlowStep{Name: "out", Type: runType, UploadRecord: record}
+		conversion := &FlowPrivateConversion{SourcePath: source}
+		var err error
+		if runType == "convert_to_pdf" {
+			step.ConvertToPDF = conversion
+			err = execStepConvertToPDF(ctx, step)
+		} else {
+			step.ExportDOCX = conversion
+			err = execStepExportDOCX(ctx, step)
+		}
+		out, _ := ctx.Data["out"].(map[string]any)
+		return out, err
+	}
+	own := &FlowUploadRecord{Table: "docs", ID: "1"}
+	for _, tc := range []struct {
+		name, runType, source string
+		record                *FlowUploadRecord
+		background            bool
+		want                  string
+	}{
+		{"synchronous", "convert_to_pdf", "uploads/private/report.docx", own, false, "runs only in an async"},
+		{"no record", "convert_to_pdf", "uploads/private/report.docx", nil, true, "with.record"},
+		{"another user's row", "convert_to_pdf", "uploads/private/report.docx", &FlowUploadRecord{Table: "docs", ID: "2"}, true, "does not own the file"},
+		{"unresolved reference", "convert_to_pdf", "{{nothing}}", own, true, "unresolved template reference"},
+		{"public reference", "export_docx", "uploads/report.pdf", own, true, "export_docx: unsupported_file"},
+		{"wrong file type", "export_docx", "uploads/private/report.docx", own, true, "export_docx: unsupported_file"},
+		{"file the row does not name", "convert_to_pdf", "uploads/private/absent.docx", own, true, "does not reference this file"},
+	} {
+		// The uploader is user 1, who vouches for any row they name: the refusal is for another caller.
+		actor = 1
+		if tc.name == "another user's row" {
+			actor = 2
+		}
+		if _, err := run(tc.runType, tc.source, tc.record, tc.background); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want an error with %q", tc.name, err, tc.want)
+		}
+	}
+	actor = 1
+	if entries, _ := os.ReadDir(filepath.Join(app.Dir, "uploads", "private", "__converted__")); len(entries) != 0 {
+		t.Fatalf("a refused step wrote %d outputs", len(entries))
+	}
+
+	// A document over a structural limit fails before Chrome is asked for.
+	bomb := prefixedDOCX(t, strings.Repeat(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`, docxMaxPageBreaks+1), "")
+	if err := os.WriteFile(filepath.Join(app.Dir, "uploads", "private", "bomb.docx"), bomb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, app.DB, `INSERT INTO _benmore_upload_owners (path, user_id) VALUES ('private/bomb.docx', 1)`)
+	mustExec(t, app.DB, `INSERT INTO docs (id, user_id, file_url) VALUES (4, 1, '/uploads/private/bomb.docx')`)
+	realLocator := pdfChromeLocator
+	pdfChromeLocator = func() string {
+		t.Error("Chrome was asked for before a document over its limits was refused")
+		return ""
+	}
+	if _, err := run("convert_to_pdf", "uploads/private/bomb.docx", &FlowUploadRecord{Table: "docs", ID: "4"}, true); err == nil || err.Error() != "convert_to_pdf: limit_exceeded" {
+		t.Errorf("a page-break bomb: %v", err)
+	}
+	pdfChromeLocator = realLocator
+	if got := privateConversionScope("docs", "1"); got != "docs/1" {
+		t.Errorf("scope %q", got)
+	}
+	if a, b := privateConversionScope("docs", "../x"), privateConversionScope("docs", "../y"); a == b || strings.Contains(a, "..") || strings.Count(a, "/") != 1 {
+		t.Errorf("an unsafe id must be hashed to its own safe segment: %q %q", a, b)
+	}
+
+	chrome := pdfChromeLocator()
+	if chrome == "" {
+		t.Skip("no Chrome installed: the conversion itself is not run")
+	}
+	warmTestChrome(t, chrome)
+	if !headlessPrintWorks(t, chrome) {
+		t.Skip("headless Chrome cannot print in this environment")
+	}
+	// The step reads the print's page count in the sandboxed PDF worker, which
+	// this host may be unable to run (it needs Linux and Landlock). What this
+	// part exercises is the real print and where its output is stored, so the
+	// worker is replaced by the same parser run in this process;
+	// TestConvertToPDFReadsThePageCountInTheSandboxedWorker holds the step to
+	// the worker.
+	realAvailable, realInspect := convertPDFWorkerAvailable, convertInspectPDF
+	defer func() { convertPDFWorkerAvailable, convertInspectPDF = realAvailable, realInspect }()
+	convertPDFWorkerAvailable = func(string) bool { return true }
+	convertInspectPDF = func(_ context.Context, _, kind string, source []byte) (privateUploadInspection, error) {
+		info, err := inspectPDF(source)
+		return privateUploadInspection{Kind: kind, PageCount: info.PageCount, Pages: info.Pages}, err
+	}
+	out, err := run("convert_to_pdf", "uploads/private/report.docx", own, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputSum := sha256.Sum256(docx)
+	inputSHA := hex.EncodeToString(inputSum[:])
+	read := func(out map[string]any) ([]byte, string) {
+		t.Helper()
+		path, _ := out["path"].(string)
+		b, err := os.ReadFile(filepath.Join(app.Dir, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatalf("the output is not stored at %s: %v", path, err)
+		}
+		sum := sha256.Sum256(b)
+		return b, hex.EncodeToString(sum[:])
+	}
+	stored, storedSHA := read(out)
+	wantPath := "uploads/private/__converted__/docs/1/" + inputSHA + "/" + storedSHA + ".pdf"
+	pages, _ := out["page_count"].(int)
+	if out["path"] != wantPath || out["sha256"] != storedSHA || out["source_sha256"] != inputSHA || out["source_path"] != "uploads/private/report.docx" || pages < 2 || !strings.HasPrefix(string(stored), "%PDF") {
+		t.Fatalf("outputs %v for stored %d bytes", out, len(stored))
+	}
+	var uploader int64
+	if err := app.DB.QueryRow(`SELECT user_id FROM _benmore_upload_owners WHERE path = ?`, strings.TrimPrefix(wantPath, "uploads/")).Scan(&uploader); err != nil || uploader != 1 {
+		t.Errorf("the run's user is not recorded as the output's uploader: %d %v", uploader, err)
+	}
+	// A repeat prints again: a new object under its own hash, the first untouched.
+	again, err := run("convert_to_pdf", "uploads/private/report.docx", own, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if againBytes, againSHA := read(again); againSHA != again["sha256"] || (againSHA != storedSHA) != (again["path"] != out["path"]) {
+		t.Errorf("a repeat must be stored under its own hash (%s vs %s, %d bytes)", again["path"], out["path"], len(againBytes))
+	}
+	if firstBytes, firstSHA := read(out); firstSHA != storedSHA || !bytes.Equal(firstBytes, stored) {
+		t.Error("the first output was changed by a repeat conversion")
+	}
+	// Identical bytes under another record are another object.
+	mustExec(t, app.DB, `INSERT INTO docs (id, user_id, file_url) VALUES (3, 1, '/uploads/private/report.docx')`)
+	other, err := run("convert_to_pdf", "uploads/private/report.docx", &FlowUploadRecord{Table: "docs", ID: "3"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := other["path"].(string); !strings.HasPrefix(p, "uploads/private/__converted__/docs/3/"+inputSHA+"/") || p == out["path"] {
+		t.Errorf("two records with identical bytes share an object: %v %v", other["path"], out["path"])
 	}
 }

@@ -145,6 +145,7 @@ func TestAppMCPEnvExcludedFromSourceCaptureAndFailedStage(t *testing.T) {
 }
 
 func TestGotmplEnvHelpersObserveLockedImmutablePublication(t *testing.T) {
+	t.Parallel()
 	app := &App{Dir: t.TempDir(), MCP: &AppMCPManifest{}, templateEnvSource: []byte("LEFT: a\nRIGHT: a\n")}
 	var wg sync.WaitGroup
 	start := make(chan struct{})

@@ -27,7 +27,7 @@ import (
 var crudWritePipeline = []string{
 	"requireAPIAuth", "requireAPIAuthForOp", "handleCreate", "handleUpdate", "handleRestore", "handleDelete", "handleSingletonUpdate",
 	"handleBatchCreate", "handleBatchUpdate", "handleBatchDelete", "handleStreamingIngest",
-	"executeCRUDTransaction", "txInsert", "txUpdate", "txUpdateMode", "txDelete", "validateTxMutation", "validateTxUpdate",
+	"executeCRUDTransaction", "txInsert", "txUpdateMode", "txDelete", "validateTxMutation", "validateTxUpdate",
 	"applyCanonicalUpdateTxContextMode", "handleTransition", "cascadeSoftDelete",
 	"txInsertWithPlan", "newInsertPlan", "txDeleteRow", "validateTxMutationRules", "protectedUpdateFields",
 	"cascadeSoftDeleteChildren", "transitionEffectsTx",
@@ -343,6 +343,7 @@ func packageCalls(t *testing.T, functions, files []string) (map[string]map[strin
 }
 
 func TestAppMCPCommandCRUDGuardParityInventory(t *testing.T) {
+	t.Parallel()
 	// Commands use the transaction-aware entry point; HTTP responses use its
 	// App wrapper. Assert both still reach the same per-row policy, so a
 	// helper rename cannot silently weaken the encryption parity inventory.

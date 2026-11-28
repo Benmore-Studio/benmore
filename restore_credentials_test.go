@@ -91,6 +91,7 @@ const (
 // keep their current credentials and identifiers, and a deleted account comes
 // back without any way in beyond its own password.
 func TestRestoreCarriesLiveCredentialsForward(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -120,8 +121,18 @@ func TestRestoreCarriesLiveCredentialsForward(t *testing.T) {
 	credExec(t, db, `INSERT INTO _benmore_oauth_clients (client_id, name, redirect_uris) VALUES ('kept-client', 'Kept', 'https://a.test/cb'), ('removed-client', 'Removed', 'https://b.test/cb')`)
 	credExec(t, db, `INSERT INTO notes (id, body) VALUES (1, 'snapshot data')`)
 	credExec(t, db, `INSERT INTO _benmore_signin_challenges(token_hash,user_id,purpose,email,otp_key,credential_binding,expires_at) VALUES('spent-step',1,'mfa-step','alice@x.test','','binding',9999999999)`)
+	// Web push: the snapshot holds an older signing key and a device.
+	if err := EnsureWebPushTables(db); err != nil {
+		t.Fatal(err)
+	}
+	credExec(t, db, `INSERT INTO _benmore_push_keys (id, private_key) VALUES (1, 'push-key-in-snapshot')`)
+	credExec(t, db, `INSERT INTO _benmore_push_subscriptions (user_id, session_key, endpoint, p256dh_key, auth_secret) VALUES (2, ?, 'https://fcm.googleapis.com/fcm/send/removed-since', 'k', 's')`, sessionStorageKey("bob-live"))
 	snapshot := filepath.Join(dir, "snapshot.db")
 	snapshotTo(t, db, snapshot)
+	// Since then the key was replaced, that device unsubscribed and another subscribed.
+	credExec(t, db, `UPDATE _benmore_push_keys SET private_key = 'push-key-live'`)
+	credExec(t, db, `DELETE FROM _benmore_push_subscriptions`)
+	credExec(t, db, `INSERT INTO _benmore_push_subscriptions (user_id, session_key, endpoint, p256dh_key, auth_secret) VALUES (2, ?, 'https://fcm.googleapis.com/fcm/send/subscribed-since', 'k', 's')`, sessionStorageKey("bob-live"))
 
 	// --- What happens after the snapshot.
 	credExec(t, db, `DELETE FROM _benmore_signin_challenges WHERE token_hash='spent-step'`)
@@ -227,6 +238,14 @@ func TestRestoreCarriesLiveCredentialsForward(t *testing.T) {
 	if n := credCount(t, got, `SELECT count(*) FROM _benmore_oauth_clients WHERE client_id = 'removed-client'`); n != 0 {
 		t.Fatal("a removed OAuth client came back")
 	}
+	// The browsers are subscribed to the live key, and the devices are the
+	// ones registered now: both stay as they are.
+	if key := credString(t, got, `SELECT private_key FROM _benmore_push_keys`); key != "push-key-live" {
+		t.Fatalf("web push key after restore = %q, want the live one", key)
+	}
+	if n, endpoint := credCount(t, got, `SELECT count(*) FROM _benmore_push_subscriptions`), credString(t, got, `SELECT endpoint FROM _benmore_push_subscriptions`); n != 1 || !strings.HasSuffix(endpoint, "/subscribed-since") {
+		t.Fatalf("web push devices after restore: %d, %q; want the one live device", n, endpoint)
+	}
 	if n := credCount(t, got, `SELECT count(*) FROM _benmore_login_attempts WHERE email = 'bob@x.test'`); n != 5 {
 		t.Fatalf("lockout state = %d attempts, want the live 5", n)
 	}
@@ -297,6 +316,7 @@ func TestRestoreCarriesLiveCredentialsForward(t *testing.T) {
 // An id that an earlier restore let the sequence hand out again belongs to
 // a different account: its credentials are not copied onto the snapshot's.
 func TestRestoreDoesNotMergeReusedAccountIDs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -326,6 +346,7 @@ func TestRestoreDoesNotMergeReusedAccountIDs(t *testing.T) {
 // When the live database cannot be read, nothing is known to be live, so
 // every restored session, token and grant is revoked.
 func TestRestoreRevokesEverythingWhenLiveIsUnreadable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	src := filepath.Join(dir, "source.db")
@@ -363,6 +384,7 @@ func TestRestoreRevokesEverythingWhenLiveIsUnreadable(t *testing.T) {
 // A carry-forward failure aborts the restore before installation: the live
 // database stays in place, unchanged.
 func TestRestoreCredentialFailureLeavesLiveDatabase(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	db := credentialFixtureDB(t, livePath)
@@ -405,6 +427,7 @@ func openRO(t *testing.T, path string) *sql.DB {
 // the damaged original is the live state, and when it cannot be read every
 // restored session and token is revoked.
 func TestAutoRecoveryDoesNotReviveCredentials(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePath := filepath.Join(dir, "data.db")
 	src := filepath.Join(dir, "source.db")

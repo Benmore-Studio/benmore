@@ -436,16 +436,6 @@ func requestPresignBroker(sockPath string, req presignReq, instance string) (*pr
 
 // ─── SigV4 query-string presign (PUT, single object) ─────────────────────────
 
-// presignS3PutURL builds a SigV4 query-string presigned PUT URL valid for
-// `expires`. It signs host + content-type (+ content-disposition when set) so
-// the stored object's type/disposition are pinned to what the broker
-// authorized; the payload is UNSIGNED-PAYLOAD (the bytes are not hashed into
-// the signature - object size is enforced upstream by the upload handler).
-// The caller MUST PUT with exactly the returned headers. AWS-native only.
-func presignS3PutURL(s3 *S3Storage, key, contentType, disposition, cacheControl string, expires time.Duration) (string, map[string]string, error) {
-	return presignS3PutURLSized(s3, key, contentType, disposition, cacheControl, -1, expires)
-}
-
 // presignS3PutURLSized is presignS3PutURL that also signs the exact length
 // of the body when size is not negative: content-length joins the signed
 // headers, so the store answers SignatureDoesNotMatch to a PUT of any other

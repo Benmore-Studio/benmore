@@ -6,6 +6,7 @@ package main
 // Auth routes and process-wide secret initialization remain in auth.go.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -283,9 +284,22 @@ func mainAuthorityTable(table string) (from, name string, ok bool) {
 // ResolveGroupID looks up the user's organization from the configured
 // membership table. v2.5.10: returns string (was int64) so UUID/slug/
 // opaque-ID tenant keys work natively. Empty string means "no group".
+//
+// A failed read answers "" too, which is right only where "" means "not
+// resolved yet": a sign-in stores it on the new session row and the
+// account's next request resolves the tenant (resolveRequestSession). A
+// caller that would act on "no group" as a decision uses
+// resolveGroupIDByEmail and its error.
 func ResolveGroupID(db *sql.DB, group *GroupConfig, email string) string {
+	gid, _ := resolveGroupIDByEmail(db, group, email)
+	return gid
+}
+
+// resolveGroupIDByEmail is ResolveGroupID with the reads' outcome: the error
+// is a read that could not decide (see groupMembershipLive).
+func resolveGroupIDByEmail(db rowQuerier, group *GroupConfig, email string) (string, error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" {
-		return ""
+		return "", nil
 	}
 	// A membership table keyed by user id (a user_field that isn't an email
 	// column: groupMemberValue, groups_bootstrap) names its members by
@@ -294,18 +308,25 @@ func ResolveGroupID(db *sql.DB, group *GroupConfig, email string) string {
 	// email is exactly this one; a case variant is another account.
 	if !emailKeyedColumn(group.UserField) && email != "" {
 		var id int64
-		if db.QueryRow("SELECT id FROM _benmore_users WHERE email = ?", email).Scan(&id) == nil {
-			if gid := resolveGroupIDFor(db, group, id, email); gid != "" {
-				return gid
+		switch err := db.QueryRow("SELECT id FROM _benmore_users WHERE email = ?", email).Scan(&id); {
+		case err == nil:
+			gid, err := resolveGroupIDChecked(db, group, id, email)
+			if err != nil {
+				return "", err
 			}
+			if gid != "" {
+				return gid, nil
+			}
+		case !errors.Is(err, sql.ErrNoRows):
+			return "", err
 		}
 	}
 	// By address: an email-keyed table, and a column that holds addresses
 	// under another name (which has always resolved this way).
 	if !membershipAddressMatch(group, email) {
-		return ""
+		return "", nil
 	}
-	return resolveGroupIDFor(db, group, email, email)
+	return resolveGroupIDChecked(db, group, email, email)
 }
 
 // membershipAddressMatch reports whether the membership column may be
@@ -320,18 +341,32 @@ func membershipAddressMatch(group *GroupConfig, email string) bool {
 // resolveGroupIDFor is ResolveGroupID for a known member value: the verified
 // email for an email-keyed membership table, the user id for an id-keyed one
 // (groupMemberValue). email is the account's address, used only for the
-// verified-address check of an email-keyed row.
+// verified-address check of an email-keyed row. Like ResolveGroupID it
+// answers "" for a failed read; resolveGroupIDChecked reports it.
 func resolveGroupIDFor(db *sql.DB, group *GroupConfig, member any, email string) string {
+	gid, _ := resolveGroupIDChecked(db, group, member, email)
+	return gid
+}
+
+// resolveGroupIDChecked resolves the tenant of a known member value. ("",
+// nil) means the reads completed and no live row places the member in a
+// tenant; an error means they could not decide.
+func resolveGroupIDChecked(db rowQuerier, group *GroupConfig, member any, email string) (string, error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" {
-		return ""
+		return "", nil
 	}
 	var groupID sql.NullString
 	// Only a live row (not soft-deleted, active per groups.active_field)
-	// places the user in a tenant.
+	// places the user in a tenant. A column check that failed is not "no
+	// such column" (groupMembershipLive).
+	hasCol, metadataErr := dbColumnCheckerWith(db, group.Table, "")
+	conds := membershipLiveConds(group, group.Table, "", hasCol)
+	if err := metadataErr(); err != nil {
+		return "", err
+	}
 	key := quoteColumn(group.Table, group.Key)
 	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = ? AND %s IS NOT NULL%s",
-		key, quoteIdent(group.Table), quoteColumn(group.Table, group.UserField), key,
-		membershipLiveConds(group, group.Table, "", dbColumnChecker(db, group.Table)))
+		key, quoteIdent(group.Table), quoteColumn(group.Table, group.UserField), key, conds)
 	args := []any{member}
 	if _, byAddress := member.(string); byAddress || emailKeyedColumn(group.UserField) {
 		// A membership row addressed to an email is an invitation to that
@@ -343,24 +378,27 @@ func resolveGroupIDFor(db *sql.DB, group *GroupConfig, member any, email string)
 	// ORDER BY rowid: a user with several live memberships always lands
 	// in the same (oldest) tenant, not whichever row the planner meets first.
 	err := db.QueryRow(query+" ORDER BY rowid LIMIT 1", args...).Scan(&groupID)
-	if err != nil && err != sql.ErrNoRows && !tableHasRowID(db, group.Table) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !tableHasRowID(db, group.Table) {
 		// A view or WITHOUT ROWID membership table has no rowid: order by
 		// the tenant key (still deterministic) instead of resolving every
 		// member to no tenant.
 		err = db.QueryRow(query+" ORDER BY "+key+" LIMIT 1", args...).Scan(&groupID)
 	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	if !groupID.Valid {
-		return ""
+		return "", nil
 	}
-	return groupID.String
+	return groupID.String, nil
 }
 
 // tableHasRowID reports false only for a table SQLite positively lists as a
 // view or a WITHOUT ROWID table; any lookup failure counts as having a rowid.
-func tableHasRowID(db *sql.DB, table string) bool {
+func tableHasRowID(db rowQuerier, table string) bool {
 	var kind string
 	var withoutRowID int
 	if err := db.QueryRow("SELECT type, wr FROM pragma_table_list WHERE name = ? COLLATE NOCASE LIMIT 1", table).Scan(&kind, &withoutRowID); err != nil {
@@ -534,11 +572,20 @@ func createDelegatedSession(db *sql.DB, userID int64, email string, groupID stri
 // Bearer). The returned Session's ID is the stored key. A row still stored
 // under its raw id is found too, and rekeyed to the hashed form.
 func GetSessionFromDB(db *sql.DB, token string) *Session {
+	return GetSessionFromDBContext(context.Background(), db, token)
+}
+
+// GetSessionFromDBContext is GetSessionFromDB under ctx: a request's lookup
+// stops when the request does, and answers no session (auth_session_ctx.go).
+func GetSessionFromDBContext(ctx context.Context, db *sql.DB, token string) *Session {
 	key, ok := presentedSessionKey(token)
 	if !ok {
 		return nil
 	}
-	s := loadStoredSession(db, key, token)
+	s := loadStoredSessionWith(newCtxQuerier(ctx, db), false, key, token)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if s != nil && s.ID != key {
 		s.ID = rekeyLegacySession(db, s.ID, key)
 	}
@@ -903,7 +950,7 @@ func presentedRequestSession(app *App, r *http.Request) *Session {
 			if userAPITokenSwitchedOff(app, token) {
 				return nil
 			}
-			return GetSessionFromAPIToken(app.DB, token)
+			return GetSessionFromAPITokenContext(r.Context(), app.DB, token)
 		}
 		// Unprefixed → session ID (direct lookup)
 		return getAppSession(app, r, token)
@@ -921,25 +968,20 @@ func resolveRequestSession(app *App, r *http.Request) *Session {
 		return s
 	}
 	session := presentedRequestSession(app, r)
+	if r.Context().Err() != nil {
+		return sessionLookupEnded(r)
+	}
 	if session == nil {
 		return nil
 	}
-	if tokenExchangeSessionSwitchedOff(app, session) {
+	// The reads below run under the request's context too, and a read cut
+	// short by it must not leave a session with less (or a stale) tenant or
+	// role: one whose request ended answers nobody (auth_session_ctx.go).
+	db := newCtxQuerier(r.Context(), app.DB)
+	switch sessionAppGate(app, session) {
+	case sessionGateRefused:
 		return nil
-	}
-
-	// Deactivation is already checked in GetSessionFromDB (returns nil if deactivated).
-	// Check verified enforcement here since it depends on app config. The
-	// sign-in paths issue no session to such an account, and a 401 for a
-	// credential refused here names the reason
-	// (presentedCredentialAwaitsVerification, email_verify_gate.go).
-	if requireVerifiedEmail(app) && !session.Verified {
-		return nil // unverified users blocked when require_verified is set
-	}
-
-	// auth.require_mfa_for_roles binds every credential the account holds,
-	// not only the sign-in that issues one (mfa_enrollment_gate.go).
-	if mfaEnrollmentWithheld(app, session) {
+	case sessionGateMFAEnrollment:
 		session.mfaEnrollmentPending = true
 		return session
 	}
@@ -950,13 +992,22 @@ func resolveRequestSession(app *App, r *http.Request) *Session {
 	// next request instead of keeping it for the session's lifetime. The
 	// lazy resolution below then picks another live membership, if any.
 	// Admins keep the tenant they switched into.
-	if session.HasGroup() && app.Group != nil && app.Group.Table != "" && app.Group.UserField != "" &&
-		!session.IsAdmin() && !groupMembershipLive(app.DB, app.Group, session, session.GroupID) {
-		session.GroupID = ""
-		if !strings.HasPrefix(session.ID, "apitoken:") {
-			app.DB.Exec("UPDATE _benmore_sessions SET group_id = '' WHERE id = ?", session.ID)
+	//
+	// "Not a member" is only ever a read that completed and found no row.
+	// A read that failed (the request ended, the database was busy or
+	// closing, any error) decides nothing: the request gets no session and
+	// the row is left alone (sessionTenantUndecided). Taking a failed read
+	// for a removal cleared the tenant of a member of several tenants and
+	// let the resolution below move the session to their oldest one.
+	stored := session.GroupID
+	if session.HasGroup() && app.Group != nil && app.Group.Table != "" && app.Group.UserField != "" && !session.IsAdmin() {
+		live, err := groupMembershipLive(db, app.Group, session, session.GroupID)
+		if err != nil {
+			return sessionTenantUndecided(r, err)
 		}
-		session.Roles = LoadSessionRoles(app.DB, session.UserID, session.Role, session.EffectiveGroupID())
+		if !live {
+			session.GroupID = ""
+		}
 	}
 
 	// Lazy-resolve org_id: if session has no org but app has org config,
@@ -966,37 +1017,172 @@ func resolveRequestSession(app *App, r *http.Request) *Session {
 	// above applies: ResolveGroupID asks whether SOME account with the email
 	// is verified, which a case-variant duplicate account also satisfies.
 	if !session.HasGroup() && app.Group != nil && sessionMayHoldGroupMembership(app.Group, session) {
-		// An id-keyed membership table matches this session's own user id;
-		// otherwise (and for a column that holds addresses under another
-		// name) the account's email, as before.
-		resolved := ""
-		if !emailKeyedColumn(app.Group.UserField) {
-			resolved = resolveGroupIDFor(app.DB, app.Group, session.UserID, session.Email)
-		}
-		// The address comparison needs this session's own account to have
-		// proven the address (sessionGrantEmail), as for an email column.
-		if resolved == "" && membershipAddressMatch(app.Group, session.Email) && sessionGrantEmail(session) != "" {
-			resolved = resolveGroupIDFor(app.DB, app.Group, session.Email, session.Email)
+		resolved, err := resolveSessionTenant(db, app.Group, session)
+		if err != nil {
+			return sessionTenantUndecided(r, err)
 		}
 		if resolved != "" {
 			session.GroupID = resolved
-			// Only persist for real sessions, not API tokens
-			if !strings.HasPrefix(session.ID, "apitoken:") {
-				app.DB.Exec("UPDATE _benmore_sessions SET group_id = ? WHERE id = ?", resolved, session.ID)
-			}
-			// CRITICAL (v2.7.59+): re-load session.Roles now that the
-			// effective group is known. The first load (in
-			// GetSessionFromDB) ran with effectiveGroupID="" and only
-			// picked up globally-scoped grants - group-scoped grants
-			// for this user's newly-resolved group would be missed
-			// for the rest of the request, breaking the tenant-aware
-			// RBAC semantic. Re-running with the resolved group now
-			// includes them.
-			session.Roles = LoadSessionRoles(app.DB, session.UserID, session.Role, session.EffectiveGroupID())
 		}
+	}
+	if session.GroupID != stored {
+		// The row is written once, with the outcome of reads that all
+		// succeeded, under the request's context (database/sql starts
+		// nothing for a context that is done) and only over the value this
+		// request read: a tenant switch or bootstrap committed in the
+		// meantime is not overwritten by a resolution that predates it.
+		// Only real sessions persist it, not API tokens.
+		if r.Context().Err() != nil {
+			return sessionLookupEnded(r)
+		}
+		if !strings.HasPrefix(session.ID, "apitoken:") {
+			// group_id has INTEGER affinity (legacy numeric tenants): compared
+			// against the column itself, the value read back converts the
+			// way the stored one did.
+			db.Exec("UPDATE _benmore_sessions SET group_id = ? WHERE id = ? AND (group_id = ? OR (group_id IS NULL AND ? = ''))",
+				session.GroupID, session.ID, stored, stored)
+		}
+		// CRITICAL (v2.7.59+): re-load session.Roles now that the
+		// effective group changed. The first load (in GetSessionFromDB)
+		// ran with the stored group and picked up only that group's
+		// grants (or, with none, only globally-scoped ones) - grants for
+		// the newly-resolved group would be missed for the rest of the
+		// request, breaking the tenant-aware RBAC semantic.
+		session.Roles, _ = loadSessionRolesWith(db, session.UserID, session.Role, session.EffectiveGroupID())
+	}
+	if r.Context().Err() != nil {
+		return sessionLookupEnded(r)
 	}
 
 	return applySessionRoleScopes(app, session)
+}
+
+// sessionGate is what the app's own configuration says about a session the
+// store accepted.
+type sessionGate int
+
+const (
+	sessionGateOpen          sessionGate = iota
+	sessionGateRefused                   // the credential authenticates nothing
+	sessionGateMFAEnrollment             // held until the account enrolls a factor; getSession refuses it
+)
+
+// sessionAppGate applies the gates that depend on app.yaml to a session the
+// store already accepted (unexpired, account active, no password change
+// pending: loadStoredSessionChecked). EVERY such reason to refuse a
+// credential belongs here and nowhere else: resolveRequestSession asks it for
+// each request, and storedSessionStateOf asks it for a stored session
+// without a request (push delivery), so the two cannot come to differ.
+func sessionAppGate(app *App, session *Session) sessionGate {
+	// A token-exchange session while auth.api_tokens is off.
+	if tokenExchangeSessionSwitchedOff(app, session) {
+		return sessionGateRefused
+	}
+	// Deactivation is already checked in GetSessionFromDB (returns nil if deactivated).
+	// Check verified enforcement here since it depends on app config. The
+	// sign-in paths issue no session to such an account, and a 401 for a
+	// credential refused here names the reason
+	// (presentedCredentialAwaitsVerification, email_verify_gate.go).
+	if requireVerifiedEmail(app) && !session.Verified {
+		return sessionGateRefused // unverified users blocked when require_verified is set
+	}
+	// auth.require_mfa_for_roles binds every credential the account holds,
+	// not only the sign-in that issues one (mfa_enrollment_gate.go).
+	if mfaEnrollmentWithheld(app, session) {
+		return sessionGateMFAEnrollment
+	}
+	return sessionGateOpen
+}
+
+// storedSessionState is what getSession would make of a stored session if
+// its credential were presented right now.
+type storedSessionState int
+
+const (
+	// storedSessionRefused: the credential authenticates nothing (the zero
+	// value, so anything undecided is refused).
+	storedSessionRefused storedSessionState = iota
+	// storedSessionIdle: refused for one reason only, auth.idle_timeout.
+	// Every other check passes: the row is unexpired, the account is active
+	// and not held for a password change, and the app's gates (verified
+	// address, MFA enrolment, token exchange) are open.
+	storedSessionIdle
+	// storedSessionLive: accepted.
+	storedSessionLive
+)
+
+// storedSessionStateOf reports what getSession would answer for the
+// credential behind the stored session row storedID. It is for code that
+// acts for a session with no request of its holder at hand (push delivery
+// sends an account's notifications to the device a session bound). Never
+// pass a value a client supplied: a stored id is not a credential.
+//
+// It runs the checks a request runs, through the same functions, and none of
+// their side effects: the stored-session load (expiry, deactivation, a
+// pending password change, a support session's admin), the app's gates
+// (sessionAppGate) and the idle timeout (sessionIdleVerdict: read only, so
+// asking is not activity and an idle row is left for its holder's next
+// request to end). A read that fails counts as refused. The dashboard app,
+// while the platform router owns its sign-in, takes no identity from its own
+// session rows at all.
+//
+// A session whose only fault is the idle timeout is told apart
+// (storedSessionIdle) for as long as it has been idle no longer than
+// idleGrace; past that, and with idleGrace 0, it is refused like any other.
+func storedSessionStateOf(app *App, storedID string, idleGrace time.Duration) storedSessionState {
+	if app == nil || app.DB == nil || storedID == "" || dashboardUsesRouterIdentity(app) {
+		return storedSessionRefused
+	}
+	session := getSessionByStoredID(app.DB, storedID)
+	if session == nil || sessionAppGate(app, session) != sessionGateOpen {
+		return storedSessionRefused
+	}
+	now := time.Now().Unix()
+	switch verdict, last := sessionIdleVerdict(app, app.DB, session, now); verdict {
+	case idleNotSubject, idleActive:
+		return storedSessionLive
+	case idleEnded:
+		if idleGrace > 0 && now-last <= int64(idleGrace/time.Second) {
+			return storedSessionIdle
+		}
+	}
+	return storedSessionRefused
+}
+
+// resolveSessionTenant is the lazy resolution of a session that holds no
+// tenant: the oldest live membership of the session's own account. ("", nil)
+// means the account is in no tenant. The error is a read that could not
+// decide; the caller answers no session and writes nothing.
+//
+// A membership table or column the schema does not have is an answer, not a
+// failed read (membershipSchemaAbsent): nothing is written for it either,
+// and the app keeps serving without tenants as it did.
+func resolveSessionTenant(db rowQuerier, group *GroupConfig, session *Session) (string, error) {
+	// An id-keyed membership table matches this session's own user id;
+	// otherwise (and for a column that holds addresses under another
+	// name) the account's email, as before.
+	if !emailKeyedColumn(group.UserField) {
+		resolved, err := resolveGroupIDChecked(db, group, session.UserID, session.Email)
+		if err != nil {
+			if membershipSchemaAbsent(err) {
+				return "", nil
+			}
+			return "", err
+		}
+		if resolved != "" {
+			return resolved, nil
+		}
+	}
+	// The address comparison needs this session's own account to have
+	// proven the address (sessionGrantEmail), as for an email column.
+	if membershipAddressMatch(group, session.Email) && sessionGrantEmail(session) != "" {
+		resolved, err := resolveGroupIDChecked(db, group, session.Email, session.Email)
+		if err != nil && !membershipSchemaAbsent(err) {
+			return "", err
+		}
+		return resolved, nil
+	}
+	return "", nil
 }
 
 // sessionMayHoldGroupMembership reports whether session can hold a groups:

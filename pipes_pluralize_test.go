@@ -11,6 +11,7 @@ import (
 // now outputs the word: the argument is the singular (plural adds "s"), or
 // "singular,plural" for irregular words; with no argument it is the suffix.
 func TestPluralizePipeOutputsTheWord(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		value any
 		pipe  string
@@ -46,6 +47,7 @@ func TestPluralizePipeOutputsTheWord(t *testing.T) {
 // cents is dollars to whole cents for a payment API, not a formatter; its
 // behaviour is unchanged. currency formats a dollar amount.
 func TestCentsAndCurrencyPipesAsDocumented(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		value any
 		pipe  string

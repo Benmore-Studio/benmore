@@ -8,6 +8,7 @@ import (
 )
 
 func TestPerTableCacheInvalidation(t *testing.T) {
+	t.Parallel()
 	// Seed two entries for different tables
 	queryCacheSet("contacts_q1", []map[string]any{{"id": 1, "name": "Alice"}}, 5*time.Minute, "contacts")
 	queryCacheSet("deals_q1", []map[string]any{{"id": 1, "title": "Big Deal"}}, 5*time.Minute, "deals")
@@ -38,6 +39,7 @@ func TestPerTableCacheInvalidation(t *testing.T) {
 }
 
 func TestCacheInvalidationDoesNotAffectOtherTables(t *testing.T) {
+	t.Parallel()
 	// Seed entries for 3 tables
 	queryCacheSet("a_q1", []map[string]any{{"x": 1}}, 5*time.Minute, "table_a")
 	queryCacheSet("b_q1", []map[string]any{{"x": 2}}, 5*time.Minute, "table_b")

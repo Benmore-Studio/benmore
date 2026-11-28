@@ -307,16 +307,6 @@ func appFaviconLink(app *App) string {
 // appStaticFaviconSVG is the icon the scaffold ships.
 const appStaticFaviconSVG = "static/favicon.svg"
 
-// loadNamedLayout reads a layout file from the app's layouts/ directory.
-func loadNamedLayout(app *App, name string) string {
-	path := fmt.Sprintf("layouts/%s.html", name)
-	data, err := app.readSourceFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
 // wrapHTMLShell wraps content in the HTML head/body shell (Tailwind, theme, fonts, scripts)
 // without the sidebar nav. Used by named layouts and layout="none".
 func wrapHTMLShell(content, title string, app *App, session *Session, page *Page, themeName, themeMode, brand, customFont, customCSS string) string {

@@ -145,6 +145,7 @@ func TestAppMCPCommandForeignKeyScanAdmissionIsExact(t *testing.T) {
 // multi-write INSERT into a referenced table, and reads only the child's key
 // column. If SQLite ever reads more, this fails before the admission widens.
 func TestSQLiteForeignKeyChildScanReadsOnlyKeyColumns(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/fk.db?_foreign_keys=on")
 	if err != nil {
 		t.Fatal(err)

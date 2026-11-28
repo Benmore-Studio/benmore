@@ -17,6 +17,7 @@ import (
 const publicIPBaseURL = "https://93.184.216.34/v1"
 
 func TestAppMCPFlowInputContract(t *testing.T) {
+	t.Parallel()
 	flow := &Flow{Name: "lookup", Trigger: FlowTrigger{Type: "http", Method: "GET", Path: "/api/lookup/:id", Inputs: map[string]FlowInput{
 		"q":     {Type: "text", Required: true},
 		"limit": {Type: "number"},
@@ -91,6 +92,7 @@ func TestAppMCPFlowInputContractIsEnforcedByCheckAndLoad(t *testing.T) {
 }
 
 func TestAppMCPOutputProjectionMustExistInOutputSchema(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(appMCPManifestFixture(), "include: [id]", "include: [id, ghost]", 1)
 	if _, err := parseAppMCPManifest([]byte(source)); err == nil || !strings.Contains(err.Error(), "absent from its output schema") {
 		t.Fatalf("projection of an undeclared output field accepted: %v", err)
@@ -115,6 +117,7 @@ func componentManifest(resource string) string {
 }
 
 func TestAppMCPComponentDeclarationIsStrict(t *testing.T) {
+	t.Parallel()
 	manifest, err := parseAppMCPManifest([]byte(componentManifest(componentResourceFixture)))
 	if err != nil || manifest.Resources[0].Entrypoint != "static/widgets/card.tsx" || manifest.Resources[0].SchemaVersion != 1 {
 		t.Fatalf("valid component declaration: %+v %v", manifest, err)
@@ -199,6 +202,7 @@ func mustParseManifest(t *testing.T, source string) *AppMCPManifest {
 // New declarations enter the contract digest, so editing one invalidates every
 // pending intent; manifests that do not use them keep their reviewed digest.
 func TestAppMCPNewDeclarationsEnterContractDigest(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	digest := func(manifest *AppMCPManifest) string {
 		contract, _, err := appMCPDigests(dir, manifest)
@@ -270,6 +274,7 @@ paths:
 // The gate is open in this runtime; a runtime that closes it still refuses
 // every external declaration through the gated parser.
 func TestAppMCPExternalDeclarationsAreRefusedWhileGateIsClosed(t *testing.T) {
+	t.Parallel()
 	if _, err := parseAppMCPManifestGated([]byte(externalManifestFixture), false); err == nil || !strings.Contains(err.Error(), "external connections are not enabled in this runtime") {
 		t.Fatalf("external manifest loaded while the gate is closed: %v", err)
 	}
@@ -281,6 +286,7 @@ func TestAppMCPExternalDeclarationsAreRefusedWhileGateIsClosed(t *testing.T) {
 }
 
 func TestAppMCPExternalGrammarIsValidated(t *testing.T) {
+	t.Parallel()
 	manifest, err := parseAppMCPManifestGated([]byte(externalManifestFixture), true)
 	if err != nil || len(manifest.Connections) != 1 || manifest.Tools[0].Handler.OperationID != "getRate" {
 		t.Fatalf("valid external grammar: %+v %v", manifest, err)
@@ -331,6 +337,7 @@ func TestAppMCPExternalGrammarIsValidated(t *testing.T) {
 }
 
 func TestAppMCPExternalOperationMustExistInPinnedOpenAPI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	manifest, err := parseAppMCPManifestGated([]byte(externalManifestFixture), true)
 	if err != nil {
@@ -350,6 +357,7 @@ func TestAppMCPExternalOperationMustExistInPinnedOpenAPI(t *testing.T) {
 }
 
 func TestAppMCPExternalDeclarationsEnterDigests(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "openapi/rates.yaml", ratesOpenAPI)
 	digests := func(source string) (string, string) {

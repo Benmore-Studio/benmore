@@ -359,6 +359,7 @@ func TestOAuthSignInFailsWhenVerificationNotStored(t *testing.T) {
 
 // markEmailVerified said nothing when its UPDATE failed or matched no row.
 func TestMarkEmailVerifiedReportsWhatWasStored(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "person@corp.example", "Owner!Pass11", 0)
 	verified := func() int {
@@ -407,6 +408,7 @@ func TestMarkEmailVerifiedReportsWhatWasStored(t *testing.T) {
 // table is not an error; a failed write on one that has it is, and it must
 // not undo or fail the verification it follows.
 func TestInviteActivationFailureIsReportedNotSilent(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "invited@corp.example", "Owner!Pass11", 1)
 	active := func() int {
@@ -459,6 +461,7 @@ func TestInviteActivationFailureIsReportedNotSilent(t *testing.T) {
 // The OIDC nonce check in the OAuth callback compares in constant time now;
 // what it accepts and refuses is unchanged.
 func TestOAuthIDTokenNonceMismatch(t *testing.T) {
+	t.Parallel()
 	idToken := func(claims string) string {
 		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
 	}

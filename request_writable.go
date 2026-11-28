@@ -89,23 +89,6 @@ func (w requestWritable) tenantKeyColumn(col Column) bool {
 	return identIs(col.Name, w.tenantKey)
 }
 
-// customFieldTableColumns returns the columns of table that were added at
-// run time through POST /api/_schema/<table>/fields (customFieldColumns reads
-// the tracking table). They exist in the database only (app.Tables is the
-// schema source), are written by create and PATCH like any other column, and
-// so belong in the request schemas. Without a database, or with no custom
-// fields, it returns nil.
-func customFieldTableColumns(app *App, table Table) []Column {
-	if app == nil || app.DB == nil {
-		return nil
-	}
-	tracked, err := customFieldColumns(app.DB)
-	if err != nil {
-		return nil
-	}
-	return customFieldTableColumnsFrom(app, table, tracked)
-}
-
 // customFieldTableColumnsFrom is customFieldTableColumns over a
 // customFieldColumns map the caller read once (the OpenAPI document reads it
 // once for every table instead of twice per table).

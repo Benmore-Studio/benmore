@@ -126,6 +126,7 @@ func TestFrontmatterRoleIsEnforced(t *testing.T) {
 
 // The dev-mode re-read must keep frontmatter gates too.
 func TestSetPageAttrsFromSourceKeepsFrontmatterGates(t *testing.T) {
+	t.Parallel()
 	p := &Page{}
 	setPageAttrsFromSource(p, "---\nauth: required\nrole: editor\nrequire: plan:pro\nscope: owner\n---\n<p>x</p>")
 	if p.Auth != "required" || p.Role != "editor" || p.Require != "plan:pro" || p.Scope != "owner" {

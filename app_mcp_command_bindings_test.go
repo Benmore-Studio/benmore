@@ -9,6 +9,7 @@ import (
 )
 
 func TestAppMCPCommandBindingDeclarationAcceptsOptionalScalarsOnly(t *testing.T) {
+	t.Parallel()
 	closed := commandBoolPtr(false)
 	input := &AppMCPSchema{Type: "object", AdditionalProperties: closed, Required: []string{"id"}, Properties: map[string]*AppMCPSchema{
 		"id":      {Type: "integer"},
@@ -57,6 +58,7 @@ func TestAppMCPCommandBindingDeclarationAcceptsOptionalScalarsOnly(t *testing.T)
 }
 
 func TestAppMCPCommandBindScalarShapes(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[any]any{true: int64(1), false: int64(0), int64(7): int64(7), "s": "s", 2.5: 2.5} {
 		got, err := appMCPCommandBindScalar(in)
 		if err != nil || got != want {

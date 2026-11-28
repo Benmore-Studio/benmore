@@ -400,6 +400,10 @@ func executeStep(ctx *FlowContext, step *FlowStep) error {
 		err = execStepExtractText(ctx, step)
 	case "render_pdf_signatures":
 		err = execStepRenderPDFSignatures(ctx, step)
+	case "convert_to_pdf":
+		err = execStepConvertToPDF(ctx, step)
+	case "export_docx":
+		err = execStepExportDOCX(ctx, step)
 	case "purge_current_user":
 		err = execStepPurgeCurrentUser(ctx, step)
 	case "transcribe":

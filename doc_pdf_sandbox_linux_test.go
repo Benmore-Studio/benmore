@@ -81,14 +81,14 @@ func TestAppMCPPDFWorkerCannotReadOrWriteAppDirectory(t *testing.T) {
 		t.Fatalf("parser read the app directory: out=%q stderr=%q err=%v", out, stderr, err)
 	}
 	stolen := filepath.Join(appDir, "stolen")
-	_, _, _ = appMCPPDFRun(ctx, appMCPPDFRenderPath, appMCPPDFRenderArgs(input, stolen, 1), tempBytes, 1, run)
+	_, _, _ = appMCPPDFRun(ctx, appMCPPDFRenderPath, appMCPPDFRenderArgs(input, stolen, 1, appMCPPDFRenderSide([2]float64{})), tempBytes, 1, run)
 	if _, err := os.Lstat(stolen + ".png"); !os.IsNotExist(err) {
 		t.Fatalf("parser wrote into the app directory: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(run, "page.png")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected run-directory output: %v", err)
 	}
-	if _, _, err := appMCPPDFRun(ctx, appMCPPDFRenderPath, appMCPPDFRenderArgs(input, filepath.Join(run, "page"), 1), tempBytes, 1, run); err != nil {
+	if _, _, err := appMCPPDFRun(ctx, appMCPPDFRenderPath, appMCPPDFRenderArgs(input, filepath.Join(run, "page"), 1, appMCPPDFRenderSide([2]float64{})), tempBytes, 1, run); err != nil {
 		t.Fatalf("parser could not write its own run directory: %v", err)
 	}
 }

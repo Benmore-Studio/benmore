@@ -172,6 +172,7 @@ func TestRunCompleteCheck_CrossFileWarning(t *testing.T) {
 }
 
 func TestRunCompleteCheck_FormatReport(t *testing.T) {
+	t.Parallel()
 	// FormatReport is the CLI-facing renderer. Verify both clean and
 	// dirty paths produce sensible strings.
 	clean := FormatReport(CheckReport{})
@@ -188,6 +189,7 @@ func TestRunCompleteCheck_FormatReport(t *testing.T) {
 }
 
 func TestAgentDocs_LegacyTopicsRedirectToBuild(t *testing.T) {
+	t.Parallel()
 	// We collapsed 17 topics into one. Calling help with any of the
 	// legacy names must still return the `build` body - back-compat
 	// for older client code or callers who remember the old names.
@@ -215,6 +217,7 @@ func TestAgentDocs_LegacyTopicsRedirectToBuild(t *testing.T) {
 }
 
 func TestAgentDocs_TopicsList(t *testing.T) {
+	t.Parallel()
 	// The public framework export ships build and harness; the private monorepo also
 	// carries the cloud-only `deploy` guide. A new topic is a deliberate act.
 	topics := AgentDocsTopics()

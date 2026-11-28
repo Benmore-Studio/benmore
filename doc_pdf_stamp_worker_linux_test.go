@@ -28,7 +28,7 @@ func TestAppMCPPDFStampRunsConfinedChildAndHashesExactOutput(t *testing.T) {
 	sourceBefore := append([]byte(nil), source...)
 	image := stampFixturePNG(t, 20, 10)
 	placements := []pdfStampPlacement{{Page: 2, Rect: pdfStampRect{X: .25, Y: .2, Width: .5, Height: .5}, Signature: image}}
-	got, err := appMCPPDFStamp(context.Background(), appDir, source, placements)
+	got, err := appMCPPDFStamp(context.Background(), appDir, source, placements, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAppMCPPDFStampChildHonorsDeadline(t *testing.T) {
 	for i := range placements {
 		placements[i] = pdfStampPlacement{Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: image}
 	}
-	frame, err := encodePDFStampWorkerRequest(stampFixturePDF(), placements)
+	frame, err := encodePDFStampWorkerRequest(stampFixturePDF(), placements, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestAppMCPPDFStampChildHonorsDeadline(t *testing.T) {
 
 func TestAppMCPPDFStampRejectsUnboundedRequestBeforeChild(t *testing.T) {
 	appDir := requireAppMCPPDFSandbox(t)
-	_, err := appMCPPDFStamp(context.Background(), appDir, make([]byte, pdfStampMaxInputBytes+1), []pdfStampPlacement{{Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1)}})
+	_, err := appMCPPDFStamp(context.Background(), appDir, make([]byte, pdfStampMaxInputBytes+1), []pdfStampPlacement{{Page: 1, Rect: pdfStampRect{X: .1, Y: .1, Width: .2, Height: .2}, Signature: stampFixturePNG(t, 2, 1)}}, false)
 	if err == nil {
 		t.Fatal("oversized request reached PDF stamp worker")
 	}

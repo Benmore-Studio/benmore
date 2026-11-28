@@ -5,6 +5,7 @@ package main
 import "testing"
 
 func TestParseCLIPortState(t *testing.T) {
+	t.Parallel()
 	good := "0123456789abcdef0123456789abcdef"
 	cases := []struct {
 		in          string

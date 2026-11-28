@@ -41,25 +41,27 @@ import (
 // existed, nil values rendered as `"<nil>"` (Go's fmt default) and
 // landed in DB columns as the literal three-character string.
 func resolveSQLParamValue(rawExpr string, ctx *FlowContext) (string, bool) {
-	rendered := interpolateCtx(rawExpr, ctx)
 	// Fast path: pure scalar (no leftover template, value already
 	// rendered to a primitive string representation). Most params hit
 	// this - IDs, status filters, counts.
 	trimmed := strings.TrimSpace(rawExpr)
 	if !strings.HasPrefix(trimmed, "{{") || !strings.HasSuffix(trimmed, "}}") ||
 		strings.Count(trimmed, "{{") != 1 || strings.Count(trimmed, "}}") != 1 {
-		return rendered, false
+		return interpolateCtx(rawExpr, ctx), false
 	}
 	// Single-placeholder form: resolve the native value so booleans,
 	// nil and slices/maps bind by type rather than as rendered text.
 	// The run's cached lookup table (flatDataForCtx), not a fresh
 	// flattenData per param: inside a for_each that re-flattened all of
-	// ctx.Data for every param of every iteration.
+	// ctx.Data for every param of every iteration. The text form is
+	// rendered only when it is what binds: printing a whole step result
+	// (fmt over every row and column) only to throw it away for its JSON
+	// was a tenth of a large app's CPU under load.
 	inner := strings.TrimSpace(trimmed[2 : len(trimmed)-2])
 	v, ok := resolveSQLBindExpr(inner, flatDataForCtx(ctx))
 	if !ok {
-		// interpolateCtx above already noted the unresolved ref.
-		return rendered, false
+		// interpolateCtx notes the unresolved ref for the step dispatcher.
+		return interpolateCtx(rawExpr, ctx), false
 	}
 	switch value := v.(type) {
 	case nil:
@@ -74,7 +76,7 @@ func resolveSQLParamValue(rawExpr string, ctx *FlowContext) (string, bool) {
 			return string(b), false
 		}
 	}
-	return rendered, false
+	return interpolateCtx(rawExpr, ctx), false
 }
 
 // resolveSQLBindExpr resolves the text of one whole-value `{{ }}` SQL bind
@@ -918,15 +920,6 @@ func flowDynamicGuardRequestRefs(step *FlowStep, ctx *FlowContext) error {
 		}
 	}
 	return nil
-}
-
-// flowSQLReferencesKey reports whether a sql_dynamic template references
-// `key` either as a `:key` placeholder (substituted as text by
-// interpolateCtx) or inside a `{{ ... }}` expression (dotted, indexed,
-// piped and `||`-fallback forms). Match boundaries are checked so `:user`
-// doesn't spuriously match `:user_id`.
-func flowSQLReferencesKey(sql, key string) bool {
-	return flowTemplateRefsKey(sql, key)
 }
 
 // flowIsIdentChar reports whether b can appear inside a `:param` name

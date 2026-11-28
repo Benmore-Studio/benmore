@@ -14,6 +14,7 @@ func rawQueryPage(sql string) *Page {
 // Every occurrence of a template value in raw <query sql> is bound, whether
 // it sits inside a string literal or not, and however often it appears.
 func TestRawQueryBindsEveryTemplateValue(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'row-one'), (2, 'row-two')`)
 	cases := []struct {
@@ -47,6 +48,7 @@ func TestRawQueryBindsEveryTemplateValue(t *testing.T) {
 // :current_user and {{vars}} bind in statement order: a value placed after
 // :current_user can't land in the user_id comparison.
 func TestRawQueryCurrentUserBindsInOrder(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	crudScopeMustExec(t, app.DB, `INSERT INTO notes (id, user_id, title) VALUES (1, 1, 'alice-1'), (2, 2, 'bob-2')`)
 	page := rawQueryPage(`SELECT title FROM notes WHERE user_id = :current_user AND id >= {{param_min}}`)

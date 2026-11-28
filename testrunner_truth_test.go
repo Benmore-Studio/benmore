@@ -159,6 +159,7 @@ func TestBodilessStepsSendTheCSRFToken(t *testing.T) {
 // the header for every method that changes something, PUT included, and never
 // for an anonymous or Bearer step.
 func TestBodilessStepRequestCarriesTheTokenInTheHeader(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		method       string
 		anon, bearer bool
@@ -374,6 +375,7 @@ func TestDisposableTestCopyIsUnderACanonicalPath(t *testing.T) {
 // substituteExpectVars reads every text of `expect` and leaves the step's own
 // maps as they were.
 func TestSubstituteExpectVarsCoversEveryTextOfExpect(t *testing.T) {
+	t.Parallel()
 	vars := map[string]string{"path": "/login", "word": "hello", "kind": "nosniff", "holder": "{{word}}"}
 	in := AppTestExpect{
 		Redirect:    "{{path}}?next=1",

@@ -65,6 +65,7 @@ func bulkRowIDs(t *testing.T, app *App, table string) []string {
 // row_id "batch:<count>" and only the counts, so an ingested row could not be
 // traced to its writer. Skipped and refused rows leave no entry.
 func TestStreamingIngestAuditsEachCommittedRow(t *testing.T) {
+	t.Parallel()
 	app := newGateApp(t, "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT NOT NULL, api_token TEXT)")
 	uid, sid := gateUser(t, app, "loader@example.com")
 	body := `{"body":"first","api_token":"tok-1"}` + "\n" +

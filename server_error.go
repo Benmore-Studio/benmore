@@ -99,8 +99,9 @@ func recordRequestError(r *http.Request, detail string) string {
 // noteServerError records err as r's server error: the request log slot and
 // one `SERVER ERROR [<where>] <method> <path> (request <id>): <detail>` line in
 // the journal. where names the table or route. It returns the request id. A
-// query cancelled because the caller went away is no server fault: its row
-// says so, and the journal gets no line for each abandoned request.
+// query that ended because its request did (requestEndedError) is no server
+// fault: its row says so, and the journal gets no line for each abandoned
+// request.
 func noteServerError(r *http.Request, where string, err error) string {
 	if r != nil {
 		if slot := requestLogSlotFor(r); slot != nil {
@@ -113,7 +114,7 @@ func noteServerError(r *http.Request, where string, err error) string {
 	}
 	detail := serverErrorDetail(where, err)
 	id := recordRequestError(r, detail)
-	if r != nil && errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+	if requestEndedError(r, err) {
 		return id
 	}
 	method, path := "", ""
@@ -125,6 +126,29 @@ func noteServerError(r *http.Request, where string, err error) string {
 	}
 	log.Printf("SERVER ERROR [%s] %s %s (request %s): %s", serverErrorOneLine(where), method, path, id, serverErrorText(errorText(err)))
 	return id
+}
+
+// requestEndedError reports an error that is only the request's own context
+// ending: the caller went away (cancellation), or the request ran into the
+// deadline its own context carries. Both are answered by nobody and are no
+// fault of the server.
+//
+// A deadline counts only when it is the request's: context.DeadlineExceeded
+// from an operation with a timeout of its own (an outbound call, a statement
+// limit) while the request is still live, or while the request ended for
+// another reason, is a real failure and keeps its journal line.
+func requestEndedError(r *http.Request, err error) bool {
+	if r == nil || err == nil {
+		return false
+	}
+	ended := r.Context().Err()
+	if ended == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) && errors.Is(ended, context.DeadlineExceeded)
 }
 
 // serverError answers a text route's server error (500): it records err

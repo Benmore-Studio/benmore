@@ -11,6 +11,7 @@ import (
 // A page can drop the consent banner (an embedded player) without turning
 // analytics off for the whole app.
 func TestPageCookieBannerOptOut(t *testing.T) {
+	t.Parallel()
 	on := true
 	app := &App{
 		Dir:    t.TempDir(),

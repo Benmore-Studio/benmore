@@ -17,6 +17,7 @@ import (
 // sign-in sessions and OAuth access tokens (bma_) are unaffected, and
 // switching the API back on restores the kept tokens.
 func TestAPITokensSwitchOffStopsExistingAPICredentials(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	const email = "worker@example.test"
 	uid := recoveryUser(t, app, email, fixturePassword, 1)

@@ -10,6 +10,7 @@ import (
 // The sitemap, llms.txt and feed must not list any page an anonymous crawler
 // can't fully reach.
 func TestDiscoveryOmitsGatedPages(t *testing.T) {
+	t.Parallel()
 	app := &App{Pages: map[string]*Page{
 		"/":       {Route: "/", Title: "home-title", RawHTML: `<page>x</page>`},
 		"/pro":    {Route: "/pro", Title: "pro-title", Description: "pro-desc", Require: "plan:pro", RawHTML: `<page require="plan:pro">x</page>`},

@@ -312,6 +312,7 @@ func TestAppSQLLeavesSQLiteObjectsToTheEngine(t *testing.T) {
 // Hook SQL runs in the same scope: a before-hook, an after-hook in the
 // write's transaction and a queued hook job.
 func TestHookSQLRefusesDDLOnFrameworkObjects(t *testing.T) {
+	t.Parallel()
 	const drop = `DROP TRIGGER IF EXISTS _benmore_audit_log_no_update`
 	const rewrite = `UPDATE _benmore_audit_log SET user_email = 'tampered@example.com'`
 	row := map[string]any{"id": int64(1), "body": "x"}

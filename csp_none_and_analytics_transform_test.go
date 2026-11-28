@@ -10,6 +10,7 @@ import (
 )
 
 func TestFrameAncestorsNoneReplacesDefaultsAndFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"'none'", " 'none' https://example.com", "'NONE' https://example.com"} {
 		t.Run(value, func(t *testing.T) {
 			app := &App{Design: &DesignConfig{Auth: map[string]string{}, SEO: map[string]string{}, CSP: map[string]string{"frame_ancestors": value}}}
@@ -37,6 +38,7 @@ func TestFrameAncestorsNoneReplacesDefaultsAndFailsClosed(t *testing.T) {
 }
 
 func TestAnalyticsOptOutAddsNoTransformOnlyToHTMLAndPreservesCachePolicy(t *testing.T) {
+	t.Parallel()
 	analyticsOff := false
 	for _, tc := range []struct {
 		name          string
@@ -82,6 +84,7 @@ func TestAnalyticsOptOutAddsNoTransformOnlyToHTMLAndPreservesCachePolicy(t *test
 }
 
 func TestAnalyticsOptOutCoversStaticServerRenderedAndAuthHTML(t *testing.T) {
+	t.Parallel()
 	analyticsOff := false
 	app := &App{
 		Dir:    t.TempDir(),
@@ -120,6 +123,7 @@ func TestAnalyticsOptOutCoversStaticServerRenderedAndAuthHTML(t *testing.T) {
 }
 
 func TestAnalyticsOptOutAddsNoTransformBeforeHTMLFlush(t *testing.T) {
+	t.Parallel()
 	analyticsOff := false
 	app := &App{Design: &DesignConfig{Features: &FeaturesConfig{Analytics: &analyticsOff}, Auth: map[string]string{}, SEO: map[string]string{}}}
 	for _, tc := range []struct {
@@ -154,6 +158,7 @@ func TestAnalyticsOptOutAddsNoTransformBeforeHTMLFlush(t *testing.T) {
 }
 
 func TestAppYAMLFrameAncestorsNoneMustStandAlone(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{
 		"site_name: x\ncsp:\n  frame_ancestors: \"'none'\"\n",
 		"site_name: x\ncsp:\n  frame_ancestors: \"https://embed.example https://preview.example\"\n",

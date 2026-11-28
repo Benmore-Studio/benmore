@@ -8,6 +8,7 @@ import (
 )
 
 func TestUserMigrationUsesSQLiteUniqueSemantics(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, setup, migration string
 		wantError              bool

@@ -13,6 +13,7 @@ import (
 // surfaces gate on access mode AND scope (SessionCanAccessTable); the schema
 // descriptor now does too.
 func TestRichSchemaHonorsScopes(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT)")
 	authzTable(t, app, "payroll", "CREATE TABLE payroll (id INTEGER PRIMARY KEY, user_id INTEGER, salary INTEGER)")
@@ -71,6 +72,7 @@ func TestRichSchemaHonorsScopes(t *testing.T) {
 // see that table (the descriptor left the table itself out), so a notes:read
 // caller learned that payroll exists.
 func TestRichSchemaRelationNamesOnlyVisibleTables(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "payroll", "CREATE TABLE payroll (id INTEGER PRIMARY KEY, user_id INTEGER, salary INTEGER)")
 	authzTable(t, app, "notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, payroll_id INTEGER REFERENCES payroll(id))")

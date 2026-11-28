@@ -7,6 +7,7 @@ import (
 )
 
 func TestEmbeddedBMSDKStoreAndQuerySurface(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("embedded/bm.js")
 	if err != nil {
 		t.Fatal(err)

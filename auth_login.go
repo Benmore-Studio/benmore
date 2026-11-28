@@ -60,7 +60,18 @@ func handleSwitchGroup(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 		// Only a live membership row (not soft-deleted, active per
 		// groups.active_field) lets the user into the organization.
-		if !groupMembershipLive(app.DB, app.Group, session, newGroupID) {
+		// A read that failed is not "not a member": the caller is told the
+		// switch could not be checked, and nothing is written.
+		live, err := groupMembershipLive(newCtxQuerier(r.Context(), app.DB), app.Group, session, newGroupID)
+		if err != nil {
+			if jsonClient {
+				serverErrorJSON(w, r, app, "switch organization", err, "Could not switch organization")
+			} else {
+				serverError(w, r, app, "switch organization", err, "Could not switch organization")
+			}
+			return
+		}
+		if !live {
 			fail("Not a member of this organization", http.StatusForbidden)
 			return
 		}
@@ -68,7 +79,8 @@ func handleSwitchGroup(w http.ResponseWriter, r *http.Request, app *App) {
 	// Update session org_id. The tenant lives on the session row: an API
 	// token has none, and reporting a switch that did not
 	// happen sent the caller's next writes to the tenant it left.
-	res, err := app.DB.Exec("UPDATE _benmore_sessions SET group_id = ? WHERE id = ?", newGroupID, session.ID)
+	// Under the request's context: a switch whose caller has gone is not made.
+	res, err := app.DB.ExecContext(r.Context(), "UPDATE _benmore_sessions SET group_id = ? WHERE id = ?", newGroupID, session.ID)
 	if err != nil {
 		if jsonClient {
 			serverErrorJSON(w, r, app, "switch organization", err, "Could not switch organization")

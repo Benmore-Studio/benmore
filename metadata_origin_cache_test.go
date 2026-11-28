@@ -14,6 +14,7 @@ import (
 )
 
 func TestPublicSDKOriginHeadersAndRevalidation(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	RegisterLibRoutes(mux)
 	requestURIs := make(chan string, 1)
@@ -88,6 +89,7 @@ func TestPublicSDKOriginHeadersAndRevalidation(t *testing.T) {
 // Use real HTTP for HEAD body suppression and inspect the received request URI
 // so percent-encoded route checks cannot pass after client normalization.
 func TestPrivateMetadataOriginHeadersAndRouteVariants(t *testing.T) {
+	t.Parallel()
 	app, mux := newTypesAccessApp(t)
 	user := createCrudScopeSession(t, app, "user@example.com", "user", "", "")
 	admin := createCrudScopeSession(t, app, "admin@example.com", "admin", "", "")

@@ -388,6 +388,7 @@ func TestHeldAPITokenIsToldToSignInAndSetupAnswers403(t *testing.T) {
 // returned, and under compliance: hipaa refuses the read when the event
 // cannot be written.
 func TestAuditLogReadIsRecordedInTheReadAudit(t *testing.T) {
+	t.Parallel()
 	app := newCrudScopeApp(t)
 	EnsureAuditLogTable(app.DB)
 	app.Design = &DesignConfig{Auth: map[string]string{"read_audit": "notes"}}
@@ -511,6 +512,7 @@ func TestSettingsPasswordAcceptsAJSONBody(t *testing.T) {
 // `text/plain; x=application/json` (a type a cross-site page may send with
 // no CORS preflight) was parsed as JSON too.
 func TestJSONBodyIsMergedOnlyForTheJSONMediaType(t *testing.T) {
+	t.Parallel()
 	for contentType, merged := range map[string]bool{
 		"application/json":                  true,
 		"application/json; charset=utf-8":   true,

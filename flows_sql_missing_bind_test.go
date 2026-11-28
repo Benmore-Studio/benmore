@@ -15,6 +15,7 @@ import (
 // to execute query: want 4 got 3", which names no field. The step now fails
 // before the statement runs and names every parameter it could not bind.
 func TestFlowSQLMissingBindNamesTheParameter(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, body TEXT, tag TEXT, kind TEXT)")

@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestParseColumnDefConstraintBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"check_status", "checkr_report_id", "check2", "checké", "check$status",
 		"unique_code", "unique2", "uniqueé", "unique$code",

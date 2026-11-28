@@ -86,6 +86,7 @@ func TestAppShutdownDrainsTrackedWorkBeforeClosingDatabase(t *testing.T) {
 }
 
 func TestAppBufferReloadAndShutdownPreservePendingEntries(t *testing.T) {
+	t.Parallel()
 	app, _ := newTestApp(t)
 	InitReadAudit(app, false)
 	InitMetering(app)

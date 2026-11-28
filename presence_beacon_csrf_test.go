@@ -75,6 +75,7 @@ func TestPresenceBeaconLeaveCarriesCSRFInBody(t *testing.T) {
 
 // The SDK and the handler have to agree on where the token travels.
 func TestPresenceSDKBeaconSendsBodyToken(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("embedded/bm.js")
 	if err != nil {
 		t.Fatal(err)

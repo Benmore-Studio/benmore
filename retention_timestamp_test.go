@@ -9,6 +9,7 @@ import (
 )
 
 func TestRetentionComparesInstantsAcrossTimestampFormats(t *testing.T) {
+	t.Parallel()
 	db := migrationSafetyDB(t)
 	EnsureAuditLogTable(db)
 	mustExec(t, db, `CREATE TABLE events(id INTEGER PRIMARY KEY, created_at DATETIME, deleted_at DATETIME)`)

@@ -38,6 +38,7 @@ func TestFlowAuthValuesOtherThanRequiredStillGate(t *testing.T) {
 }
 
 func TestLegacyFlowAuthNormalized(t *testing.T) {
+	t.Parallel()
 	flows, err := parseLegacyFlowsYAML([]byte("secret:\n  trigger: POST /api/secret\n  auth: yes\n  steps:\n    - sql: SELECT 1\n"))
 	if err != nil || len(flows) != 1 {
 		t.Fatalf("parse: %v %d", err, len(flows))

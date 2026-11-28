@@ -16,6 +16,7 @@ import (
 // The per-app consent page shows the requested scope, so the minted token
 // must carry that scope, not full access.
 func TestAuditAppOAuthTokenHonorsConsentedScope(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newOAuthTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `INSERT INTO _benmore_oauth_clients (client_id, name, redirect_uris, scopes)

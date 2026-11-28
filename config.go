@@ -202,20 +202,6 @@ func loadOrCreateAppID(dir string) string {
 	return id
 }
 
-// LoadBackupConfig is the compatibility wrapper; runtime uses loadRuntimeConfig.
-func LoadBackupConfig(dir string) *BackupConfig {
-	data, err := readOptionalConfig(dir, "app.yaml")
-	if err != nil {
-		log.Printf("%s", err)
-		return nil
-	}
-	_, config, err := parseAppConfigDocument(data)
-	if err != nil {
-		log.Printf("%s", err)
-	}
-	return config
-}
-
 // ===== Loaders =====
 
 // LoadAppConfigYAML reads app.yaml with the real YAML parser.
@@ -249,6 +235,7 @@ func designFromAppYAML(raw map[string]any) *DesignConfig {
 		Recording:  make(map[string]string),
 	}
 	config.Compliance, _ = raw["compliance"].(string)
+	config.Push, config.PushContact = anyToString(raw["push"]), anyToString(raw["push_contact"])
 
 	if v, ok := raw["theme"].(string); ok {
 		config.Colors["_theme"] = v
@@ -519,22 +506,6 @@ func parseGroupConfig(data []byte) *GroupConfig {
 	return gc
 }
 
-// LoadWSRooms reads the `ws_rooms:` section from app.yaml (v2.7.164):
-// room-name patterns bound to membership-table checks, enforced at WS
-// join time. A malformed membership rule never gets here (the config loader
-// refuses the file, parseAppConfigDocument). A rule whose PATTERN is
-// unusable is kept: it matches no room, and roomMembershipAllowed closes the
-// rooms it was written for, so a typo can't leave a room open. The loader
-// logs each one (logUnusableWSRoomPatterns).
-func LoadWSRooms(dir string) []WSRoomRule {
-	path := filepath.Join(dir, "app.yaml")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	return parseWSRooms(data)
-}
-
 func parseWSRooms(data []byte) []WSRoomRule {
 	var raw map[string]any
 	if err := yamlUnmarshal(data, &raw); err != nil {
@@ -696,21 +667,6 @@ func hookFromYAML(e HookEntryYAML) Hook {
 		}
 	}
 	return h
-}
-
-// hookHasAction reports whether a parsed hook will actually do something.
-//
-// yaml.v3 silently drops keys that don't exist on the target struct, so a
-// typo (or a key the framework doesn't support yet) yields a hook that
-// parses cleanly, fires on every matching row, and does nothing at all -
-// indistinguishable from success. That exact shape shipped: an `sms:` hook
-// authored against docs that promised it, against a struct that had no SMS
-// field, produced Hook{When: ...} and silently sent nothing for months.
-// The write-time validator is the real gate; this is the boot-time net for
-// files that were written before it existed.
-func hookHasAction(h Hook) bool {
-	return h.SQL != "" || h.Webhook != "" || h.Email != nil ||
-		h.Notify != nil || h.WS != nil || h.SMS != nil
 }
 
 // LoadFlowsYAML retains supported legacy root flows alongside GHA files.

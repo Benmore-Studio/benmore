@@ -50,6 +50,7 @@ func (q *prismaUpdatedAtReadRecorder) QueryRow(query string, args ...any) *sql.R
 }
 
 func TestPrismaUpdatedAtPreflightReadOnlyCapturedDeclarations(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "legacy", "current", "altered", "table_collision"} {
 		t.Run(kind, func(t *testing.T) {
 			db := prismaUpdatedAtTestDB(t)
@@ -97,6 +98,7 @@ func TestPrismaUpdatedAtPreflightReadOnlyCapturedDeclarations(t *testing.T) {
 }
 
 func TestPrismaUpdatedAtKeepsExplicitPreciseAndFutureTimestamps(t *testing.T) {
+	t.Parallel()
 	db := prismaUpdatedAtTestDB(t)
 	crudScopeMustExec(t, db, prismaUpdatedAtTriggerSQL("notes", "updated_at"))
 	for _, tc := range []struct{ name, previous, supplied string }{
@@ -136,6 +138,7 @@ func TestPrismaUpdatedAtKeepsExplicitPreciseAndFutureTimestamps(t *testing.T) {
 }
 
 func TestPrismaUpdatedAtUpgradeAtomicAndPreservesLegacyHistory(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"changed_trigger", "invalid_column", "none"} {
 		t.Run(failure, func(t *testing.T) {
 			db := prismaUpdatedAtTestDB(t)
@@ -190,6 +193,7 @@ func TestPrismaUpdatedAtUpgradeAtomicAndPreservesLegacyHistory(t *testing.T) {
 }
 
 func TestPrismaUpdatedAtCapturedSchemaUpgradeAndMCPClosure(t *testing.T) {
+	t.Parallel()
 	db := prismaUpdatedAtTestDB(t)
 	dir := t.TempDir()
 	crudScopeMustExec(t, db, legacyPrismaUpdatedAtTriggerSQL("notes", "updated_at"))

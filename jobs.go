@@ -323,14 +323,6 @@ func EnqueueJobUnique(db *sql.DB, uniqueKey, flowName string, payload map[string
 	return enqueueTypedJob(db, "flow", uniqueKey, flowName, payload, runAt, jobEnqueueOpts{})
 }
 
-func EnqueueJobTx(tx *sql.Tx, flowName string, payload map[string]any, runAt *time.Time) (int64, string, error) {
-	return enqueueTypedJob(tx, "flow", "", flowName, payload, runAt, jobEnqueueOpts{})
-}
-
-func EnqueueJobTxUnique(tx *sql.Tx, uniqueKey, flowName string, payload map[string]any, runAt *time.Time) (int64, string, error) {
-	return enqueueTypedJob(tx, "flow", uniqueKey, flowName, payload, runAt, jobEnqueueOpts{})
-}
-
 // enqueueFlowJob queues a run of flowName that may take maxAttempts runs
 // (flowJobMaxAttempts: 1 unless the flow declares on.request.max_attempts).
 func enqueueFlowJob(exec jobEnqueueExecer, uniqueKey, flowName string, payload map[string]any, runAt *time.Time, maxAttempts int) (int64, string, error) {
@@ -980,9 +972,21 @@ type jobNotRetryable struct{ error }
 
 func (e jobNotRetryable) Unwrap() error { return e.error }
 
+// jobActorUndecided marks a re-check whose reads failed: whether the account
+// may still have the job run was not decided, so the job is retried with
+// its backoff instead of being failed for good as if the account had lost
+// its standing.
+type jobActorUndecided struct{ error }
+
+func (e jobActorUndecided) Unwrap() error { return e.error }
+
 func flowJobActorLive(app *App, flow *Flow, saved *flowJobActorSnapshot, data map[string]any) (*Session, error) {
 	actor, err := flowJobActorCheck(app, flow, saved, data)
 	if err != nil {
+		var undecided jobActorUndecided
+		if errors.As(err, &undecided) {
+			return nil, err
+		}
 		return nil, jobNotRetryable{err}
 	}
 	return actor, nil
@@ -995,6 +999,10 @@ func flowJobActorCheck(app *App, flow *Flow, saved *flowJobActorSnapshot, data m
 	var verified, grandfathered int
 	err := app.DB.QueryRow("SELECT COALESCE(email,''), COALESCE(role,'user'), deactivated_at, COALESCE(verified,0), COALESCE(email_grandfathered,0) FROM _benmore_users WHERE id=? AND COALESCE(password_change_required,0)=0", userID).
 		Scan(&actor.Email, &actor.Role, &deactivated, &verified, &grandfathered)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// A read that failed says nothing about the account.
+		return nil, jobActorUndecided{fmt.Errorf("the account this job was queued for could not be read: %w", err)}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the account this job was queued for is missing or must replace its password; not run")
 	}
@@ -1031,9 +1039,21 @@ func flowJobActorCheck(app *App, flow *Flow, saved *flowJobActorSnapshot, data m
 	// would still be in it: getSession keeps a cached tenant while its
 	// membership is live and otherwise re-resolves one by email. An admin
 	// keeps the tenant it worked in.
-	if g := app.groupConfig(); actor.GroupID != "" && g != nil && g.Table != "" && g.UserField != "" && !actor.IsAdmin() &&
-		!groupMembershipLive(app.DB, g, actor, actor.GroupID) && ResolveGroupID(app.DB, g, actor.Email) != actor.GroupID {
-		return nil, fmt.Errorf("the account this job was queued for is no longer a member of the job's tenant; not run")
+	// "No longer a member" is a read that completed and found no row: a
+	// read that failed leaves the job to its retries (jobActorUndecided).
+	if g := app.groupConfig(); actor.GroupID != "" && g != nil && g.Table != "" && g.UserField != "" && !actor.IsAdmin() {
+		live, err := groupMembershipLive(app.DB, g, actor, actor.GroupID)
+		if err == nil && !live {
+			var resolved string
+			resolved, err = resolveGroupIDByEmail(app.DB, g, actor.Email)
+			live = resolved == actor.GroupID
+		}
+		if err != nil {
+			return nil, jobActorUndecided{fmt.Errorf("the tenant membership of the account this job was queued for could not be read: %w", err)}
+		}
+		if !live {
+			return nil, fmt.Errorf("the account this job was queued for is no longer a member of the job's tenant; not run")
+		}
 	}
 	actor.Roles = LoadSessionRoles(app.DB, userID, actor.Role, actor.EffectiveGroupID())
 	actor, err = applySessionRoleScopesWith(app, app.DB, actor, "")

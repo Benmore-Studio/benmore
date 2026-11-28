@@ -12,6 +12,7 @@ import (
 // The recording beacon is anonymous, so it must not let one caller grow an
 // app's in-memory buffer without bound.
 func TestRecordingBeaconIsBounded(t *testing.T) {
+	t.Parallel()
 	app := &App{DevMode: true}
 	mux := http.NewServeMux()
 	RegisterRecordingRoutes(mux, app)
@@ -47,6 +48,7 @@ func TestRecordingBeaconIsBounded(t *testing.T) {
 // The admin read endpoints return captured sessions, so no response from them
 // (allowed or refused) may be stored by a shared cache.
 func TestRecordingReadsAreNotCacheable(t *testing.T) {
+	t.Parallel()
 	app := &App{DevMode: true}
 	mux := http.NewServeMux()
 	RegisterRecordingRoutes(mux, app)

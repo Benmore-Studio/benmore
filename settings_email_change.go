@@ -276,11 +276,6 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 	return userID, oldEmail, newEmail, nil
 }
 
-func registerEmailChangeConfirmRoute(mux *http.ServeMux, app *App) {
-	ensureEmailChangesTable(app.DB)
-	registerEmailChangeConfirmRoutes(mux, app)
-}
-
 func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 	loginPath := func() string {
 		if app.Paths != nil && app.Paths.Login != "" {

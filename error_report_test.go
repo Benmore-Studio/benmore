@@ -177,6 +177,7 @@ func TestErrorReportCompileDeduplicatesContent(t *testing.T) {
 // Browser reports may fill only half the queue, so a beacon flood cannot
 // crowd out server failures (review errors-a F4).
 func TestErrorQueueKeepsRoomForServerEvents(t *testing.T) {
+	t.Parallel()
 	app := errorGroupsFixture(t)
 	defer close(app.Stop)
 	r := &errorReporter{app: app, queue: make(chan errorEvent, 8), done: make(chan struct{})}

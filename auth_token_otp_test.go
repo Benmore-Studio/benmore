@@ -51,6 +51,7 @@ func tokenAuthFixture(t *testing.T, email, password, ip string) (*App, int64, fu
 // session exists. The password-only Bearer exchange must not mint a session
 // around that second factor.
 func TestTokenAuthDoesNotBypassEmailOTP(t *testing.T) {
+	t.Parallel()
 	app, uid, call := tokenAuthFixture(t, "otp@example.com", fixturePassword, "192.0.2.41")
 	app.Design = &DesignConfig{Auth: map[string]string{"otp": "true"}}
 

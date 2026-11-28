@@ -9,6 +9,7 @@ import "testing"
 // `benmore test` refuses such a source before serving, so a fixture cannot
 // reach this load path.
 func TestFlowContractProblemDoesNotStopLoad(t *testing.T) {
+	t.Parallel()
 	for name, contract := range map[string]string{
 		"legacy scalar":   "contract: legacy-v1",
 		"unknown key":     "contract: {nope: 1}",

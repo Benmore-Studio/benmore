@@ -13,6 +13,7 @@ import (
 // the rate limit just clicking around": static asset / internal-lib
 // requests must NOT count against the budget, while real API requests do.
 func TestRateLimitMiddleware_SkipsStatic(t *testing.T) {
+	t.Parallel()
 	// Budget of 3 per window so the test is fast + deterministic.
 	rl := NewRateLimiter(3, time.Minute)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })

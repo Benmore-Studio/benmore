@@ -257,6 +257,7 @@ func TestPasskeyRegisterAndSignIn(t *testing.T) {
 }
 
 func TestPasskeysCanBeTurnedOff(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	if app.Design == nil {

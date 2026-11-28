@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,14 +152,17 @@ type dbCryptoKeys struct {
 
 // dbCryptoRegistry maps canonical data.db paths → *dbCryptoKeys. Populated:
 //   - by InitFieldEncryption (per-app process boot) for the app's own DB
-//   - by the router's dashboardOpenRO/RW (platform_dashboard.go), which
-//     resolve each tenant's ENCRYPTION_KEY from the per-app env store /
-//     env.yaml before handing out a connection pool
+//   - by the router's registerTenantCryptoKeys (platform_dashboard_db.go),
+//     which resolves a tenant's ENCRYPTION_KEY from the per-app env store /
+//     env.yaml and stores it under canonicalTenantDBPath, the name the
+//     router's own connection to that database must report. Its callers are
+//     the dashboard pools (dashboardOpenRO/RW, no production caller since
+//     the data channel) and the dashboard identity migration
 //
 // Consulted per-call by the benmore_encrypt / benmore_decrypt /
-// benmore_blind_index SQL functions (via the connection's own filename)
-// and by DecryptRowFields, so the same binary does the right thing in
-// both single-app and multi-tenant processes.
+// benmore_blind_index SQL functions, under the name the connection was
+// opened with (connCanonicalDBPath), and by DecryptRowFields, so the same
+// binary does the right thing in both single-app and multi-tenant processes.
 var dbCryptoRegistry sync.Map
 
 // canonicalDBPath normalizes a database file path for registry lookups.
@@ -210,7 +214,104 @@ func registerDBEncryptionKeySource(dbPath string, aesKey []byte, ephemeral bool,
 	if !ephemeral {
 		source = ""
 	}
-	dbCryptoRegistry.Store(canonicalDBPath(dbPath), &dbCryptoKeys{aes: aesKey, blind: blind, ephemeral: ephemeral, source: source})
+	registerDBEncryptionKeysAt(canonicalDBPath(dbPath), dbPath, &dbCryptoKeys{aes: aesKey, blind: blind, ephemeral: ephemeral, source: source})
+}
+
+// registerDBEncryptionKeyCanonical is RegisterDBEncryptionKey for a caller
+// that already holds the registry key and must not have the path resolved
+// for it: the router registers a tenant's key under the name its own
+// connection to that database has to report (canonicalTenantDBPath), so a
+// link at the tenant's data.db cannot place the key under another app's
+// database (registerTenantCryptoKeys).
+func registerDBEncryptionKeyCanonical(canonical string, aesKey []byte) {
+	if canonical == "" || len(aesKey) == 0 {
+		return
+	}
+	blind, err := DeriveBlindIndexKey(aesKey)
+	if err != nil {
+		log.Printf("  encryption: blind-index derivation for %s failed: %s", canonical, err)
+		blind = nil
+	}
+	dbCryptoRegistry.Store(canonical, &dbCryptoKeys{aes: aesKey, blind: blind})
+}
+
+// registerDBEncryptionKeysAt stores keys under canonical, the registry key the
+// caller resolved for the database at given. A given path that turned out not
+// to be its own canonical name is no longer remembered as one
+// (dbPathOwnName), so the next lookup by it resolves it again.
+func registerDBEncryptionKeysAt(canonical, given string, keys *dbCryptoKeys) {
+	if abs, err := filepath.Abs(given); err == nil && abs != canonical {
+		forgetDBPathOwnName(abs)
+	}
+	dbCryptoRegistry.Store(canonical, keys)
+}
+
+// Which key belongs to a database file.
+//
+// The registry is keyed by a database's canonical path. A lookup runs for
+// every encrypted-aware read (one per auto-CRUD list or detail, also in an
+// app with no encrypted fields and so no registered key), and resolving the
+// path's links costs an lstat per path component: 11.5% of CPU under load
+// when it was done on every call.
+//
+// What a path resolves to can change while the process runs (a tenant can
+// replace its own data.db with a link to another app's), so a resolution is
+// never remembered: a memo of "reported path -> resolved path" pinned
+// whatever the path pointed at on its first lookup, for the life of the
+// process, and a connection opened on one database then used another
+// database's key. Instead:
+//
+//   - A connection's own SQL functions use the name SQLite reported when the
+//     connection was opened (connCanonicalDBPath). A connection never moves
+//     to another file, so that name is looked up as it is, with no
+//     resolution at all (cryptoKeysForCanonicalDBPath).
+//   - A lookup by path first tries the path as given. A registered canonical
+//     path therefore always finds its own entry, whatever is at that path on
+//     disk by now. This is the hit for every name SQLite reports.
+//   - Only when that misses is the path resolved, on every such call, and
+//     the entry of what it resolves to returned. The one thing remembered is
+//     that a path was its own canonical name when first seen
+//     (dbPathOwnName): the answer for it is then "nothing registered" without
+//     touching the disk. That fact can only ever keep a lookup at the path
+//     it was asked about; it cannot lead to another database's entry.
+var (
+	dbPathOwnName      sync.Map // absolute path that resolved to itself -> struct{}
+	dbPathOwnNameCount atomic.Int64
+)
+
+const dbPathOwnNameMax = 4096
+
+func forgetDBPathOwnName(p string) {
+	if _, loaded := dbPathOwnName.LoadAndDelete(p); loaded {
+		dbPathOwnNameCount.Add(-1)
+	}
+}
+
+// connCanonicalDBPath is the registry key for an open connection's main
+// database, from the file name SQLite reports for it. SQLite's unix VFS
+// reports the name with every link resolved at the moment it opened the
+// file, which is the canonical path registration computes (and the equality
+// openTenantDB already relies on), so it is used as it is: resolving it again
+// here would follow a link put at that path after the open. Elsewhere the
+// reported name is resolved once, now.
+func connCanonicalDBPath(reported string) string {
+	if reported == "" || (runtime.GOOS != "windows" && filepath.IsAbs(reported)) {
+		return reported
+	}
+	return canonicalDBPath(reported)
+}
+
+// cryptoKeysForCanonicalDBPath returns the keys registered under canonical,
+// a registry key the caller already holds (a connection's
+// connCanonicalDBPath). Nothing is resolved.
+func cryptoKeysForCanonicalDBPath(canonical string) *dbCryptoKeys {
+	if canonical == "" {
+		return nil
+	}
+	if v, ok := dbCryptoRegistry.Load(canonical); ok {
+		return v.(*dbCryptoKeys)
+	}
+	return nil
 }
 
 // cryptoKeysForDBPath returns the registered keys for a database file, or
@@ -219,7 +320,24 @@ func cryptoKeysForDBPath(p string) *dbCryptoKeys {
 	if p == "" {
 		return nil
 	}
-	if v, ok := dbCryptoRegistry.Load(canonicalDBPath(p)); ok {
+	if v, ok := dbCryptoRegistry.Load(p); ok {
+		return v.(*dbCryptoKeys)
+	}
+	if _, ok := dbPathOwnName.Load(p); ok {
+		return nil // its own canonical name, and nothing is registered for it
+	}
+	c := canonicalDBPath(p)
+	if c == p {
+		// Remember only a path whose file exists: one that does not exist
+		// yet may be created as a link, and is judged when it is there.
+		if _, err := os.Lstat(p); err == nil && dbPathOwnNameCount.Load() < dbPathOwnNameMax {
+			if _, loaded := dbPathOwnName.LoadOrStore(p, struct{}{}); !loaded {
+				dbPathOwnNameCount.Add(1)
+			}
+		}
+		return nil
+	}
+	if v, ok := dbCryptoRegistry.Load(c); ok {
 		return v.(*dbCryptoKeys)
 	}
 	return nil
@@ -470,16 +588,18 @@ const sqliteMaintenanceDriver = "sqlite3_benmore_maintenance"
 func benmoreSQLiteDriver(enforceStorageLimit bool) *sqlite3.SQLiteDriver {
 	return &sqlite3.SQLiteDriver{
 		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-			// Resolve the connection's OWN database file once, so the
-			// SQL functions below can pick the per-DB key from
-			// dbCryptoRegistry per call. Registration may happen after
-			// the pool opened this connection, so the lookup is per-call
-			// (cheap sync.Map read), only the filename is captured here.
+			// The connection's OWN database file, as SQLite reported it at
+			// open, so the SQL functions below pick the per-DB key from
+			// dbCryptoRegistry per call. Registration may happen after the
+			// pool opened this connection, so the lookup is per-call (one
+			// sync.Map read); the name is captured here and never resolved
+			// again: a connection stays on the file it opened, whatever its
+			// path points at later (connCanonicalDBPath).
 			// Falls back to the process-global keys when the path is
 			// unregistered - the single-app process case.
-			connDB := canonicalDBPath(conn.GetFilename("main"))
+			connDB := connCanonicalDBPath(conn.GetFilename("main"))
 			aesKeyForConn := func() []byte {
-				if k := cryptoKeysForDBPath(connDB); k != nil {
+				if k := cryptoKeysForCanonicalDBPath(connDB); k != nil {
 					return k.aes
 				}
 				if isolateAppEnvironment.Load() {
@@ -636,7 +756,7 @@ func benmoreSQLiteDriver(enforceStorageLimit bool) *sqlite3.SQLiteDriver {
 				}
 				// Per-DB blind key when registered (router / multi-app);
 				// process-global fallback otherwise.
-				if k := cryptoKeysForDBPath(connDB); k != nil && len(k.blind) > 0 {
+				if k := cryptoKeysForCanonicalDBPath(connDB); k != nil && len(k.blind) > 0 {
 					return BlindIndexHMACWithKey(k.blind, stringifyForCrypto(value)), nil
 				}
 				if isolateAppEnvironment.Load() {
@@ -1530,10 +1650,6 @@ func cryptoBuildAAD(table, column string) []byte {
 	return []byte(table + "\x00" + column)
 }
 
-func fieldEncrypt(plaintext string) (string, error) {
-	return fieldEncryptWithKey(appEncryptionKey, plaintext)
-}
-
 // fieldEncryptWithKey is the explicit-key variant - used by the key
 // rotation primitive so the rotator can re-encrypt against a NEW key
 // while the global appEncryptionKey is still set to the OLD one.
@@ -1581,10 +1697,6 @@ func fieldEncryptCtx(key []byte, table, column, plaintext string) (string, error
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), aad)
 	incEncryptionEnc()
 	return encPrefixV2 + hex.EncodeToString(aad) + ":" + hex.EncodeToString(ciphertext), nil
-}
-
-func fieldDecrypt(value string) (string, error) {
-	return fieldDecryptCtx(appEncryptionKey, "", value)
 }
 
 // fieldDecryptWithKey is the explicit-key variant - used by the key
@@ -2005,6 +2117,10 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, report *enc
 			if n, err = rotateTOTPSecretsTx(tx, oldKey, newKey); err != nil {
 				return fail(fmt.Errorf("rotate _benmore_users.totp_secret: %w", err))
 			}
+		}
+		// The web push signing key is sealed under this key too (webpush.go).
+		if err = rotateWebPushKeyTx(context.Background(), tx, oldKey, newKey); err != nil {
+			return fail(fmt.Errorf("rotate the web push key: %w", err))
 		}
 		if commandPresent {
 			if commandMoved, err = rotateAppMCPCommandStorageTx(context.Background(), tx, app, oldKey, newKey); err != nil {

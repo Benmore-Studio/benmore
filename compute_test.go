@@ -24,6 +24,7 @@ func writeComputeFixture(t *testing.T, name, body string) *App {
 }
 
 func TestCompute_PureFunction_RoundTrip(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "math.ts", `
 		export function add(args: { a: number; b: number }): number {
 			return args.a + args.b;
@@ -49,6 +50,7 @@ func TestCompute_PureFunction_RoundTrip(t *testing.T) {
 }
 
 func TestCompute_Iterative_IRRStyle(t *testing.T) {
+	t.Parallel()
 	// Smoke-test something shaped like par-engine's IRR loop -
 	// confirms goja handles arrays + iteration + Math.abs.
 	app := writeComputeFixture(t, "irr.ts", `
@@ -83,6 +85,7 @@ func TestCompute_Iterative_IRRStyle(t *testing.T) {
 }
 
 func TestCompute_ThrowSurface(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "fail.ts", `
 		export function boom(): never {
 			throw new Error('deliberate test failure');
@@ -98,6 +101,7 @@ func TestCompute_ThrowSurface(t *testing.T) {
 }
 
 func TestCompute_UnknownExport(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "mod.ts", `
 		export function foo() { return 1; }
 		export function bar() { return 2; }
@@ -134,6 +138,7 @@ func TestCompute_Timeout(t *testing.T) {
 }
 
 func TestCompute_NoEvalNoFetch(t *testing.T) {
+	t.Parallel()
 	// The runtime strips eval + Function. fetch / setTimeout / require
 	// don't exist in goja by default. Confirm they all throw.
 	app := writeComputeFixture(t, "sandbox.ts", `
@@ -164,6 +169,7 @@ func TestCompute_NoEvalNoFetch(t *testing.T) {
 }
 
 func TestCompute_PathTraversalRejected(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "ok.ts", `export function x() { return 1; }`)
 	// Try to escape static/ via ../
 	_, err := RunCompute(app, "../etc/passwd", "x", nil, 0)

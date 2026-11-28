@@ -120,6 +120,7 @@ func dispatchedCommands(t *testing.T) []string {
 // counts through the command it stands for) or in cliHiddenCommands with the
 // reason.
 func TestHelpAllListsEveryDispatchedCommand(t *testing.T) {
+	t.Parallel()
 	cmds := dispatchedCommands(t)
 	// The parse found the commands: every edition has these.
 	for _, known := range []string{"new", "serve", "test", "docs", "version", "help", "mcp"} {

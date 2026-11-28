@@ -9,6 +9,7 @@ import (
 // TestLoadAccess_BothShapes verifies the parser accepts both the
 // per-op map form AND the string-as-mode shorthand on the same call.
 func TestLoadAccess_BothShapes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yaml := `
 access:
@@ -64,6 +65,7 @@ access:
 // `access:` config, gets implicit mode "admin" - non-admins can't list
 // or read it. Pre-v2.7.12 it was world-readable to all authed users.
 func TestAccess_PrivateDefaultForUnscoped(t *testing.T) {
+	t.Parallel()
 	var cfg *AccessConfig // nil
 	// No user_id, no group_key → admin everywhere
 	if mode := cfg.ModeFor("system_logs", OpRead, false, false); mode != "admin" {
@@ -82,6 +84,7 @@ func TestAccess_PrivateDefaultForUnscoped(t *testing.T) {
 // TestAccess_Allowed pins the mode→session evaluation. Spans the
 // common cases for every mode.
 func TestAccess_Allowed(t *testing.T) {
+	t.Parallel()
 	var cfg *AccessConfig
 	anon := (*Session)(nil)
 	user := &Session{UserID: 7, Role: "user"}

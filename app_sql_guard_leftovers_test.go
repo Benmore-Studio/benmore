@@ -111,6 +111,7 @@ func TestAppSQLCannotCreateATriggerThatWritesAuditRows(t *testing.T) {
 // where no scope applied: `DROP TRIGGER IF EXISTS` compiled to nothing while
 // the trigger was not installed yet, and dropped it at the step.
 func TestAppSQLScopeCoversRecompilationAtTheFirstStep(t *testing.T) {
+	t.Parallel()
 	const drop = `DROP TRIGGER IF EXISTS _benmore_audit_log_no_update`
 	ctx := context.Background()
 

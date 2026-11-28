@@ -232,6 +232,7 @@ func TestAppMCPRevokeSessionsRollsBackWithTheApply(t *testing.T) {
 }
 
 func TestAppMCPRevokeSessionsCompileGates(t *testing.T) {
+	t.Parallel()
 	good := revokeFlow("victim@example.com", revokeDeleteMember+revokeStep)
 	if _, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(good), revokeCompileTables); err != nil {
 		t.Fatalf("well-formed revoke command refused: %v", err)
@@ -263,6 +264,7 @@ func TestAppMCPRevokeSessionsCompileGates(t *testing.T) {
 }
 
 func TestAppMCPRevokeSessionsNeedsAnIntegerPreparedValue(t *testing.T) {
+	t.Parallel()
 	good := revokeFlow("victim@example.com", revokeStep)
 	flow, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(good), revokeCompileTables)
 	if err != nil {
@@ -288,6 +290,7 @@ func TestRevokeUserSessionsIsRefusedInOrdinaryFlows(t *testing.T) {
 }
 
 func TestAuthorizeCommandRevokeAdmitsOnlyTheCredentialDeletes(t *testing.T) {
+	t.Parallel()
 	const ok, deny = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
 	for _, tc := range []struct {
 		action                  int

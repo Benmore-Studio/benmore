@@ -56,6 +56,7 @@ func queryMatchIDs(t *testing.T, mux *http.ServeMux, where string) []float64 {
 // wrapped in %...%, so it is a substring match, case-insensitive for ASCII,
 // and % and _ inside the value are still wildcards.
 func TestQueryLikeKeepsSubstringWildcardSemantics(t *testing.T) {
+	t.Parallel()
 	mux := newQueryMatchFixture(t)
 	for _, tc := range []struct {
 		name, where string
@@ -76,6 +77,7 @@ func TestQueryLikeKeepsSubstringWildcardSemantics(t *testing.T) {
 // contains, starts_with and ends_with match the value as literal text:
 // %, _ and the escape character \ in it match only themselves.
 func TestQueryLiteralMatchOperators(t *testing.T) {
+	t.Parallel()
 	mux := newQueryMatchFixture(t)
 	for _, tc := range []struct {
 		name, where string
@@ -102,6 +104,7 @@ func TestQueryLiteralMatchOperators(t *testing.T) {
 }
 
 func TestQueryLiteralMatchOperatorsNeedText(t *testing.T) {
+	t.Parallel()
 	mux := newQueryMatchFixture(t)
 	for _, where := range []string{`{"starts_with":5}`, `{"ends_with":null}`, `{"contains":["a"]}`, `{"contains":{"x":1}}`} {
 		rec := httptest.NewRecorder()

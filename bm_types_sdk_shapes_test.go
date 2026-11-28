@@ -56,6 +56,7 @@ func sdkShapesApp() *App {
 // bm.flows.saveQuote threw "not declared" and the types offered only
 // bm.flows['save-quote'].
 func TestFlowRegistryKeysCamelCaseKebabNames(t *testing.T) {
+	t.Parallel()
 	app := sdkShapesApp()
 	mux := http.NewServeMux()
 	RegisterBMTypesRoute(mux, app)
@@ -91,6 +92,7 @@ func TestFlowRegistryKeysCamelCaseKebabNames(t *testing.T) {
 // Two flows that camelCase to the same key both stay reachable, and the key
 // does not depend on which flows a caller may see.
 func TestFlowRegistryKeysCollision(t *testing.T) {
+	t.Parallel()
 	flows := []Flow{
 		{Name: "save_quote", Trigger: FlowTrigger{Type: "http"}},
 		{Name: "save-quote", Trigger: FlowTrigger{Type: "http"}},
@@ -121,6 +123,7 @@ func TestFlowRegistryKeysCollision(t *testing.T) {
 
 // B9, B13, B14, B17: the generated types match what the runtime sends.
 func TestGeneratedTypesMatchRuntimeShapes(t *testing.T) {
+	t.Parallel()
 	out := GenerateBMTypes(sdkShapesApp())
 	for _, want := range []string{
 		// B9: available() is { current, transitions }, transitionTo() the handler's answer.

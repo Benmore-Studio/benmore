@@ -12,6 +12,7 @@ import (
 // .git/config, and .gitattributes is ordinary app source, so a filter or
 // textconv driver defined there must never execute in the router.
 func TestGitRepoConfigCannotExecutePrograms(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	for _, tc := range []struct{ name, cfg, attrs string }{
 		{"clean filter", "[filter \"x\"]\n\tclean = %s\n", "*.txt filter=x\n"},
@@ -72,6 +73,7 @@ func sprintfMarker(format, marker string) string {
 // Newer git writes extensions.* for its object and ref formats; those carry no
 // program to run, so the audit must not refuse a repo that has them.
 func TestGitConfigAuditAllowsFormatExtensions(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"extensions.refstorage", "extensions.objectformat"} {
 		if !gitAllowedLocalConfig[k] {
 			t.Errorf("%s should be allowed", k)

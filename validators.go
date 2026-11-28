@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -32,16 +31,6 @@ type ValidatorRule struct {
 // ValidatorConfig holds all cross-field validators keyed by table name.
 type ValidatorConfig struct {
 	Rules map[string][]ValidatorRule // table → rules
-}
-
-// LoadValidators reads validators.yaml.
-func LoadValidators(dir string) *ValidatorConfig {
-	path := dir + "/validators.yaml"
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	return parseValidatorsYAML(data)
 }
 
 func parseValidatorsYAML(data []byte) *ValidatorConfig {

@@ -213,6 +213,7 @@ func TestRequiredMFAEnrollmentAppliesWhenRoleBecomesListed(t *testing.T) {
 // role auth.require_mfa_for_roles lists and that has no factor gets the
 // setup grant a password or social sign-in gets, never a session.
 func TestPasskeySignInHonorsRequiredMFAEnrollment(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	app.SessionDuration = time.Hour
@@ -300,6 +301,7 @@ func TestPasskeySignInHonorsRequiredMFAEnrollment(t *testing.T) {
 // The YAML runner's users stand for signed-in users: one holding a listed role
 // is enrolled, so `as_role: manager` tests keep their session.
 func TestTestRunnerUserWithRequiredRoleIsEnrolled(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	if err := EnsureUsersTable(app.DB); err != nil {

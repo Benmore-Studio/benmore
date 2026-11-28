@@ -224,6 +224,7 @@ func TestCredentialRevocationEndsEverySupportSessionTheAdminStarted(t *testing.T
 // support columns) holds no support session; revoking an account's
 // credentials there must still work, not fail on the missing columns.
 func TestCredentialRevocationWorksOnASessionTableWithoutSupportColumns(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open(sqliteHistoryTestDriver, filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

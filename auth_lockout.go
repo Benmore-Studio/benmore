@@ -5,9 +5,11 @@ package main
 // Account and source-IP login attempt tracking and lockout policy.
 
 import (
+	"context"
 	"database/sql"
 	"hash/fnv"
 	"log"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -53,12 +55,38 @@ func normalizeEmail(s string) string {
 
 // recordLoginAttempt logs a login attempt. The key is normalized so an
 // attacker can't dodge the lockout counter by case-varying the email.
+//
+// A failure dropped here is a guess the lockout never counts, so a write
+// refused because another writer holds the database (SQLITE_BUSY/LOCKED) is
+// retried a few times with a short jittered backoff. The retries stay brief:
+// the caller holds this account's lockAttempt stripe.
 func recordLoginAttempt(db *sql.DB, email string, success bool) {
-	if _, err := db.Exec("INSERT INTO _benmore_login_attempts (email, success) VALUES (?, ?)", normalizeEmail(email), success); err != nil {
+	const insert = "INSERT INTO _benmore_login_attempts (email, success) VALUES (?, ?)"
+	key := normalizeEmail(email)
+	_, err := db.Exec(insert, key, success)
+	if isDatabaseBusyError(err) {
+		ctx, cancel := context.WithTimeout(context.Background(), loginAttemptBusyRetryWindow)
+		for attempt := 0; attempt < loginAttemptBusyRetries && isDatabaseBusyError(err); attempt++ {
+			backoff := loginAttemptBusyBackoff << attempt
+			time.Sleep(backoff + rand.N(backoff))
+			_, err = db.ExecContext(ctx, insert, key, success)
+		}
+		cancel()
+	}
+	if err != nil {
 		log.Printf("ERROR recording login attempt: %s", err)
 	}
 	sweepLoginAttempts(db)
 }
+
+// The busy retry: at most 3 retries after waits of 50-100, 100-200 and
+// 200-400ms, all inside loginAttemptBusyRetryWindow, so one record holds its
+// caller at most the connection's busy timeout plus that window.
+const (
+	loginAttemptBusyRetries     = 3
+	loginAttemptBusyBackoff     = 50 * time.Millisecond
+	loginAttemptBusyRetryWindow = 3 * time.Second
+)
 
 // isAccountLocked checks if an account has too many failed attempts since last success (within 15 min window).
 // Only counts failures AFTER the most recent successful login, so a successful login resets the counter.

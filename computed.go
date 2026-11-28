@@ -513,14 +513,6 @@ func computedAggregateOldTriggerSQL(cf *ComputedField, trigger ComputedTriggerDe
 
 // ===== Helpers =====
 
-func countComputedFields(config *ComputedFieldConfig) int {
-	n := 0
-	for _, cols := range config.Fields {
-		n += len(cols)
-	}
-	return n
-}
-
 // computedColumns lists the columns of table that computed.yaml derives (a
 // same-row expression or a cross-table aggregate). Their values come from
 // triggers, so no create or update path may accept them from a client.

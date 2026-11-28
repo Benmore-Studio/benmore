@@ -166,7 +166,7 @@ func TestScanRowsReusedBufferKeepsRowsIndependent(t *testing.T) {
 func TestAppDBPoolLimits(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	hosted := resolveAppDBPoolLimits(true, env(nil))
-	if hosted.maxOpen != 10 || hosted.maxIdle != 2 || hosted.idleTimeout != 2*time.Minute || hosted.maxLifetime != 30*time.Minute || hosted.cacheKiB != 16000 {
+	if hosted.maxOpen != 10 || hosted.maxIdle != 10 || hosted.idleTimeout != 2*time.Minute || hosted.maxLifetime != 30*time.Minute || hosted.cacheKiB != 16000 {
 		t.Fatalf("hosted defaults = %+v", hosted)
 	}
 	self := resolveAppDBPoolLimits(false, env(nil))

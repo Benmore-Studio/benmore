@@ -13,6 +13,7 @@ import (
 // (`a&admin=1`), pick another host (`evil.com/#`) or add a header. Each value
 // is now escaped for the part it lands in, or refused.
 func TestFetchAttributeValuesAreEscapedByPosition(t *testing.T) {
+	t.Parallel()
 	render := func(tmpl string, data map[string]any) string {
 		t.Helper()
 		return RenderMustache(tmpl, data)

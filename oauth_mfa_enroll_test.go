@@ -21,6 +21,7 @@ func setupTokenFromRecorder(rec *httptest.ResponseRecorder) *http.Cookie {
 // A social login must honour auth.require_mfa_for_roles: a user whose role
 // requires MFA and who has no factor gets the setup token, never a session.
 func TestOAuthMFAGateRoutesRequiredRoleToEnrollment(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureUsersTable(app.DB)

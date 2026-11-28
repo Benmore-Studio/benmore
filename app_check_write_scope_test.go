@@ -42,6 +42,7 @@ func TestWriteCheckReportsOnlyTheWrittenFilesWarnings(t *testing.T) {
 }
 
 func TestWriteRelevantFindingsKeepsErrorsAndOwnWarnings(t *testing.T) {
+	t.Parallel()
 	findings := []CheckFinding{
 		{Severity: "error", File: "schema.prisma", Message: "broken schema"},
 		{Severity: "warning", File: "schema.prisma", Message: "schema note"},

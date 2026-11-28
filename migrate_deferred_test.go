@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsDeferredDDL(t *testing.T) {
+	t.Parallel()
 	deferred := []string{
 		"CREATE INDEX idx ON t(a)",
 		"CREATE UNIQUE INDEX u ON t(a)",
@@ -39,6 +40,7 @@ func TestIsDeferredDDL(t *testing.T) {
 // column → "no such column" → only the second push succeeded. Now LoadSchema
 // defers the index and the caller applies it after Migrate.
 func TestLoadSchema_DefersIndexUntilAfterMigrate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "test.db"))
 	if err != nil {

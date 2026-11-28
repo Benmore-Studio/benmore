@@ -66,6 +66,7 @@ func TestSchemaDriftPreservesGeneratedHistory(t *testing.T) {
 }
 
 func TestSchemaDriftHistorySuffixAndRetainedHistory(t *testing.T) {
+	t.Parallel()
 	db := openTestDriftDB(t)
 	t.Cleanup(func() { _ = db.Close() })
 	crudScopeMustExec(t, db, `CREATE TABLE manual_history(id INTEGER PRIMARY KEY, title TEXT)`)
@@ -90,6 +91,7 @@ func TestSchemaDriftHistorySuffixAndRetainedHistory(t *testing.T) {
 }
 
 func TestSchemaDriftDeclaredHistoryPreservesMetadata(t *testing.T) {
+	t.Parallel()
 	db := openTestDriftDB(t)
 	t.Cleanup(func() { _ = db.Close() })
 	crudScopeMustExec(t, db, `CREATE TABLE records_history(id INTEGER, title TEXT, _version INTEGER, _valid_from TEXT, _valid_to TEXT, _changed_by INTEGER, _change_type TEXT)`)

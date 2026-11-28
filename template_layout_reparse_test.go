@@ -127,6 +127,7 @@ func TestLayoutDoesNotReparsePageOutput(t *testing.T) {
 // keeps the layout's own sections intact around it, and escapes the layout's
 // later values for the HTML context the page leaves open.
 func TestRenderLayoutWritesPageVerbatim(t *testing.T) {
+	t.Parallel()
 	data := map[string]any{"logged_in": true, "user_email": "alice@example.com", "v": `"a"; alert(1)`}
 	page := `<p>{{user_email}} {{/logged_in}} {{{{v}}}}</p>`
 	cases := []struct{ name, layout, want string }{
@@ -154,6 +155,7 @@ func TestRenderLayoutWritesPageVerbatim(t *testing.T) {
 
 // engine: raw pages keep their documented "no template pass" inside a layout.
 func TestRawPageBodyIsNotRenderedByLayout(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	if err := os.Mkdir(filepath.Join(app.Dir, "layouts"), 0o755); err != nil {
 		t.Fatal(err)

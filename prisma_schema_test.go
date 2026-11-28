@@ -15,6 +15,7 @@ import (
 )
 
 func TestCamelToSnake(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"id":          "id",
 		"userId":      "user_id",
@@ -33,6 +34,7 @@ func TestCamelToSnake(t *testing.T) {
 }
 
 func TestPluralizeSnake(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"User":        "users",
 		"Note":        "notes",
@@ -52,6 +54,7 @@ func TestPluralizeSnake(t *testing.T) {
 }
 
 func TestPrismaSplitAttrs(t *testing.T) {
+	t.Parallel()
 	// splitAttrs has to respect parens so @default(now()) doesn't get
 	// broken up by the comma inside.
 	in := `@id @default(autoincrement()) @map("id") @unique`
@@ -73,6 +76,7 @@ func TestPrismaSplitAttrs(t *testing.T) {
 }
 
 func TestPrismaParse_BasicModel(t *testing.T) {
+	t.Parallel()
 	src := `
 model Account {
   id        Int      @id @default(autoincrement())
@@ -101,6 +105,7 @@ model Account {
 }
 
 func TestPrismaParse_Relation(t *testing.T) {
+	t.Parallel()
 	// Verifies @relation FK resolution to a NON-reserved target.
 	// Reserved targets (User, Session, AuditLog) drop the FK
 	// silently - TestPrismaParse_RelationToReservedDropsFK covers that.
@@ -146,6 +151,7 @@ model Note {
 }
 
 func TestPrismaParse_RelationToReservedDropsFK(t *testing.T) {
+	t.Parallel()
 	// Pointing @relation at User (reserved) drops the FK silently -
 	// the FK would target a non-existent / empty `users` table and
 	// break every INSERT. The framework's auto-CRUD ensures user_id
@@ -183,6 +189,7 @@ model Note {
 }
 
 func TestPrismaParse_ModelUserIsReserved(t *testing.T) {
+	t.Parallel()
 	// Declaring `model User` is rejected with a prescriptive message
 	// pointing the agent at the correct pattern (just userId column,
 	// no @relation).
@@ -205,6 +212,7 @@ model User {
 }
 
 func TestPrismaParse_BlockAttrs(t *testing.T) {
+	t.Parallel()
 	src := `
 model Item {
   id        Int    @id @default(autoincrement())
@@ -233,6 +241,7 @@ model Item {
 }
 
 func TestPrismaEmitSQL_RoundTrip(t *testing.T) {
+	t.Parallel()
 	// Account (not User - User is reserved) pluralizes to `accounts`.
 	src := `
 model Account {
@@ -281,6 +290,7 @@ model Note {
 }
 
 func TestPrismaEmitSQL_NullableField(t *testing.T) {
+	t.Parallel()
 	// `?` suffix → nullable column (no NOT NULL).
 	src := `
 model Item {
@@ -302,6 +312,7 @@ model Item {
 }
 
 func TestPrismaParse_SingleLineModelBody(t *testing.T) {
+	t.Parallel()
 	// Single-line model bodies should parse - the tokenizer recognizes
 	// field boundaries by the type token + attribute structure, not by
 	// newlines.
@@ -325,6 +336,7 @@ func TestPrismaParse_SingleLineModelBody(t *testing.T) {
 }
 
 func TestPrismaParse_SemicolonSeparated(t *testing.T) {
+	t.Parallel()
 	// Prisma allows `;` as a statement separator (uncommon but legal).
 	src := `model Note {
   id Int @id @default(autoincrement()); title String; body String @default("")
@@ -339,6 +351,7 @@ func TestPrismaParse_SemicolonSeparated(t *testing.T) {
 }
 
 func TestPrismaEmitSQL_TableMapping(t *testing.T) {
+	t.Parallel()
 	// @@map overrides the auto-pluralized table name.
 	src := `
 model OrderItem {
@@ -354,6 +367,7 @@ model OrderItem {
 }
 
 func TestPrismaEmitSQL_UpdatedAtTrigger(t *testing.T) {
+	t.Parallel()
 	// @updatedAt should emit an AFTER UPDATE trigger so the column
 	// actually updates. Without the trigger SQLite leaves the column
 	// at its insert-time value - silent data staleness.
@@ -380,6 +394,7 @@ model Note {
 }
 
 func TestPrismaEmitSQL_UUIDDefault(t *testing.T) {
+	t.Parallel()
 	// uuid() default should expand to lower(hex(randomblob(...))) etc
 	// so SQLite can actually produce a value at insert time.
 	src := `

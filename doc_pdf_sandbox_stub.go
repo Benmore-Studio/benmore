@@ -26,3 +26,5 @@ func appMCPPDFInspectRestrictedCommand(context.Context, string, string) (*exec.C
 }
 
 func appMCPPDFWorkerFailure(error) bool { return false }
+
+func appMCPPDFResourceKill(error) bool { return false }

@@ -49,6 +49,7 @@ func TestValidateOnWriteBoundsPathologicalYAML(t *testing.T) {
 }
 
 func TestYAMLGuardRefusesManyMediumMappings(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	for i := 0; i < 400; i++ {
 		fmt.Fprintf(&b, "m%d:\n", i)
@@ -63,6 +64,7 @@ func TestYAMLGuardRefusesManyMediumMappings(t *testing.T) {
 }
 
 func TestYAMLGuardAcceptsRealisticLargeInputs(t *testing.T) {
+	t.Parallel()
 	var out map[string]string
 	if err := yamlUnmarshal([]byte(flatYAML(10_000)), &out); err != nil || len(out) != 10_000 {
 		t.Fatalf("a 10,000-key translation file must load: %v (%d keys)", err, len(out))
@@ -74,6 +76,7 @@ func TestYAMLGuardAcceptsRealisticLargeInputs(t *testing.T) {
 }
 
 func TestYAMLGuardDoesNotExpandAliasesAndKeepsSyntaxErrors(t *testing.T) {
+	t.Parallel()
 	laughs := "a: &a [x,x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: [*c,*c,*c,*c,*c,*c,*c,*c,*c]\n"
 	if err := checkYAMLShape([]byte(laughs)); err != nil {
 		t.Fatalf("alias document rejected by the shape guard: %v", err)
@@ -85,6 +88,7 @@ func TestYAMLGuardDoesNotExpandAliasesAndKeepsSyntaxErrors(t *testing.T) {
 }
 
 func TestYAMLGuardChecksEveryDocumentAndSize(t *testing.T) {
+	t.Parallel()
 	if err := checkYAMLShape([]byte("a: 1\n---\n" + flatYAML(150_000))); err == nil {
 		t.Error("second document escaped the guard")
 	}

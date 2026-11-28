@@ -28,6 +28,7 @@ func TestValidateScriptSyntaxRefusesUnparsableScripts(t *testing.T) {
 }
 
 func TestValidateScriptSyntaxAcceptsValidScripts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ path, content string }{
 		{"static/app.tsx", "import bm, { type User } from 'bm';\nimport { notes } from './views/notes';\nexport function App(props: { user?: User }) {\n  return <main>{props.user?.email ?? 'guest'}</main>;\n}\n"},
 		{"static/compute/payload.ts", "export function build(name: string) {\n  return { text: `hello ${name}`, n: 2 } as const;\n}\n"},
@@ -45,6 +46,7 @@ func TestValidateScriptSyntaxAcceptsValidScripts(t *testing.T) {
 
 // Every script a new app is scaffolded with must pass the gate.
 func TestValidateScriptSyntaxAcceptsScaffold(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteHTMLScaffoldFiles(dir, "Syntax fixture"); err != nil {
 		t.Fatal(err)

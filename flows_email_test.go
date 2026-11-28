@@ -14,6 +14,7 @@ import (
 // rejected it with 422 "Missing 'html' or 'text' field".
 
 func TestResolveEmailBody_InlineHTML(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -32,6 +33,7 @@ func TestResolveEmailBody_InlineHTML(t *testing.T) {
 }
 
 func TestResolveEmailBody_InlineTextOnly(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -46,6 +48,7 @@ func TestResolveEmailBody_InlineTextOnly(t *testing.T) {
 }
 
 func TestResolveEmailBody_TemplateBareNameResolvesEmailsDir(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := os.MkdirAll(filepath.Join(app.Dir, "emails"), 0755); err != nil {
@@ -85,6 +88,7 @@ func TestResolveEmailBody_TemplateBareNameResolvesEmailsDir(t *testing.T) {
 }
 
 func TestResolveEmailBody_TemplateLiteralPathStillWorks(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if err := os.WriteFile(filepath.Join(app.Dir, "notice.html"), []byte("<p>root-level</p>"), 0644); err != nil {
@@ -101,6 +105,7 @@ func TestResolveEmailBody_TemplateLiteralPathStillWorks(t *testing.T) {
 }
 
 func TestResolveEmailBody_MissingTemplateFailsLoud(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -114,6 +119,7 @@ func TestResolveEmailBody_MissingTemplateFailsLoud(t *testing.T) {
 }
 
 func TestResolveEmailBody_NoBodyFailsLoud(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -124,6 +130,7 @@ func TestResolveEmailBody_NoBodyFailsLoud(t *testing.T) {
 }
 
 func TestWithToEmail_BodyKeysSurvive(t *testing.T) {
+	t.Parallel()
 	e := withToEmail(map[string]any{
 		"to":      "x@y.z",
 		"subject": "s",
@@ -149,6 +156,7 @@ func TestWithToEmail_BodyKeysSurvive(t *testing.T) {
 }
 
 func TestEmailTemplateCandidates(t *testing.T) {
+	t.Parallel()
 	got := emailTemplateCandidates("external-invite")
 	want := []string{
 		"external-invite", "external-invite.html",
@@ -178,6 +186,7 @@ func TestEmailTemplateCandidates(t *testing.T) {
 // interpolation, and the refusal of an unverified from-domain.
 
 func TestBuildEmailOpts_FromAndReplyToInterpolateIntoTheSend(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -205,6 +214,7 @@ func TestBuildEmailOpts_FromAndReplyToInterpolateIntoTheSend(t *testing.T) {
 }
 
 func TestBuildEmailOpts_NoFromLeavesItToEmailFrom(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -221,6 +231,7 @@ func TestBuildEmailOpts_NoFromLeavesItToEmailFrom(t *testing.T) {
 }
 
 func TestApplyStepProperty_FromAndReplyTo(t *testing.T) {
+	t.Parallel()
 	step := &FlowStep{Type: "email", Email: &FlowEmail{}}
 	applyStepProperty(step, "from", "sender@example.com")
 	applyStepProperty(step, "reply_to", "ar@example.com")
@@ -237,6 +248,7 @@ func TestApplyStepProperty_FromAndReplyTo(t *testing.T) {
 }
 
 func TestWithToEmail_FromAndReplyTo(t *testing.T) {
+	t.Parallel()
 	e := withToEmail(map[string]any{
 		"to":       "x@y.z",
 		"subject":  "s",
@@ -253,6 +265,7 @@ func TestWithToEmail_FromAndReplyTo(t *testing.T) {
 }
 
 func TestResolveEmailFrom_PerSendWinsOtherwiseEmailFrom(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "EMAIL_FROM", "no-reply@example.com")
@@ -266,6 +279,7 @@ func TestResolveEmailFrom_PerSendWinsOtherwiseEmailFrom(t *testing.T) {
 }
 
 func TestSendEmailOpts_RefusesUnverifiedFromDomain(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "EMAIL_FROM", "no-reply@example.com")
@@ -295,6 +309,7 @@ func TestSendEmailOpts_RefusesUnverifiedFromDomain(t *testing.T) {
 }
 
 func TestSameEmailDomain(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		a, b string
 		want bool

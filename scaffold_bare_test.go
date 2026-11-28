@@ -17,6 +17,7 @@ import (
 )
 
 func TestWriteBareScaffoldFilesInfraOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteBareScaffoldFiles(dir, "Email Test"); err != nil {
 		t.Fatalf("WriteBareScaffoldFiles: %v", err)
@@ -59,6 +60,7 @@ func TestWriteBareScaffoldFilesInfraOnly(t *testing.T) {
 }
 
 func TestBareScaffoldBMTypesDoesNotSuggestLocalhost(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteBareScaffoldFiles(dir, "Test"); err != nil {
 		t.Fatal(err)

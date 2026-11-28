@@ -15,6 +15,7 @@ import (
 // Values are escaped for where they land; `{{{x}}}` (sanitized HTML) and
 // `{{{{x}}}}` (raw) are the explicit ways to send markup.
 func TestHookEmailBodyEscapesRowValues(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storeAppEnv(dir, map[string]string{"APP_URL": "https://app.example.com/?a=1&b=2"})
 	t.Cleanup(func() { storeAppEnv(dir, nil) })
@@ -61,6 +62,7 @@ func TestHookEmailBodyEscapesRowValues(t *testing.T) {
 // The same holds for a flow email's inline `html:`; `text:` is plain text
 // and stays verbatim, and a template file was already escaped.
 func TestFlowEmailInlineHTMLEscapesValues(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{"note": `<script>alert(1)</script>`}}
@@ -97,6 +99,7 @@ func TestFlowEmailInlineHTMLEscapesValues(t *testing.T) {
 // An attachment's filename is written inside a quoted MIME parameter; a
 // quote in it closed the parameter and added others.
 func TestEmailAttachmentFilenameCannotInjectParameters(t *testing.T) {
+	t.Parallel()
 	raw, err := buildRawMIMEMessage("from@example.com", "to@example.com", "", "s", "", "", false, "", "<p>x</p>", "",
 		[]EmailAttachment{{Filename: "report.pdf\"; filename=\"evil.exe\r\nX-Injected: 1", Content: "aGVsbG8="}})
 	if err != nil {
@@ -114,6 +117,7 @@ func TestEmailAttachmentFilenameCannotInjectParameters(t *testing.T) {
 // A notification's link is a URL the client puts in an href; a hook fills it
 // from row values. A script-capable scheme is never stored.
 func TestNotificationLinkDropsScriptSchemes(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureNotificationsTable(app.DB)
@@ -147,6 +151,7 @@ func TestNotificationLinkDropsScriptSchemes(t *testing.T) {
 // `${{{ }}}` and `${{{{ }}}}` reach the email renderer as the sanitized and
 // raw forms with their refs translated like any other.
 func TestFlowEmailHTMLBraceFormsSurviveNormalization(t *testing.T) {
+	t.Parallel()
 	got := normalizeGHARefs(`<p>${{ steps.u.outputs.name }}</p>${{{ steps.build.outputs.html }}}${{{{ steps.build.outputs.html | default:'' }}}}`)
 	want := `<p>{{u.name}}</p>{{{build.html}}}{{{{build.html | default:''}}}}`
 	if got != want {

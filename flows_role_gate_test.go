@@ -15,6 +15,7 @@ import (
 // founding a tenant when founding_role is admin, or a group-scoped grant)
 // sits in the same session role list and used to pass it.
 func TestFlowRoleAdminNeedsGlobalAdmin(t *testing.T) {
+	t.Parallel()
 	tenantAdmin := &Session{UserID: 7, Role: "user", Roles: []string{"user", "admin"}, GroupID: "3"}
 	tenantFinance := &Session{UserID: 8, Role: "user", Roles: []string{"user", "finance"}, GroupID: "3"}
 	columnAdmin := &Session{UserID: 1, Role: "admin", Roles: []string{"admin"}}

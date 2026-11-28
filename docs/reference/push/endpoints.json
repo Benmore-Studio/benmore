@@ -1,0 +1,6 @@
+[
+  "GET /api/_push/config                → { enabled: true, public_key, mode, bound } for a signed-in caller (401 otherwise). public_key is what a browser subscribes with (applicationServerKey, base64url); mode is full or generic; bound says whether the caller's session already has a device. The route does not exist (404) while push is off",
+  "POST /api/_push/subscriptions        body: the browser's PushSubscription as JSON, { endpoint, keys: { p256dh, auth } } → { status: \"subscribed\" }. Binds the device to the caller's account and session; subscribing an endpoint again replaces its row. 422 names what is wrong with the endpoint or a key; 403 for an API token, a scoped or support session, or a cookie request without the CSRF token",
+  "DELETE /api/_push/subscriptions      body: { endpoint } → { status: \"unsubscribed\", removed } (the caller's own device only; removed is 0 when the endpoint is not theirs)",
+  "GET /_internal/push-sw.js            the service worker's push handlers, for an app's own worker to importScripts"
+]

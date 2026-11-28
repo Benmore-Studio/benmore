@@ -16,15 +16,24 @@ package main
 // connections.
 //
 // Hosted tenant processes (hostedTenantProcess) therefore default to 10 open,
-// 2 idle, a 2 minute idle lifetime and a 16 MB cache per connection: at most
-// ~160 MB of cache, released when traffic stops. Ten (not fewer) keeps
+// 10 idle, a 2 minute idle lifetime and a 16 MB cache per connection: at most
+// ~160 MB of cache, released when traffic stops. The idle cap was 2 until
+// issue #1192: under bursty load every connection past the second was closed
+// as soon as it was released and opened again (parsing the whole schema) for
+// the next request. TestHostedPoolIdleCap (perf_pool_idle_test.go) measured
+// 11,206 reopens in 10 s at 20 clients with a cap of 2 and none with 10, for
+// 10% more requests/s and about 2 MiB more RSS; the large-app harness showed
+// 298 reopens in 10 s, +9% throughput and a PATCH p99 of 960 -> 155 ms. The
+// idle cap does not raise the peak: the open cap (10) already bounds how many
+// connections and caches exist under load, and the idle lifetime still
+// closes them two minutes after traffic stops. Ten (not fewer) keeps
 // headroom for writers queued in BEGIN IMMEDIATE, each of which holds a
 // connection while it waits on the busy timeout. Self-hosted processes keep
 // the previous 25/10/64 MB defaults. Every value can be overridden through
 // the process environment:
 //
 //	BENMORE_DB_MAX_OPEN        max open connections   (hosted 10, else 25)
-//	BENMORE_DB_MAX_IDLE        max idle connections   (hosted 2,  else 10)
+//	BENMORE_DB_MAX_IDLE        max idle connections   (hosted 10, else 10)
 //	BENMORE_DB_IDLE_TIMEOUT    idle lifetime, Go duration; 0 = keep forever
 //	                           (hosted 2m, else 0)
 //	BENMORE_DB_CACHE_KIB       page cache per connection in KiB
@@ -60,7 +69,7 @@ type appDBPoolLimits struct {
 
 func defaultAppDBPoolLimits(hosted bool) appDBPoolLimits {
 	if hosted {
-		return appDBPoolLimits{maxOpen: 10, maxIdle: 2, idleTimeout: 2 * time.Minute, maxLifetime: appDBConnMaxLifetime, cacheKiB: 16000}
+		return appDBPoolLimits{maxOpen: 10, maxIdle: 10, idleTimeout: 2 * time.Minute, maxLifetime: appDBConnMaxLifetime, cacheKiB: 16000}
 	}
 	return appDBPoolLimits{maxOpen: 25, maxIdle: 10, idleTimeout: 0, maxLifetime: appDBConnMaxLifetime, cacheKiB: 64000}
 }

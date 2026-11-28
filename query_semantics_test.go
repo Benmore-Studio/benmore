@@ -53,6 +53,7 @@ func callQuerySemantics(t *testing.T, mux *http.ServeMux, spec string) []map[str
 }
 
 func TestQueryNullEqualityFilters(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, tc := range []struct {
 		name, where string
@@ -85,6 +86,7 @@ func TestQueryNullEqualityFilters(t *testing.T) {
 }
 
 func TestQueryAggregateAliases(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, alias := range []string{"total", "amount", "order"} {
 		t.Run(alias, func(t *testing.T) {
@@ -97,6 +99,7 @@ func TestQueryAggregateAliases(t *testing.T) {
 }
 
 func TestQueryAggregateAliasCollisionsRefused(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, tc := range []struct {
 		name, aggregates string
@@ -120,6 +123,7 @@ func TestQueryAggregateAliasCollisionsRefused(t *testing.T) {
 }
 
 func TestQueryAggregateAliasValidationRetained(t *testing.T) {
+	t.Parallel()
 	mux := newQuerySemanticsFixture(t)
 	for _, alias := range []string{"not an identifier", "1amount", "amount;DROP", strings.Repeat("a", 41)} {
 		t.Run(alias, func(t *testing.T) {

@@ -102,6 +102,7 @@ func TestEditorSDKAgainstRuntime(t *testing.T) {
 }
 
 func TestEditorGeneratedMutationAndHistoryTypes(t *testing.T) {
+	t.Parallel()
 	output := GenerateBMTypes(&App{Tables: []Table{{Name: "notes", Columns: []Column{{Name: "id", Type: "INTEGER", PK: true}, {Name: "deleted_at", Type: "DATETIME"}}}}})
 	packageTypes, err := os.ReadFile("packages/bm/index.d.ts")
 	if err != nil {

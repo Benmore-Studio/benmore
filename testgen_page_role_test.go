@@ -9,6 +9,7 @@ import (
 )
 
 func TestGeneratePageTestsRespectsGenericUserPageRole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

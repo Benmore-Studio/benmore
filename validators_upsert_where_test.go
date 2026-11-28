@@ -103,6 +103,7 @@ func TestUpsertWhereValidationUsesOuterSQLClauses(t *testing.T) {
 }
 
 func TestUpsertWhereAutoFixStillRepairsAmbiguousOuterSelect(t *testing.T) {
+	t.Parallel()
 	const query = `INSERT INTO dest(id) SELECT id FROM src ON CONFLICT(id) DO NOTHING`
 	count, fixed := autoFixMissingWhereTrue(query)
 	if count != 1 || fixed == query || upsertSelectNeedsWhere(fixed) {

@@ -17,6 +17,7 @@ import (
 // gate now names `${{ steps.<id>.outputs.<column> }}`, and an unresolved
 // reference fails the step before the statement runs, naming the reference.
 func TestSQLDynamicUnresolvedReferenceFailsBeforeRunning(t *testing.T) {
+	t.Parallel()
 	msg := validateSQLDynamicSafetyAt("lab", "step 0", FlowStepGHA{Run: "sql_dynamic", Query: "SELECT '{{q}}' AS v"})
 	if !strings.Contains(msg, "`${{ steps.<id>.outputs.<column> }}`") || strings.Contains(msg, "{{steps.<id>.<field>}}") {
 		t.Fatalf("write-gate message: %s", msg)

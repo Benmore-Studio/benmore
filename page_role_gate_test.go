@@ -17,6 +17,7 @@ import (
 // counts the same global sources as /_admin and a role: mode on an un-grouped
 // table, and still nothing a tenant hands out.
 func TestPageRoleGateCountsGloballyHeldRoles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

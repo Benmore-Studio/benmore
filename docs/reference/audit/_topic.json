@@ -15,6 +15,7 @@
     "values_format",
     "absent_values",
     "control_plane",
+    "platform_record",
     "impersonation"
   ]
 }

@@ -99,6 +99,7 @@ func TestParseHeadersInBackgroundFlowInCheck(t *testing.T) {
 // A file already deployed keeps loading: the loader logs the problem, as it
 // does for every step value problem, and the step stays a no-op in the worker.
 func TestParseHeadersInDeployedAsyncFlowStillLoads(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "probe.yaml")
 	source := "on:\n  request:\n    method: POST\n    path: /api/probe\n    mode: async\n" + asyncParseHeadersSteps

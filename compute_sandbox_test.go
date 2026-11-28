@@ -19,6 +19,7 @@ import (
 // tenants' files are further up. Before the fix, esbuild happily bundled
 // them and RunCompute returned their bytes.
 func TestComputeRejectsImportOutsideStatic(t *testing.T) {
+	t.Parallel()
 	// (a) sibling of static/: env.yaml one level up.
 	app := writeComputeFixture(t, "imp.ts",
 		`import s from '../env.yaml' with { type: 'text' };`+"\n"+
@@ -60,6 +61,7 @@ func TestComputeRejectsImportOutsideStatic(t *testing.T) {
 // cyclic object) used to slip past the output-size cap and land a poison
 // value in the flow's outputs. It must be rejected instead.
 func TestComputeRejectsNonSerialisableResult(t *testing.T) {
+	t.Parallel()
 	app := writeComputeFixture(t, "fn.ts",
 		`export function f(): any { return { big: 'x'.repeat(20*1024*1024), fn: function(){} }; }`)
 	if _, err := RunCompute(app, "fn", "f", nil, 0); err == nil {

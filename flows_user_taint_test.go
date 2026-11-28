@@ -144,6 +144,7 @@ jobs:
 // The profile columns are tainted and, like a data event's row, stored data:
 // the groups: tenant columns and the framework's account columns are not.
 func TestFlowUserProfileKeysSkipServerOwnedColumns(t *testing.T) {
+	t.Parallel()
 	ctx := &FlowContext{
 		App: &App{Group: &GroupConfig{Key: "org_id", RoleField: "member_role"}},
 		Data: map[string]any{"user": map[string]any{

@@ -52,6 +52,7 @@ func varyHasAcceptEncoding(h http.Header) bool {
 }
 
 func TestGzipCompressesLargeDynamicBodies(t *testing.T) {
+	t.Parallel()
 	body := benchJSONBody(16 << 10)
 	rec := gzipServe(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -84,6 +85,7 @@ func TestGzipCompressesLargeDynamicBodies(t *testing.T) {
 }
 
 func TestGzipSkipsSmallBodiesButVaries(t *testing.T) {
+	t.Parallel()
 	rec := gzipServe(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -100,6 +102,7 @@ func TestGzipSkipsSmallBodiesButVaries(t *testing.T) {
 }
 
 func TestGzipNeverTouchesBodilessOrPartialStatuses(t *testing.T) {
+	t.Parallel()
 	big := benchJSONBody(4 << 10)
 	for _, code := range []int{http.StatusNoContent, http.StatusNotModified, http.StatusPartialContent} {
 		rec := gzipServe(t, func(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +122,7 @@ func TestGzipNeverTouchesBodilessOrPartialStatuses(t *testing.T) {
 }
 
 func TestGzipPassesRangeHeadAndIncompressibleThrough(t *testing.T) {
+	t.Parallel()
 	big := benchJSONBody(8 << 10)
 	png := bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 4096)
 	cases := []struct {
@@ -152,6 +156,7 @@ func TestGzipPassesRangeHeadAndIncompressibleThrough(t *testing.T) {
 // A handler serving a pre-compressed bundle sets Content-Encoding itself; the
 // middleware must forward its bytes and headers untouched (no double gzip).
 func TestGzipPassesPrecompressedResponsesUntouched(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	_, _ = zw.Write(benchJSONBody(8 << 10))
@@ -175,6 +180,7 @@ func TestGzipPassesPrecompressedResponsesUntouched(t *testing.T) {
 }
 
 func TestGzipRespectsAcceptEncoding(t *testing.T) {
+	t.Parallel()
 	body := benchJSONBody(4 << 10)
 	h := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }
 	for _, ae := range []string{"", "identity", "gzip;q=0", "br"} {
@@ -192,6 +198,7 @@ func TestGzipRespectsAcceptEncoding(t *testing.T) {
 // Untyped bodies are sniffed from the plain bytes, not the gzip stream (which
 // net/http would label application/x-gzip).
 func TestGzipSniffsContentTypeBeforeCompressing(t *testing.T) {
+	t.Parallel()
 	html := []byte("<!DOCTYPE html><html><body>" + strings.Repeat("<p>hello</p>", 400) + "</body></html>")
 	rec := gzipServe(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(html) }, http.MethodGet, "gzip", nil)
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
@@ -203,6 +210,7 @@ func TestGzipSniffsContentTypeBeforeCompressing(t *testing.T) {
 }
 
 func TestGzipFlushStreamsCompressedChunks(t *testing.T) {
+	t.Parallel()
 	rec := gzipServe(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte("{\"n\":1}\n"))
@@ -228,6 +236,7 @@ func TestGzipFlushStreamsCompressedChunks(t *testing.T) {
 
 // Pooled writers are reset per response: concurrent responses never mix.
 func TestGzipPooledWritersAreIsolated(t *testing.T) {
+	t.Parallel()
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		wg.Add(1)

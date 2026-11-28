@@ -19,6 +19,7 @@ import (
 // policy: the required password change, the verify-email confirmation and
 // the email-change confirmation could not be submitted from a browser.
 func TestCSRFOriginGateAcceptsOpaqueOriginOnlyFromTheSameOrigin(t *testing.T) {
+	t.Parallel()
 	post := func(headers map[string]string) *http.Request {
 		r := httptest.NewRequest(http.MethodPost, "https://app.example/settings/confirm-email", strings.NewReader(url.Values{"_csrf": {authMintCSRFToken("")}}.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

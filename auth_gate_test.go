@@ -5,6 +5,7 @@ import "testing"
 // TestEmailAllowedForApp locks the multi-domain + exception-allowlist
 // gate for multi-domain signup/login restrictions.
 func TestEmailAllowedForApp(t *testing.T) {
+	t.Parallel()
 	mk := func(domain, allow string) *App {
 		return &App{Design: &DesignConfig{Auth: map[string]string{
 			"domain":       domain,

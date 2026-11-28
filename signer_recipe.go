@@ -463,29 +463,3 @@ func doRecipeBeforeRequest(req *http.Request) ([]byte, error) {
 	}
 	return respBody, nil
 }
-
-// urlEncode is the standard percent-encoding for form bodies (space → +).
-func urlEncode(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
-			b.WriteByte(c)
-		case c == '-' || c == '_' || c == '.' || c == '~':
-			b.WriteByte(c)
-		case c == ' ':
-			b.WriteByte('+')
-		default:
-			fmt.Fprintf(&b, "%%%02X", c)
-		}
-	}
-	return b.String()
-}
-
-func truncString(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}

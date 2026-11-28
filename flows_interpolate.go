@@ -731,27 +731,6 @@ func isSQLIdentChar(c byte) bool {
 	return isSQLIdentStart(c) || (c >= '0' && c <= '9')
 }
 
-// substituteColonParams replaces each `:identifier` token in template with
-// params[identifier] when present, leaving everything else (including
-// `host:8080`, `::cast` and unknown names) untouched.
-func substituteColonParams(template string, params map[string]string) string {
-	if len(params) == 0 || !strings.Contains(template, ":") {
-		return template
-	}
-	var b strings.Builder
-	i := 0
-	for i < len(template) {
-		if n, v, ok := colonParamAt(template, i, params); ok {
-			b.WriteString(v)
-			i += n
-			continue
-		}
-		b.WriteByte(template[i])
-		i++
-	}
-	return b.String()
-}
-
 // colonParamAt reports whether template[i:] starts a `:identifier` token
 // naming a known param, returning the token's length and the value. A
 // colon directly after an identifier character or another colon

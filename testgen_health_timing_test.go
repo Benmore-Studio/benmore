@@ -119,6 +119,7 @@ func TestDurationAttemptsNeverRepeatAWrongAnswer(t *testing.T) {
 // The attempts are the generator's, not a key of a test file: no spelling of
 // it in YAML sets the field, and the strict reader refuses the key.
 func TestDurationAttemptsIsNotATestFileKey(t *testing.T) {
+	t.Parallel()
 	src := "get: /health\nduration_attempts: 5\ndurationattempts: 5\nDurationAttempts: 5\nexpect: {max_duration: 10ms}\n"
 	var step AppTestStep
 	if err := yaml.Unmarshal([]byte(src), &step); err != nil {

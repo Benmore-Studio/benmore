@@ -17,6 +17,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -252,15 +253,18 @@ type tableRef struct {
 // the same pluralize+snake-case logic the emitter uses so the lookup
 // matches the actual table name on disk.
 func loadSchemaTableNames(appDir string) map[string]bool {
-	tables := map[string]bool{}
 	if data, err := os.ReadFile(filepath.Join(appDir, "schema.prisma")); err == nil {
-		if models, err := ParsePrismaSchema(string(data)); err == nil {
-			for _, m := range models {
-				tables[m.Table] = true
+		return maps.Clone(schemaTableNamesMemo.get(func() map[string]bool {
+			tables := map[string]bool{}
+			if models, err := ParsePrismaSchema(string(data)); err == nil {
+				for _, m := range models {
+					tables[m.Table] = true
+				}
 			}
-		}
-		return tables
+			return tables
+		}, "schema.prisma", string(data)))
 	}
+	tables := map[string]bool{}
 	if data, err := os.ReadFile(filepath.Join(appDir, "schema.sql")); err == nil {
 		// Parse CREATE TABLE statements to extract the table name.
 		re := regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["']?(\w+)["']?`)
@@ -271,6 +275,11 @@ func loadSchemaTableNames(appDir string) map[string]bool {
 	}
 	return tables
 }
+
+// schemaTableNamesMemo keeps the table names of a schema.prisma by its bytes
+// (source_memo.go). A check asks for them once per flow file it judges, and
+// parsing a 400 KB schema each time was 2.5 s of a 12 s check.
+var schemaTableNamesMemo = newSourceMemo[map[string]bool](256, 4<<20)
 
 // scanHooksRefs returns one tableRef per table-keyed entry in hooks.yaml.
 func scanHooksRefs(appDir string) []tableRef {

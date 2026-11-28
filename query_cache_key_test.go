@@ -8,6 +8,7 @@ import (
 )
 
 func TestQueryCacheKeyIsUnambiguous(t *testing.T) {
+	t.Parallel()
 	sql := "SELECT ? , ?"
 	if queryCacheKey("/apps/a", sql, []any{"1", "23"}, "") == queryCacheKey("/apps/a", sql, []any{"12", "3"}, "") {
 		t.Errorf("argument lists (1,23) and (12,3) share a cache key")
@@ -28,6 +29,7 @@ func TestQueryCacheKeyIsUnambiguous(t *testing.T) {
 
 // In one process serving several apps, a cached <query> is per app.
 func TestQueryCacheIsPerApp(t *testing.T) {
+	t.Parallel()
 	a := ssrTestApp(t)
 	b := ssrTestApp(t)
 	crudScopeMustExec(t, a.DB, `INSERT INTO notes (user_id, title) VALUES (1, 'app-a-row')`)

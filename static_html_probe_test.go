@@ -8,6 +8,7 @@ import "testing"
 // CMS markers, sensitive extensions) must hard-404, while real client routes
 // - including dotted route params - must still fall through to the SPA.
 func TestIsScannerProbe(t *testing.T) {
+	t.Parallel()
 	probes := []string{
 		"shop/.env", "web/.env", "var/www/.env", "root/.aws/credentials",
 		"root/.netrc", "root/.git-credentials", "s3/.aws/config", ".git/config",

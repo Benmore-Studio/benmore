@@ -134,6 +134,7 @@ func TestAppMCPDependencyShapeRefusedAtSourceTimeAndNamedAtRuntime(t *testing.T)
 // What the schema files alone cannot prepare (a column a migration adds) is
 // left to the runtime check rather than refused on a guess.
 func TestAppMCPDependencyShapeLeavesUnpreparableQueriesToRuntime(t *testing.T) {
+	t.Parallel()
 	read := func(name string) ([]byte, error) {
 		if name == "schema.sql" {
 			return []byte("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT);"), nil
@@ -154,6 +155,7 @@ func TestAppMCPDependencyShapeLeavesUnpreparableQueriesToRuntime(t *testing.T) {
 // ---- deterministic constraint failures ---------------------------------------
 
 func TestAppMCPCommandConstraintFailureClassification(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

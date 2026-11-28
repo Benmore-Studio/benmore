@@ -711,50 +711,6 @@ func BuiltWithBenmorePill(ref string) string {
 	return fmt.Sprintf(`<a href="https://benmore.ai/?ref=%s" target="_blank" rel="noopener" aria-label="Built with Benmore" style="position:fixed;bottom:16px;right:16px;z-index:99996;display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:9999px;background:#fff;border:1px solid #e4e4e7;box-shadow:0 2px 8px rgba(0,0,0,0.10);text-decoration:none;color:#18181b;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;"><img src="%s" alt="" width="20" height="20" style="display:block;width:20px;height:20px;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:5px;flex-shrink:0;"/><span style="color:#52525b;font:500 12px/1 system-ui,-apple-system,sans-serif;">Built with Benmore</span></a>`, ref, benmoreLogoDataURI)
 }
 
-// buildInfoSection renders the "Currently on" + "Testing mode"
-// metadata blocks for the badge popover. When testing mode is off,
-// returns just the site identity row; when on, adds a "Testing
-// Mode" tag + role indicator that the floating banner used to show.
-func buildInfoSection(app *App, siteName string, testing bool) string {
-	parts := []string{}
-	parts = append(parts, fmt.Sprintf(
-		`<div class="bm-ip-section"><p class="bm-ip-h">App</p><div class="bm-ip-kv"><span class="bm-ip-k">Site</span><span class="bm-ip-v">%s</span></div></div>`,
-		escapeHTMLAttr(siteName)))
-	if testing {
-		// Hotkeys live in feedback_ui.go's widget script - keep this
-		// list in sync. Rendered as a stacked block so the keys stay
-		// readable in the narrow popover (label/value would wrap
-		// awkwardly with three rows).
-		parts = append(parts, `<div class="bm-ip-section">`+
-			`<p class="bm-ip-h">Testing mode</p>`+
-			`<p style="margin:0 0 6px;font-size:12px;">Feedback widget is on. Use these from anywhere on the page:</p>`+
-			`<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px;">`+
-			`<kbd style="font-family:ui-monospace,monospace;background:rgba(0,0,0,0.06);padding:1px 6px;border-radius:4px;font-size:11px;text-align:center;">F</kbd><span>Leave a written note</span>`+
-			`<kbd style="font-family:ui-monospace,monospace;background:rgba(0,0,0,0.06);padding:1px 6px;border-radius:4px;font-size:11px;text-align:center;">E</kbd><span>Pick an element to comment on</span>`+
-			`<kbd style="font-family:ui-monospace,monospace;background:rgba(0,0,0,0.06);padding:1px 6px;border-radius:4px;font-size:11px;text-align:center;">S</kbd><span>Capture a screenshot</span>`+
-			`</div></div>`)
-	}
-	return strings.Join(parts, "\n")
-}
-
-func boolStr(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
-}
-
-// escapeHTMLAttr escapes a string for safe inclusion in an HTML attribute
-// or text node. Used by the banner to prevent injection from app metadata.
-func escapeHTMLAttr(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	s = strings.ReplaceAll(s, `"`, "&quot;")
-	s = strings.ReplaceAll(s, "'", "&#39;")
-	return s
-}
-
 // FeedbackWidgetHTML renders the floating feedback widget. testing controls
 // only the sidebar intro copy: on a draft/QA preview it names "testing mode";
 // on a published app running features.feedback it's neutral ("We'd love your

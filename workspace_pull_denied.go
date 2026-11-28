@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // pullDeniedSegments are directory names whose contents are workspace
@@ -49,27 +47,10 @@ var pullDeniedFiles = map[string]bool{
 var pullShortNameRe = regexp.MustCompile(`~[0-9]+$`)
 
 // pullFoldName canonicalizes an archive path the way the developer's file
-// system may compare names: case-folded with Unicode folding (APFS treats
-// U+017F LONG S as "s" and the Kelvin sign as "k") and without the code
-// points HFS+ ignores (zero-width joiners, direction marks, BOM), so
-// ".mcp.j<U+200C>son" cannot reach .mcp.json.
+// system may compare names: separators as forward slashes, then the shared
+// fold of every protected-name comparison (fsFoldName, fs_name_fold.go).
 func pullFoldName(name string) string {
-	var b strings.Builder
-	for _, r := range strings.ReplaceAll(filepath.ToSlash(name), "\\", "/") {
-		switch {
-		case r >= 0x200c && r <= 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x206a && r <= 0x206f, r == 0xfeff:
-			continue
-		}
-		folded := unicode.ToLower(r)
-		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-			if f < utf8.RuneSelf {
-				folded = unicode.ToLower(f)
-				break
-			}
-		}
-		b.WriteRune(folded)
-	}
-	return b.String()
+	return fsFoldName(strings.ReplaceAll(filepath.ToSlash(name), "\\", "/"))
 }
 
 func pullDeniedPath(name string) bool {

@@ -380,6 +380,7 @@ func TestConfigNamingAFrameworkTableLoadsOnANewDatabase(t *testing.T) {
 // A file that names only framework tables is a file that declares nothing,
 // not a broken one: the readers every consumer uses return no entry for it.
 func TestConfigReadersDropFrameworkTables(t *testing.T) {
+	t.Parallel()
 	if cfg, err := parseVersionedSection([]any{"_benmore_users", "sqlite_sequence"}); err != nil || cfg != nil {
 		t.Errorf("versioned: %+v, %v", cfg, err)
 	}

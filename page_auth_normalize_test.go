@@ -34,6 +34,7 @@ func TestPageAuthValuesOtherThanRequiredStillGate(t *testing.T) {
 }
 
 func TestNormalizePageAuth(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"": "", "none": "none", "NONE": "none", "public": "none", "false": "none",
 		"required": "required", " required ": "required", "true": "required", "optional": "required",

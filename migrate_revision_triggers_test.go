@@ -29,6 +29,7 @@ func revisionTriggerNames(t *testing.T, db *sql.DB, table string) []string {
 // F09.2: SQLite drops a table's triggers with DROP TABLE, so every table-rebuild
 // path must replay the connector revision triggers or writes go untracked.
 func TestAppMCPRevisionTriggersSurviveForcedMigratorRebuild(t *testing.T) {
+	t.Parallel()
 	for name, rebuild := range map[string]func(*testing.T, *sql.DB){
 		"nullability rebuild": func(t *testing.T, db *sql.DB) {
 			schema := []Table{{Name: "notes", Columns: []Column{{Name: "id", Type: "INTEGER", PK: true}, {Name: "title", Type: "TEXT", NotNull: true}}}}

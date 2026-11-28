@@ -11,6 +11,7 @@ import (
 )
 
 func TestAppMCPPurgeScrubsOnlyMatchingTransferJobsAndState(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureJobsTable(app.DB)

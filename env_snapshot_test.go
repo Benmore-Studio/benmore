@@ -47,6 +47,7 @@ func TestEnvSnapshotRejectsMalformedFilesWithoutReplacingValues(t *testing.T) {
 	}
 }
 func TestEnvSnapshotQuotedValuesRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"", " plain value ", "line one\nline two", `slashes\\and\"quotes`, "$VALUE`command`", "unicode λ"} {
 		vars, err := parseAppEnvironmentFile("FIXTURE=" + quoteAppEnvValue(value) + "\nNEXT=plain\n")
 		if err != nil || vars["FIXTURE"] != value || vars["NEXT"] != "plain" {
@@ -56,6 +57,7 @@ func TestEnvSnapshotQuotedValuesRoundTrip(t *testing.T) {
 }
 
 func TestEnvSnapshotRejectsValuesSystemdCannotLoad(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"nul\x00", "invalid\xff", "bom\uFEFF", "noncharacter\uFDD0", "plane\U0001FFFF"} {
 		if _, err := parseAppEnvironmentFile("FIXTURE=" + quoteAppEnvValue(value) + "\n"); err == nil {
 			t.Fatal("accepted a value systemd cannot load")

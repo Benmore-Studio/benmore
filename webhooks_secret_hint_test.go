@@ -10,6 +10,7 @@ import "testing"
 // (The provider-shaped secret below is joined from two pieces so this file
 // holds no key-shaped text.)
 func TestWebhookSecretHintHidesShortSecrets(t *testing.T) {
+	t.Parallel()
 	for secret, want := range map[string]string{
 		"":                                "****",
 		"abcd":                            "****",

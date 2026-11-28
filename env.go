@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,19 +20,6 @@ const appDirContextKey contextKey = "appDir"
 // WithAppDir returns a new context with the app directory set.
 func WithAppDir(ctx context.Context, dir string) context.Context {
 	return context.WithValue(ctx, appDirContextKey, dir)
-}
-
-// AppDirFromContext extracts the app directory from a request context.
-func AppDirFromContext(ctx context.Context) string {
-	if dir, ok := ctx.Value(appDirContextKey).(string); ok {
-		return dir
-	}
-	return ""
-}
-
-// AppDirFromRequest extracts the app directory from an HTTP request context.
-func AppDirFromRequest(r *http.Request) string {
-	return AppDirFromContext(r.Context())
 }
 
 // AppEnvStore holds per-app environment variables. Each app gets its own isolated map.

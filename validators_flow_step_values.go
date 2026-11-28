@@ -109,6 +109,14 @@ func flowStepValueFindings(file FlowFileGHA) (problems, sends []string) {
 			if transactional && ghaStepRunType(s) == "extract_text" {
 				problems = append(problems, where+": "+extractTextTransactionMessage)
 			}
+			if conversion := ghaStepRunType(s); isPrivateConversionStep(conversion) {
+				if file.On.Request != nil && !background {
+					problems = append(problems, where+": "+privateConversionSyncProblem(conversion))
+				}
+				if transactional {
+					problems = append(problems, where+": "+privateConversionTransactionMessage(conversion))
+				}
+			}
 			if background && ghaStepRunType(s) == "parse" && s.With["source"] == "headers" {
 				problems = append(problems, where+": "+backgroundParseHeadersProblem)
 			}
@@ -229,6 +237,18 @@ func flowStepValueProblemsOf(runType string, with map[string]any, signedIn bool)
 		return uploadRecordValueProblems(with)
 	case "extract_text":
 		return append(extractTextValueProblems(with), uploadRecordValueProblems(with)...)
+	case "convert_to_pdf", "export_docx":
+		return append(privateConversionValueProblems(runType, with), uploadRecordValueProblems(with)...)
+	case "inspect_private_upload":
+		return uploadRecordValueProblems(with)
+	case "render_pdf_signatures":
+		problems := uploadRecordValueProblems(with)
+		if flatten, set := with["flatten"]; set {
+			if _, ok := flatten.(bool); !ok {
+				problems = append(problems, fmt.Sprintf("`with.flatten: %v` must be true or false (default false).", flatten))
+			}
+		}
+		return problems
 	case "parse":
 		return parseSourceValueProblems(with)
 	}

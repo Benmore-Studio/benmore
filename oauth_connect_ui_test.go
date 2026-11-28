@@ -67,6 +67,7 @@ func runOAuthUI(t *testing.T, vm *goja.Runtime, js string) string {
 }
 
 func TestOAuthConnectUsesConfiguredRoutesAndTokenCapabilities(t *testing.T) {
+	t.Parallel()
 	vm := oauthConnectVM(t)
 	html := runOAuthUI(t, vm, `
 configured = [{provider:'google', token_storage:true}, {provider:'microsoft', token_storage:false}];
@@ -86,6 +87,7 @@ sdui.OAuthConnect(el, {providers:['google','microsoft','github','retired']}).the
 }
 
 func TestOAuthConnectReadFailuresRemainVisibleAndRecover(t *testing.T) {
+	t.Parallel()
 	vm := oauthConnectVM(t)
 	html := runOAuthUI(t, vm, `failure = '<img src=x> expired'; sdui.OAuthConnect(el).then(c => controller = c);`)
 	if !strings.Contains(html, `role="alert"`) || !strings.Contains(html, "&lt;img") || strings.Contains(html, "href=") {
@@ -102,6 +104,7 @@ func TestOAuthConnectReadFailuresRemainVisibleAndRecover(t *testing.T) {
 }
 
 func TestOAuthConnectDestroyIgnoresPendingRefresh(t *testing.T) {
+	t.Parallel()
 	vm := oauthConnectVM(t)
 	runOAuthUI(t, vm, `sdui.OAuthConnect(el).then(c => controller = c);`)
 	_, err := vm.RunString(`var resolveTokens, resolveProviders;

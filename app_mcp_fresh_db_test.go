@@ -83,6 +83,7 @@ func TestAppMCPFailedFirstBootRetriesAsFresh(t *testing.T) {
 }
 
 func TestAppMCPDatabaseIsFresh(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	if !appMCPDatabaseIsFresh(app.DB) {

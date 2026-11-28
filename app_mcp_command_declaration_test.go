@@ -56,6 +56,7 @@ func TestAppMCPCommandLoadAppCapturesSourceAndLeavesRoutesInert(t *testing.T) {
 }
 
 func TestAppMCPCommandGenerationDeepCopiesDeclaration(t *testing.T) {
+	t.Parallel()
 	max := 50
 	previewMax := 30
 	original := &FlowCommand{
@@ -142,6 +143,7 @@ func TestAppMCPCommandBindingIsPrivateAndUnique(t *testing.T) {
 }
 
 func TestAppMCPCommandPhaseReferencesUseTheirOwnSchema(t *testing.T) {
+	t.Parallel()
 	input := &AppMCPSchema{Type: "object", Required: []string{"intent"}, Properties: map[string]*AppMCPSchema{"intent": {Type: "object", Required: []string{"lookup"}, Properties: map[string]*AppMCPSchema{"lookup": {Type: "string"}}}}}
 	prepared := &AppMCPSchema{Type: "object", Required: []string{"stored"}, Properties: map[string]*AppMCPSchema{"stored": {Type: "object", Required: []string{"id"}, Properties: map[string]*AppMCPSchema{"id": {Type: "integer"}}}}}
 	step := func(kind, path string) []FlowStep {
@@ -196,6 +198,7 @@ func TestAppMCPCommandAllowsLeastPrivilegeMixedReadWriteScopes(t *testing.T) {
 }
 
 func TestAppMCPCommandNamesRejectAuthorityAliases(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"user", "user.id", "user_group_id", "params", "steps", "operation", "internal", "_private"} {
 		if commandLocalName(name) {
 			t.Fatalf("unsafe local name %q accepted", name)
@@ -212,6 +215,7 @@ func TestAppMCPCommandNamesRejectAuthorityAliases(t *testing.T) {
 }
 
 func TestAppMCPCommandSchemaNameGuardReachesNestedArrayItems(t *testing.T) {
+	t.Parallel()
 	valid := &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{
 		"groups": {Type: "array", MaxItems: intPointer(4), Items: &AppMCPSchema{Type: "array", MaxItems: intPointer(4), Items: &AppMCPSchema{Type: "object", Properties: map[string]*AppMCPSchema{"label": {Type: "string"}}}}},
 	}}

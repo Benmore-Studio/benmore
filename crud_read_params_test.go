@@ -367,6 +367,7 @@ func TestPointInTimeAndVersionReadsHonorFields(t *testing.T) {
 // pointers with their FK column, back-relations with their label, and only
 // targets that are models of the file.
 func TestPrismaParseKeepsRelationFields(t *testing.T) {
+	t.Parallel()
 	models, err := ParsePrismaSchema(readParamsSchema + `
 enum Status {
   OPEN

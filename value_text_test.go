@@ -10,6 +10,7 @@ import (
 )
 
 func TestValueTextWritesNumbersInFull(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   any
 		want string
@@ -98,6 +99,7 @@ jobs:
 
 // Hook templates read job payload rows, whose numbers are JSON-decoded.
 func TestHookRowTemplateWritesLargeNumbersInFull(t *testing.T) {
+	t.Parallel()
 	row := map[string]any{}
 	if err := json.Unmarshal([]byte(`{"duration_ms":1234567,"size":2500000.5}`), &row); err != nil {
 		t.Fatal(err)
@@ -112,6 +114,7 @@ func TestHookRowTemplateWritesLargeNumbersInFull(t *testing.T) {
 }
 
 func TestUnmarshalJSONExactKeepsLargeIntegers(t *testing.T) {
+	t.Parallel()
 	var got map[string]any
 	if err := unmarshalJSONExact([]byte(`{"snowflake":1234567890123456789,"edge":9007199254740993,"small":1234567,"neg":-9007199254740993,"f":0.5,"nested":[{"id":1234567890123456789}],"huge":1e300}`), &got); err != nil {
 		t.Fatal(err)

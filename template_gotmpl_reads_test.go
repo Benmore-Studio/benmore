@@ -436,6 +436,7 @@ func TestGotmplQueriesKeepStorageCeilingAuthorizer(t *testing.T) {
 }
 
 func TestParsePageQuerySource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		sql    string
 		table  string

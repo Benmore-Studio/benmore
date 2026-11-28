@@ -34,6 +34,7 @@ func runtimeSourceBase(t *testing.T) string {
 // Files no loader reads must not move a runtime-form digest: hosted instances
 // accumulate docs, a root README and pull-denied hidden directories.
 func TestAppMCPRuntimeFormIgnoresFilesTheRuntimeNeverReads(t *testing.T) {
+	t.Parallel()
 	dir := runtimeSourceBase(t)
 	manifest := runtimeFormManifest(t)
 	contract, execution, err := appMCPDigests(dir, manifest)
@@ -68,6 +69,7 @@ func TestAppMCPRuntimeFormIgnoresFilesTheRuntimeNeverReads(t *testing.T) {
 
 // Everything a loader reads, executes or serves still moves the digest.
 func TestAppMCPRuntimeFormBindsEveryRuntimeRead(t *testing.T) {
+	t.Parallel()
 	manifest := runtimeFormManifest(t)
 	base := runtimeSourceBase(t)
 	_, want, err := appMCPDigests(base, manifest)
@@ -97,6 +99,7 @@ func TestAppMCPRuntimeFormBindsEveryRuntimeRead(t *testing.T) {
 // The two forms never hash alike, so a manifest cannot be read in the wrong
 // form, and a digest made over the whole tree still validates as the old form.
 func TestAppMCPLegacyFormKeepsTheWholeTreeWalk(t *testing.T) {
+	t.Parallel()
 	dir := runtimeSourceBase(t)
 	legacy, err := parseAppMCPManifest([]byte(appMCPManifestFixture()))
 	if err != nil {
@@ -146,6 +149,7 @@ func TestAppMCPLegacyFormKeepsTheWholeTreeWalk(t *testing.T) {
 // A case variant or wrong-kind entry named like a runtime source is refused
 // rather than skipped: a case-insensitive file system hands it to the runtime.
 func TestAppMCPRuntimeFormRefusesAmbiguousSourceNames(t *testing.T) {
+	t.Parallel()
 	manifest := runtimeFormManifest(t)
 	for name, build := range map[string]func(dir string){
 		"config case variant":   func(dir string) { writeTestFile(t, dir, "App.yaml", "x") },
@@ -164,6 +168,7 @@ func TestAppMCPRuntimeFormRefusesAmbiguousSourceNames(t *testing.T) {
 }
 
 func TestAppMCPSourceCoversRuntimeForm(t *testing.T) {
+	t.Parallel()
 	m := runtimeFormManifest(t)
 	for path, want := range map[string]bool{
 		"app.yaml":                  true,
@@ -194,6 +199,7 @@ func TestAppMCPSourceCoversRuntimeForm(t *testing.T) {
 // A pinned OpenAPI document is runtime input wherever it lives; its siblings
 // are what a relative reference can load. Neither pulls in the rest of docs/.
 func TestAppMCPRuntimeFormBindsDeclaredOpenAPIDocuments(t *testing.T) {
+	t.Parallel()
 	m := runtimeFormManifest(t)
 	m.Connections = []AppMCPConnection{
 		{Name: "rates", OpenAPI: "openapi/rates.yaml"},
@@ -311,6 +317,7 @@ func TestAppMCPReviewUpgradesLegacyManifestWithoutLosingTheConnector(t *testing.
 // A hook's email template stays under emails/: ../ must not reach a file the
 // runtime-form digest leaves out.
 func TestHookEmailTemplateCannotClimbOutOfEmails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "docs/note.html", "<p>LEAK</p>")
 	writeTestFile(t, dir, "emails/ok.html", "<p>fine</p>")
@@ -325,6 +332,7 @@ func TestHookEmailTemplateCannotClimbOutOfEmails(t *testing.T) {
 // A reviewed app's flow email template is read from the captured bytes, so a
 // file outside the digest (docs/) is not found.
 func TestFlowEmailTemplateReadsCapturedSourceOfReviewedApp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "docs/note.html", "<p>OUTSIDE</p>")
 	writeTestFile(t, dir, "emails/in.html", "<p>ON DISK</p>")

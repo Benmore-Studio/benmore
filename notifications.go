@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -74,7 +73,7 @@ func CreateNotification(db *sql.DB, userID int64, title, body, notifType, link s
 	if err != nil {
 		return 0, err
 	}
-	announceNotification(db, userID, notifType, title)
+	announceNotification(db, id, userID, notifType, title)
 	return id, nil
 }
 
@@ -147,9 +146,12 @@ func insertNotification(ctx context.Context, exec notificationExec, userID int64
 // (realtimePrincipal.canRead), whoever caused it. It takes the path table
 // events take (BroadcastScopedDirect): in cluster mode the event is published
 // for every instance's poller, since the recipient's stream may be connected
-// to another instance than the one that stored the row.
-func announceNotification(db *sql.DB, userID int64, notifType, title string) {
+// to another instance than the one that stored the row. With web push on
+// (push: in app.yaml) the row is also sent to the recipient's subscribed devices
+// (deliverNotificationPush, webpush.go).
+func announceNotification(db *sql.DB, id, userID int64, notifType, title string) {
 	BroadcastScopedDirect(&App{DB: db}, notificationsTable, "insert", "", userID)
+	deliverNotificationPush(db, id)
 
 	log.Printf("NOTIFICATION [%s] user=%d title=%q", notifType, userID, truncateNotif(title, 60))
 }
@@ -513,26 +515,4 @@ func truncateNotif(s string, n int) string {
 		return s
 	}
 	return s[:n] + "..."
-}
-
-// CreateNotificationJSON is a convenience for creating notifications from JSON request body.
-// Used internally; not exposed as an API endpoint.
-func CreateNotificationJSON(db *sql.DB, body []byte) (int64, error) {
-	var req struct {
-		UserID int64  `json:"user_id"`
-		Title  string `json:"title"`
-		Body   string `json:"body"`
-		Type   string `json:"type"`
-		Link   string `json:"link"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		return 0, fmt.Errorf("invalid JSON: %w", err)
-	}
-	if req.UserID <= 0 {
-		return 0, fmt.Errorf("user_id is required")
-	}
-	if req.Title == "" {
-		return 0, fmt.Errorf("title is required")
-	}
-	return CreateNotification(db, req.UserID, req.Title, req.Body, req.Type, req.Link)
 }

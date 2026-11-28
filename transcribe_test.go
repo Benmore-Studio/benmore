@@ -452,6 +452,7 @@ func TestTranscribeModelPathResolution(t *testing.T) {
 // fetchTranscribeURL with an injected client + cap.
 
 func TestTranscribeURLPrivateIPRejected(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("SSRF pre-check let the request reach the server")
 	}))
@@ -469,6 +470,7 @@ func TestTranscribeURLPrivateIPRejected(t *testing.T) {
 }
 
 func TestTranscribeURLDownloadHappyPath(t *testing.T) {
+	t.Parallel()
 	const audio = "fake-audio-bytes-from-cdn"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(audio))
@@ -556,6 +558,7 @@ func assertNoTranscribeTempLeft(t *testing.T, dir string) {
 // present. Sample defaults to whisper.cpp's samples/jfk.wav convention -
 // point WHISPER_REAL_SAMPLE at a local audio file.
 func TestTranscribeRealModel(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("WHISPER_REAL_TEST") != "1" {
 		t.Skip("set WHISPER_REAL_TEST=1 (and WHISPER_REAL_SAMPLE=/path/to/jfk.wav) to run the real-model test")
 	}

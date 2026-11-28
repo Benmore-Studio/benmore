@@ -93,6 +93,7 @@ func TestRetainedColumnNoticeIsTrueAndLoggedOncePerChange(t *testing.T) {
 // Migrate reports such a column, and a nullability change it does not
 // rebuild, as kept (Retained), never as a blocked drop that needs --force.
 func TestMigrateReportsUndeclaredColumnAsRetained(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

@@ -70,6 +70,7 @@ func TestAuthSendFailuresDoNotLogTheRecipient(t *testing.T) {
 }
 
 func TestLogSendErrorRemovesTheRecipient(t *testing.T) {
+	t.Parallel()
 	err := errors.New("550 5.1.1 <Private.Person@Corp.example>: Recipient address rejected: private.person@corp.example unknown")
 	got := logSendError(err, "private.person@corp.example")
 	if strings.Contains(strings.ToLower(got), "private.person") || !strings.Contains(got, "550 5.1.1") || !strings.Contains(got, logAddressRef("private.person@corp.example")) {

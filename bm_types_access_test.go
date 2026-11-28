@@ -53,6 +53,7 @@ func typesGet(mux *http.ServeMux, path, bearer, typesToken string) *httptest.Res
 // The generated .d.ts is the whole schema (every table, column and flow
 // path). It was public even when /api/_docs was hidden.
 func TestInternalTypesRequireAdminOrTypesToken(t *testing.T) {
+	t.Parallel()
 	app, mux := newTypesAccessApp(t)
 	user := createCrudScopeSession(t, app, "user@example.com", "user", "", "")
 	admin := createCrudScopeSession(t, app, "admin@example.com", "admin", "", "")
@@ -85,6 +86,7 @@ func TestInternalTypesRequireAdminOrTypesToken(t *testing.T) {
 // flows.json stays reachable for the bm SDK but lists only what the caller
 // may call.
 func TestInternalFlowsRegistryListsCallableFlowsOnly(t *testing.T) {
+	t.Parallel()
 	app, mux := newTypesAccessApp(t)
 	user := createCrudScopeSession(t, app, "user@example.com", "user", "", "")
 	manager := createCrudScopeSession(t, app, "manager@example.com", "manager", "", "")

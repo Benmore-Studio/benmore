@@ -17,6 +17,7 @@ import (
 const reexpandSecret = "sk_reexpand_value_7f3a"
 
 func TestInterpolateCtxDoesNotExpandRequestValues(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "REEXPAND_SECRET", reexpandSecret)
@@ -47,6 +48,7 @@ func TestInterpolateCtxDoesNotExpandRequestValues(t *testing.T) {
 }
 
 func TestAPIStepDoesNotExpandEnvInsideValues(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "REEXPAND_SECRET", reexpandSecret)
@@ -71,6 +73,7 @@ func TestAPIStepDoesNotExpandEnvInsideValues(t *testing.T) {
 }
 
 func TestInterpolateRowDoesNotExpandRowValues(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "REEXPAND_SECRET", reexpandSecret)
@@ -114,6 +117,7 @@ func TestFetchTagDoesNotExpandEnvInsideRenderedData(t *testing.T) {
 }
 
 func TestPaginatedAPICursorIsLiteral(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "REEXPAND_SECRET", reexpandSecret)

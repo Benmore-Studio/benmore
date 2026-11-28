@@ -171,18 +171,6 @@ func scanRowsToMaps(rows interface {
 	return out, nil
 }
 
-// sanitizeIdent guards against injection into the FROM clause.
-// Allow [A-Za-z0-9_] only; reject anything else.
-func sanitizeIdent(s string) string {
-	var b strings.Builder
-	for _, c := range s {
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
-			b.WriteRune(c)
-		}
-	}
-	return b.String()
-}
-
 // ===== Status page =====
 // GET /_status renders a minimal HTML page (no auth) with uptime
 // summary + error rate. Pulls from _benmore_request_log; cheap query

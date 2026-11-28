@@ -15,6 +15,7 @@ import (
 // process keeps running. Pre-fix, the user had to delete + recreate
 // the entire app to escape "file is not a database" loops.
 func TestAutoRestoreFromBackup_RecoversCorrupt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Step 1: write a valid SQLite db that we'll use as the backup.
@@ -95,6 +96,7 @@ func TestAutoRestoreFromBackup_RecoversCorrupt(t *testing.T) {
 // error rather than silently succeeding or recursing. Caller (often
 // loadApp at process start) gets a chance to log + bail.
 func TestAutoRestoreFromBackup_NoBackupAvailable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Corrupt data.db, no backups dir at all.
 	if err := os.WriteFile(filepath.Join(dir, "data.db"), []byte("BROKEN"), 0600); err != nil {
@@ -115,6 +117,7 @@ func TestAutoRestoreFromBackup_NoBackupAvailable(t *testing.T) {
 // should match; everything else (permissions, missing files,
 // locked) should NOT - auto-recovery should be conservative.
 func TestIsCorruptDBErr_ClassifiesCorrectly(t *testing.T) {
+	t.Parallel()
 	corruption := []string{
 		"file is not a database",
 		"database disk image is malformed",

@@ -58,6 +58,7 @@ func TestFlowFailureRedactsEnvValuesInURLPaths(t *testing.T) {
 }
 
 func TestRedactFlowSecretValuesCoversEscapedFormsAndDerivedValues(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "HOOK_PATH", "T000/B000/xyzSECRETxyz")

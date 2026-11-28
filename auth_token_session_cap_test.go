@@ -21,6 +21,7 @@ import (
 // account's sessions without bound. The exchange still always answers; the
 // account's oldest token-exchange sessions beyond the cap end.
 func TestTokenExchangeSessionsPerAccountAreCapped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

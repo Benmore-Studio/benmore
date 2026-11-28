@@ -23,7 +23,10 @@ package main
 //
 //   - a body that is exactly one reference (`html: "{{ steps.render.outputs.html }}"`,
 //     a hook `body: "{{html}}"`) is that value as it is: the value IS the
-//     document, built by the app;
+//     document, built by the app. In a flow this holds for a value the app
+//     computed; a sole reference to text the caller sent is escaped like any
+//     other value (the write gate warns about one:
+//     validators_email_html_request_text.go);
 //   - an env value is the app's own configuration (`{{env.FOOTER_HTML}}`);
 //   - in a flow, a reference whose last pipe is `raw` (a marker that changes
 //     nothing anywhere else, so the same template renders alike on a runtime

@@ -116,6 +116,7 @@ func TestSensitiveColumnsHiddenOnEveryReadSurface(t *testing.T) {
 // password...). Content checksums are ordinary data apps display and compare;
 // hiding them broke apps that keep a ledger of changes in 2.7.237.
 func TestHashColumnsHiddenOnlyForCredentials(t *testing.T) {
+	t.Parallel()
 	for _, col := range []string{"password_hash", "code_hash", "otp_code_hash", "token_hash", "reset_hash", "api_key_hash", "pin_hash", "session_hash"} {
 		if !appSecretColumn(nil, "t", col) {
 			t.Errorf("%s must stay hidden", col)

@@ -113,6 +113,7 @@ func TestMemberOfSelfScopedMembershipTableStaysInRoom(t *testing.T) {
 }
 
 func TestMemberOfPredicateAliasesTheMembershipTable(t *testing.T) {
+	t.Parallel()
 	app := memberOfTestApp()
 	app.Tables = append(app.Tables, Table{Name: "room_members", Columns: []Column{{Name: "id"}, {Name: "room_id"}, {Name: "member_id"}, {Name: "deleted_at"}}})
 	app.Access.rules["room_members"] = map[AccessOp]string{"all": "member-of:room_members(room_id, member_id)"}

@@ -9,6 +9,7 @@ import "testing"
 // ';'-chained second statement all ran. The gate is now an allowlist over
 // the shared lexer.
 func TestValidateSQLWriteStatementRefusesBypasses(t *testing.T) {
+	t.Parallel()
 	refused := []string{
 		"/*x*/ DROP TABLE t",
 		"-- note\nDROP TABLE t",

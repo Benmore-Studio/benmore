@@ -11,6 +11,7 @@ import (
 // recipient, subject and template but not an inline `body:`, so a hook email
 // written with `body:` went out empty (or the provider refused it).
 func TestHookEmailInlineBodySurvivesTheJobQueue(t *testing.T) {
+	t.Parallel()
 	hook := Hook{Email: &EmailHook{To: "{{email}}", Subject: "Thanks", Body: "<p>Thanks {{name}}</p>"}}
 	payload := hookJobPayload(hook, "signups", map[string]any{"email": "a@example.com"})
 	// The payload is stored as JSON; decode it the way the worker does.

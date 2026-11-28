@@ -12,6 +12,7 @@ import (
 )
 
 func TestRenderDocsMarkdownHasSectionsAndRoutes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {

@@ -220,6 +220,7 @@ func TestAppMCPGeneratedTokenIsInThePreviewOnlyWhenTheAuthorPutsItThere(t *testi
 }
 
 func TestAppMCPGeneratedValuesHaveTheDeclaredShape(t *testing.T) {
+	t.Parallel()
 	declared := []FlowCommandGenerated{
 		{Name: "a", Kind: "token", Bytes: 16, Encoding: "base64url"},
 		{Name: "b", Kind: "token", Bytes: 24, Encoding: "hex"},
@@ -265,6 +266,7 @@ func generatedFixture(t *testing.T, edit func(string) string) string {
 }
 
 func TestFlowCommandGeneratedCompile(t *testing.T) {
+	t.Parallel()
 	tables := map[string]bool{"work_items": true}
 	flow, err := parseFlowCommandFile("flows/complete_item.yaml", []byte(generatedFixture(t, nil)), tables)
 	if err != nil {
@@ -330,6 +332,7 @@ func TestFlowCommandGeneratedCompile(t *testing.T) {
 }
 
 func TestAppMCPGeneratedInputSchemaCannotShadowIt(t *testing.T) {
+	t.Parallel()
 	command := &FlowCommand{Generated: []FlowCommandGenerated{{Name: "invite_token", Kind: "token", Encoding: "base64url", Bytes: 24}}}
 	manifest := commandManifest()
 	tool := manifest.Tools[0]

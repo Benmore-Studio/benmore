@@ -21,6 +21,7 @@ const relationParents = `model Dispatch {
 `
 
 func TestPrismaRelationRepairReferenceAffinity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, parentType, childType string
 		parent, child               any
@@ -54,6 +55,7 @@ func TestPrismaRelationRepairReferenceAffinity(t *testing.T) {
 }
 
 func TestPrismaRelationRepairPreservesCatalogAndHiddenRowIDs(t *testing.T) {
+	t.Parallel()
 	db, dir := migrationSafetyDB(t), t.TempDir()
 	for _, statement := range []string{
 		`CREATE TABLE dispatches(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,title TEXT NOT NULL DEFAULT '')`,
@@ -105,6 +107,7 @@ func TestPrismaRelationRepairPreservesCatalogAndHiddenRowIDs(t *testing.T) {
 }
 
 func TestPrismaRelationRepairWithoutRowIDAndForeignKeysOff(t *testing.T) {
+	t.Parallel()
 	for _, invalid := range []bool{false, true} {
 		t.Run(fmt.Sprintf("invalid_%v", invalid), func(t *testing.T) {
 			db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
@@ -146,6 +149,7 @@ func TestPrismaRelationRepairWithoutRowIDAndForeignKeysOff(t *testing.T) {
 }
 
 func TestPrismaRelationRepairJournalsAndRollbackRefusal(t *testing.T) {
+	t.Parallel()
 	for _, runtime := range []bool{false, true} {
 		t.Run(fmt.Sprintf("runtime_%v", runtime), func(t *testing.T) {
 			db, dir := migrationSafetyDB(t), t.TempDir()
@@ -213,6 +217,7 @@ func TestPrismaRelationRepairJournalsAndRollbackRefusal(t *testing.T) {
 }
 
 func TestPrismaNewRelationDefaultValidatedWithForeignKeysOff(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []bool{false, true} {
 		t.Run(fmt.Sprintf("valid_%v", valid), func(t *testing.T) {
 			db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
@@ -257,6 +262,7 @@ func TestPrismaNewRelationDefaultValidatedWithForeignKeysOff(t *testing.T) {
 }
 
 func TestPrismaNewNullableRelationDoesNotRebuildReferencedTable(t *testing.T) {
+	t.Parallel()
 	db, dir := migrationSafetyDB(t), t.TempDir()
 	if _, err := ApplyPrismaMigration(db, dir, relationNoteSource("", "")); err != nil {
 		t.Fatal(err)
@@ -292,6 +298,7 @@ func assertRelation(t *testing.T, db *sql.DB, table, column, target string) {
 }
 
 func TestPrismaAddedRelationExistingRows(t *testing.T) {
+	t.Parallel()
 	for _, sameSource := range []bool{false, true} {
 		t.Run(fmt.Sprintf("already_recorded_%v", sameSource), func(t *testing.T) {
 			db, dir := migrationSafetyDB(t), t.TempDir()
@@ -346,6 +353,7 @@ func TestPrismaAddedRelationExistingRows(t *testing.T) {
 }
 
 func TestPrismaAddedRelationNewColumn(t *testing.T) {
+	t.Parallel()
 	for _, populated := range []bool{false, true} {
 		for _, optional := range []bool{false, true} {
 			t.Run(fmt.Sprintf("populated_%v_optional_%v", populated, optional), func(t *testing.T) {
@@ -395,6 +403,7 @@ func TestPrismaAddedRelationNewColumn(t *testing.T) {
 }
 
 func TestPrismaAddedRelationInvalidRowsRollBack(t *testing.T) {
+	t.Parallel()
 	db, dir := migrationSafetyDB(t), t.TempDir()
 	initial := relationNoteSource(" dispatch_id Int?", "")
 	if _, err := ApplyPrismaMigration(db, dir, initial); err != nil {
@@ -418,6 +427,7 @@ func TestPrismaAddedRelationInvalidRowsRollBack(t *testing.T) {
 }
 
 func TestPrismaAddedRelationRefusesReferencedTable(t *testing.T) {
+	t.Parallel()
 	db, dir := migrationSafetyDB(t), t.TempDir()
 	initial := relationNoteSource(" dispatch_id Int?", "")
 	if _, err := ApplyPrismaMigration(db, dir, initial); err != nil {

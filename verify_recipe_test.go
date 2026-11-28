@@ -48,6 +48,7 @@ func verifyEnv(t *testing.T, values map[string]string) string {
 
 // hmac_sha256_body - the simplest shape. Pass: signature matches.
 func TestVerifyRecipe_HMACBody_Pass(t *testing.T) {
+	t.Parallel()
 	secret := "super-secret"
 	body := []byte(`{"event_id":"abc"}`)
 	sig := hmacHex(t, secret, body)
@@ -70,6 +71,7 @@ func TestVerifyRecipe_HMACBody_Pass(t *testing.T) {
 
 // hmac_sha256_body - tampered body fails.
 func TestVerifyRecipe_HMACBody_TamperFails(t *testing.T) {
+	t.Parallel()
 	secret := "super-secret"
 	body := []byte(`{"event_id":"abc"}`)
 	sig := hmacHex(t, secret, body) // computed for original
@@ -85,6 +87,7 @@ func TestVerifyRecipe_HMACBody_TamperFails(t *testing.T) {
 
 // hmac_sha256_body - prefix: "sha256=" strips before compare (GitHub style).
 func TestVerifyRecipe_HMACBody_StripsPrefix(t *testing.T) {
+	t.Parallel()
 	secret := "gh"
 	body := []byte(`{"ok":1}`)
 	sig := "sha256=" + hmacHex(t, secret, body)
@@ -103,6 +106,7 @@ func TestVerifyRecipe_HMACBody_StripsPrefix(t *testing.T) {
 
 // hmac_timestamp_dot_body - a webhook provider/Slack pattern, in-window pass.
 func TestVerifyRecipe_HMACTimestampDotBody_Pass(t *testing.T) {
+	t.Parallel()
 	secret := "nx"
 	body := []byte(`{"event_id":"x","exception_type":"weather"}`)
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
@@ -129,6 +133,7 @@ func TestVerifyRecipe_HMACTimestampDotBody_Pass(t *testing.T) {
 // fails even when the signature itself is valid (replay protection).
 // This is the critical security property of the timestamp variant.
 func TestVerifyRecipe_HMACTimestampDotBody_ReplayRejected(t *testing.T) {
+	t.Parallel()
 	secret := "nx"
 	body := []byte(`{"event_id":"x"}`)
 	staleTs := strconv.FormatInt(time.Now().Add(-1*time.Hour).Unix(), 10)
@@ -157,6 +162,7 @@ func TestVerifyRecipe_HMACTimestampDotBody_ReplayRejected(t *testing.T) {
 
 // hmac_timestamp_dot_body - missing timestamp header fails loudly.
 func TestVerifyRecipe_HMACTimestampDotBody_MissingTimestamp(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("POST", "/wh", bytes.NewReader([]byte("{}")))
 	r.Header.Set("X-Sig", "anything")
 
@@ -174,6 +180,7 @@ func TestVerifyRecipe_HMACTimestampDotBody_MissingTimestamp(t *testing.T) {
 // Unknown recipe names fail at runtime with a list of known options so
 // the agent sees what to fix.
 func TestVerifyRecipe_UnknownRecipeFails(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("POST", "/wh", bytes.NewReader([]byte("{}")))
 	v := &FlowVerify{Recipe: "totally_made_up", Header: "X-Sig", Secret: "s"}
 	err := runVerifyRecipe(v, r, "")
@@ -189,6 +196,7 @@ func TestVerifyRecipe_UnknownRecipeFails(t *testing.T) {
 // than silently accepting every signature. This is the same defensive
 // posture sign: recipes use.
 func TestVerifyRecipe_EmptySecretFails(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("POST", "/wh", bytes.NewReader([]byte("{}")))
 	r.Header.Set("X-Sig", "x")
 	v := &FlowVerify{Recipe: "hmac_sha256_body", Header: "X-Sig", Secret: ""}
@@ -198,6 +206,7 @@ func TestVerifyRecipe_EmptySecretFails(t *testing.T) {
 }
 
 func TestVerifyRecipe_HMACSHA1Body_CurrentAndPreviousSecrets(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"hookId":"autodesk-1"}`)
 	appDir := verifyEnv(t, map[string]string{
 		"AUTODESK_WEBHOOK_SECRET":          "current-secret",
@@ -221,6 +230,7 @@ func TestVerifyRecipe_HMACSHA1Body_CurrentAndPreviousSecrets(t *testing.T) {
 }
 
 func TestVerifyRecipe_HMACSHA1Body_RejectsWrongAndMalformed(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"hookId":"autodesk-1"}`)
 	appDir := verifyEnv(t, map[string]string{"AUTODESK_WEBHOOK_SECRET": "current-secret"})
 	v := &FlowVerify{
@@ -244,6 +254,7 @@ func TestVerifyRecipe_HMACSHA1Body_RejectsWrongAndMalformed(t *testing.T) {
 }
 
 func TestVerifyRecipe_HMACSHA1Body_ConfiguredPreviousSecretMustResolve(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{}`)
 	appDir := verifyEnv(t, map[string]string{"AUTODESK_WEBHOOK_SECRET": "current-secret"})
 	v := &FlowVerify{
@@ -261,6 +272,7 @@ func TestVerifyRecipe_HMACSHA1Body_ConfiguredPreviousSecretMustResolve(t *testin
 }
 
 func TestVerifyRecipe_PathBearer(t *testing.T) {
+	t.Parallel()
 	appDir := verifyEnv(t, map[string]string{"PROCORE_WEBHOOK_MASTER_SECRET": "master-secret"})
 	v := &FlowVerify{
 		Recipe:    "hmac_sha256_path_bearer",
@@ -308,6 +320,7 @@ func TestVerifyRecipe_PathBearer(t *testing.T) {
 }
 
 func TestValidateFlowVerifyConfig(t *testing.T) {
+	t.Parallel()
 	validSecret := "{{env.WEBHOOK_SECRET}}"
 	cases := []struct {
 		name string
@@ -525,6 +538,7 @@ func TestExecuteFlowHTTP_PathBearerRejectsBeforeSteps(t *testing.T) {
 
 // Loader: the rich map shape round-trips into Flow.VerifyConfig.
 func TestLoadFlowsGHA_VerifyRecipeShape(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	yamlBody := `
 on:
@@ -573,6 +587,7 @@ jobs:
 }
 
 func TestLoadFlowsGHA_NewVerifyRecipeShapeAndValidation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	valid := `
 on:
@@ -619,6 +634,7 @@ jobs:
 }
 
 func TestValidateFlowsYAML_RejectsUnknownVerifyRecipe(t *testing.T) {
+	t.Parallel()
 	yamlBody := `
 on:
   request:

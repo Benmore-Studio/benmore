@@ -334,6 +334,10 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	findings = append(findings, flowInputBoundsWarnings(dir, writtenPath)...)
 	findings = append(findings, flowEventTableWarnings(dir, writtenPath)...)
 	findings = append(findings, flowTransactionalSendWarnings(dir, writtenPath)...)
+	// An email step whose HTML body is only a value the caller sends: the
+	// value is escaped, so the mail shows its tags
+	// (validators_email_html_request_text.go).
+	findings = append(findings, flowEmailHTMLRequestTextWarnings(dir, writtenPath)...)
 	// Page queries and hook SQL that join a protected table by column name:
 	// refused when they run (validators_named_join.go).
 	findings = append(findings, namedJoinWarnings(dir, writtenPath)...)
@@ -858,27 +862,7 @@ func redirectWarnings(dir string) []CheckFinding {
 		if err != nil {
 			continue
 		}
-		msgs := ghaRedirectWarnings(string(data))
-		// A step id that is one of the runtime's identity names (`id: user`):
-		// the caller's values win over its outputs (flows_step_identity_ids.go).
-		msgs = append(msgs, ghaIdentityStepIDWarnings(string(data))...)
-		// Step ids that shadow a request field (advisory; v2.7.248 made a
-		// bare ref to such a name read the step).
-		msgs = append(msgs, ghaStepShadowWarnings(string(data))...)
-		// serve_file / delete_upload without `record:` where no caller
-		// signs in: every user upload is refused (flows_upload_owner.go).
-		msgs = append(msgs, ghaPrivateUploadRecordWarnings(string(data))...)
-		// delete_upload without `record:` that a public upload stops at
-		// run time (flows_upload_owner.go).
-		msgs = append(msgs, ghaPublicDeleteRecordWarnings(string(data))...)
-		// A purge_current_user flow that removes none of the person's
-		// files (account_delete_uploads.go).
-		msgs = append(msgs, ghaPurgeKeepsUploadsWarnings(string(data))...)
-		// An optional request field with no fallback where a missing value
-		// is compared, or sent, as its placeholder text
-		// (validators_flow_ignored_values.go).
-		msgs = append(msgs, ghaMissingRequestValueWarnings(string(data))...)
-		for _, msg := range msgs {
+		for _, msg := range flowFileAdvisoryWarnings(string(data)) {
 			findings = append(findings, CheckFinding{
 				Severity: "warning",
 				Source:   "flows",
@@ -888,6 +872,41 @@ func redirectWarnings(dir string) []CheckFinding {
 		}
 	}
 	return findings
+}
+
+// flowFileAdvisoryMemo keeps flowFileAdvisoryWarnings by the file's bytes
+// (source_memo.go): each warner decodes the file, and a check runs them over
+// every flow file of the app. At most 8 MiB of warnings, and a file with more
+// than 512 KiB of them (about 1500 warnings) is worked out at every check.
+var flowFileAdvisoryMemo = newSourceMemo[[]string](8192, 8<<20)
+
+// flowFileAdvisoryWarnings is what redirectWarnings reports for one flow
+// file. Every warner reads the file's content and nothing else, so the
+// result is kept by content; the slice is shared and must not be changed.
+func flowFileAdvisoryWarnings(content string) []string {
+	return flowFileAdvisoryMemo.get(func() []string {
+		msgs := ghaRedirectWarnings(content)
+		// A step id that is one of the runtime's identity names (`id: user`):
+		// the caller's values win over its outputs (flows_step_identity_ids.go).
+		msgs = append(msgs, ghaIdentityStepIDWarnings(content)...)
+		// Step ids that shadow a request field (advisory; v2.7.248 made a
+		// bare ref to such a name read the step).
+		msgs = append(msgs, ghaStepShadowWarnings(content)...)
+		// serve_file / delete_upload without `record:` where no caller
+		// signs in: every user upload is refused (flows_upload_owner.go).
+		msgs = append(msgs, ghaPrivateUploadRecordWarnings(content)...)
+		// delete_upload without `record:` that a public upload stops at
+		// run time (flows_upload_owner.go).
+		msgs = append(msgs, ghaPublicDeleteRecordWarnings(content)...)
+		// A purge_current_user flow that removes none of the person's
+		// files (account_delete_uploads.go).
+		msgs = append(msgs, ghaPurgeKeepsUploadsWarnings(content)...)
+		// An optional request field with no fallback where a missing value
+		// is compared, or sent, as its placeholder text
+		// (validators_flow_ignored_values.go).
+		msgs = append(msgs, ghaMissingRequestValueWarnings(content)...)
+		return msgs
+	}, content)
 }
 
 // flowHasRespondStep reports whether any step (including nested if/for_each
@@ -1119,6 +1138,7 @@ func tryLoadApp(dir string) string {
 		// load rewrites the file (trigger reinstalls), so the marker waits for
 		// its timestamps to settle - worth it only for a database whose
 		// quick_check would take longer than that wait.
+		_ = closeReadPool(app.DB)
 		app.leaveCleanShutdownMarker(app.DB.Close(), dbFileSize(dir) >= serveBootHandoffMinBytes)
 	}
 	return ""

@@ -12,7 +12,7 @@ import (
 // version is the release version. It defaults to the value baked here and is
 // overridden at release time via -ldflags "-X main.version=<tag>" (see the
 // public edition's .goreleaser.yaml).
-var version = "2.7.334"
+var version = "2.7.337"
 
 type appMCPCLIUsageError string
 
@@ -70,7 +70,7 @@ func main() {
 	}
 	// Operator host commands must not log in, install skills, emit telemetry,
 	// or start an app. The implementations exist only in the platform edition.
-	if cmd == "upgrade-check" || cmd == "operator-totp" || cmd == "dashboard-identity" || cmd == "tenant-helper" || cmd == "tenant-data-lock" || cmd == "backup-session" {
+	if cmd == "upgrade-check" || cmd == "operator-totp" || cmd == "dashboard-identity" || cmd == "tenant-helper" || cmd == "tenant-data-lock" || cmd == "platform-trail" || cmd == "backup-session" {
 		if serverDispatch(cmd) {
 			return
 		}
@@ -257,6 +257,9 @@ func operatorUsageText() string {
                                     Operator step-up factors, on the router host (platform)
   benmore dashboard-identity status | check
                                     Router-owned dashboard sign-in, on the router host (platform)
+  benmore platform-trail read --reason "<why>" <filters> | verify <file>
+                                    The control-plane audit trail, on the router host only: the
+                                    recorded break-glass reader, and the check of the log's chain (platform)
   benmore tenant-data-lock status   Router callers of app databases left in this binary, and the
                                     router tenant-data lock, on the router host (platform)
   benmore backup-session mint <purpose> <instance> | url <instance> <key>

@@ -11,6 +11,7 @@ import (
 )
 
 func TestPulledFileRefusesOwnershipWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -33,6 +34,7 @@ func TestPulledFileRefusesOwnershipWriteFailure(t *testing.T) {
 }
 
 func TestPrivateUploadOwnerNeedsDatabaseAndKeepsExistingOwner(t *testing.T) {
+	t.Parallel()
 	if err := recordUploadOwner(&App{}, nil, "uploads/private/fixture.pdf"); err == nil {
 		t.Fatal("private ownership accepted without a database")
 	}
@@ -68,6 +70,7 @@ func TestPrivateUploadOwnerNeedsDatabaseAndKeepsExistingOwner(t *testing.T) {
 }
 
 func TestPulledFileOwnershipReservationAllowsSameActorRetry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {

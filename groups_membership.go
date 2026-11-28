@@ -15,6 +15,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -107,17 +108,52 @@ func groupMemberValue(group *GroupConfig, session *Session) (any, bool) {
 // groupMembershipLive reports whether session holds a live membership row
 // in groupID - the check behind _switch_group and the per-request
 // revalidation of a session's cached tenant.
-func groupMembershipLive(db rowQuerier, group *GroupConfig, session *Session, groupID string) bool {
+//
+// The error is a read that could not decide (a cancelled request, a busy or
+// closed database, a schema the query does not fit): the caller has no
+// answer and must neither treat the account as removed nor write anything
+// on the strength of it. Only a read that completed and found no row
+// answers (false, nil). Reading "any error" as "not a member" let a request
+// that ended mid-read clear a session's tenant.
+func groupMembershipLive(db rowQuerier, group *GroupConfig, session *Session, groupID string) (bool, error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" || groupID == "" {
-		return false
+		return false, nil
 	}
 	member, ok := groupMemberValue(group, session)
 	if !ok {
-		return false
+		return false, nil
+	}
+	// A column check that failed is not "the table has no such column":
+	// read that way it dropped the deleted_at condition (a soft-deleted
+	// member counted as live) or closed an active_field table to everyone.
+	hasCol, metadataErr := dbColumnCheckerWith(db, group.Table, "")
+	conds := membershipLiveConds(group, group.Table, "", hasCol)
+	if err := metadataErr(); err != nil {
+		return false, err
 	}
 	var x int
 	q := fmt.Sprintf("SELECT 1 FROM %s WHERE %s = ? AND %s = ?%s LIMIT 1",
-		quoteIdent(group.Table), quoteColumn(group.Table, group.Key), quoteColumn(group.Table, group.UserField),
-		membershipLiveConds(group, group.Table, "", dbColumnChecker(db, group.Table)))
-	return db.QueryRow(q, groupID, member).Scan(&x) == nil
+		quoteIdent(group.Table), quoteColumn(group.Table, group.Key), quoteColumn(group.Table, group.UserField), conds)
+	switch err := db.QueryRow(q, groupID, member).Scan(&x); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// membershipSchemaAbsent reports a read that failed because the membership
+// table or a column the lookup names does not exist. For a session that
+// holds no tenant yet this is an answer, not a failed read: no row of a
+// table that is not there can place the account in a tenant, and an app
+// whose groups: block names a table its schema does not have (yet) keeps
+// serving requests without tenants.
+func membershipSchemaAbsent(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "no such table") || strings.Contains(msg, "no such column")
 }

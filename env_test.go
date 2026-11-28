@@ -12,6 +12,7 @@ import (
 // edit because LoadEnv only read env.yaml + os.Environ() (both frozen at
 // process start), so SIGHUP was a no-op for env vars.
 func TestLoadEnv_ReadsBenmoreEnvFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	benmoreDir := filepath.Join(dir, ".benmore")
 	if err := os.MkdirAll(benmoreDir, 0700); err != nil {
@@ -126,6 +127,7 @@ func TestLoadEnv_UnsetVarRemovedFromStore(t *testing.T) {
 // instead of the actual key - silently misconfiguring outbound
 // auth.
 func TestFlatDataForCtx_EnvOverlay_ResolvesPipeForm(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	SetAppEnv(app.Dir, "FOO_KEY", "real-key-value")
@@ -154,6 +156,7 @@ func TestFlatDataForCtx_EnvOverlay_ResolvesPipeForm(t *testing.T) {
 // env.yaml + os.Environ() like before. This covers the dev path and
 // any app that hasn't had an env.yaml edit called yet.
 func TestLoadEnv_MissingBenmoreEnvIsFine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Write env.yaml so layer 1 has something.
 	envYaml := filepath.Join(dir, "env.yaml")

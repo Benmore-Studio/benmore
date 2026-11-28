@@ -61,6 +61,7 @@ func TestAsyncFlowKeepsSQLDynamicRequestTaint(t *testing.T) {
 // TestTakeFlowRequestKeysStripsReservedField keeps the carrier field out of
 // the worker's data so it never surfaces as a flow value or SQL param.
 func TestTakeFlowRequestKeysStripsReservedField(t *testing.T) {
+	t.Parallel()
 	data := map[string]any{"term": "x", flowRequestKeysPayloadField: []any{"term"}}
 	keys := takeFlowRequestKeys(data)
 	if !keys["term"] || len(keys) != 1 {

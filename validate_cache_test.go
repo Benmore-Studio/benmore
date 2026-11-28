@@ -9,6 +9,7 @@ import (
 )
 
 func TestValidationRulesCachedPerPageSet(t *testing.T) {
+	t.Parallel()
 	app := &App{Pages: map[string]*Page{
 		"/a": {RawHTML: `<form :create="notes"><input name="title" :validate="required,minlen:3"></form>`},
 	}}
@@ -34,6 +35,7 @@ func TestValidationRulesCachedPerPageSet(t *testing.T) {
 }
 
 func TestValidateRuleRegexCached(t *testing.T) {
+	t.Parallel()
 	if err := validateRule("code", "AB12", `regex:^[A-Z]{2}\d{2}$`); err != nil {
 		t.Fatalf("valid value rejected: %v", err)
 	}

@@ -32,6 +32,7 @@ func parseOrFail(t *testing.T, src string) []PrismaModel {
 }
 
 func TestDiffSchemas_AddTable(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `model Account { id Int @id @default(autoincrement()) }`)
 	curr := parseOrFail(t, `
 model Account { id Int @id @default(autoincrement()) }
@@ -44,6 +45,7 @@ model Note { id Int @id @default(autoincrement())  body String }
 }
 
 func TestDiffSchemas_DropTable(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `
 model Account { id Int @id @default(autoincrement()) }
 model Note { id Int @id @default(autoincrement()) }
@@ -56,6 +58,7 @@ model Note { id Int @id @default(autoincrement()) }
 }
 
 func TestDiffSchemas_AddColumn(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `model Note {
   id    Int    @id @default(autoincrement())
   title String
@@ -75,6 +78,7 @@ func TestDiffSchemas_AddColumn(t *testing.T) {
 }
 
 func TestDiffSchemas_DropColumnWarns(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `model Note {
   id    Int    @id @default(autoincrement())
   title String
@@ -94,6 +98,7 @@ func TestDiffSchemas_DropColumnWarns(t *testing.T) {
 }
 
 func TestDiffSchemas_TypeChangeWarns(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `model Note {
   id  Int @id @default(autoincrement())
   age Int
@@ -112,6 +117,7 @@ func TestDiffSchemas_TypeChangeWarns(t *testing.T) {
 }
 
 func TestEmitMigrationSQL_ColumnAdd(t *testing.T) {
+	t.Parallel()
 	prev := parseOrFail(t, `model Note { id Int @id @default(autoincrement()) }`)
 	curr := parseOrFail(t, `model Note {
   id    Int    @id @default(autoincrement())
@@ -126,6 +132,7 @@ func TestEmitMigrationSQL_ColumnAdd(t *testing.T) {
 }
 
 func TestRollbackPrismaMigration_ColumnAdd(t *testing.T) {
+	t.Parallel()
 	// Forward: add column. Rollback: drop the column AND remove the
 	// _benmore_migrations row + the migration file.
 	dir := t.TempDir()
@@ -184,6 +191,7 @@ func TestRollbackPrismaMigration_ColumnAdd(t *testing.T) {
 }
 
 func TestRollbackPrismaMigration_TableAdd(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -223,6 +231,7 @@ model Note {
 }
 
 func TestRollbackPrismaMigration_TableDrop(t *testing.T) {
+	t.Parallel()
 	// Forward: drop a table. Rollback: must RECREATE the table using
 	// the previous schema source (stored in _benmore_migrations.source).
 	dir := t.TempDir()
@@ -294,6 +303,7 @@ func tableExistsHelper(t *testing.T, db *sql.DB, name string) bool {
 }
 
 func TestApplyPrismaMigration_IdempotentReconciliation(t *testing.T) {
+	t.Parallel()
 	// v2.7.37 (B10): when the live DB already contains the column the
 	// migration would add (manual ALTER, partial prior migration,
 	// truncated _benmore_migrations table, etc.), the reconciler
@@ -355,6 +365,7 @@ func TestApplyPrismaMigration_IdempotentReconciliation(t *testing.T) {
 }
 
 func TestApplyPrismaMigration_FullLifecycle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -444,6 +455,7 @@ func TestApplyPrismaMigration_FullLifecycle(t *testing.T) {
 // back-fill with a type-appropriate zero, not a text ” jammed into a numeric
 // or date column (which read-side coercion then mangles).
 func TestNotNullBackfillDefault(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"INTEGER": "0", "BIGINT": "0", "REAL": "0", "BOOLEAN": "0",
 		"DATETIME": "CURRENT_TIMESTAMP", "DATE": "CURRENT_TIMESTAMP",
@@ -473,6 +485,7 @@ func TestNotNullBackfillDefault(t *testing.T) {
 // (prefix-dominated) whole filename - else a recent pre-migrate-* backup is
 // shadowed by an older scheduled-* one and restore loses recent data.
 func TestBackupTimestampSort(t *testing.T) {
+	t.Parallel()
 	older := "/x/.benmore/backups/scheduled-20260101T000000Z.db"
 	newer := "/x/.benmore/backups/pre-migrate-20260601T120000Z.db"
 	got := []string{newer, older}

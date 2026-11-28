@@ -909,6 +909,11 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 		registerBroadcastRoutes(mux, app) // POST /api/_broadcast/{publish,subscribe,stop} (v2.7.29)
 	}
 	RegisterPWARoutes(mux, app)
+	if initialize {
+		RegisterWebPushRoutes(mux, app) // GET /api/_push/config, POST+DELETE /api/_push/subscriptions (pwa.push)
+	} else {
+		registerWebPushRoutes(mux, app)
+	}
 
 	// Cron - scheduled jobs declared in cron.yaml. Background ticker
 	// fires the matching schedule entries; integrates with the same
@@ -1316,13 +1321,16 @@ func wrapMiddleware(handler http.Handler, app *App, dev bool) http.Handler {
 	// RATE_LIMIT_PER_MIN=0). Skip wrapping rather than creating a
 	// zero-budget limiter that would 429 every request.
 	if rateLimit > 0 {
-		var limiter *RateLimiter
-		if IsClusterMode() {
-			limiter = NewSharedRateLimiter(app.DB, rateLimit, time.Minute, app.Stop)
-		} else {
-			limiter = NewRateLimiterStoppable(rateLimit, time.Minute, app.Stop)
+		newLimiter := func(rate int) *RateLimiter {
+			if IsClusterMode() {
+				return NewSharedRateLimiter(app.DB, rate, time.Minute, app.Stop)
+			}
+			return NewRateLimiterStoppable(rate, time.Minute, app.Stop)
 		}
-		handler = RateLimitMiddleware(limiter, handler)
+		// The platform's browser runner (verify journeys) has one shared
+		// bucket of its own, the larger of 2000 and the budget above
+		// (ratelimit_runner.go). With limiting off there is neither.
+		handler = appRateLimitMiddleware(app, newLimiter(rateLimit), newLimiter(browserRunnerBudget(rateLimit)), handler)
 	}
 	handler = securityHeaders(handler, dev, app)
 	// Global request-body size cap. Handlers json.Decode(r.Body) directly, so

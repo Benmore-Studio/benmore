@@ -102,6 +102,7 @@ jobs:
 // SQL text or quoted text; and a reference in a with: value, params, respond
 // body or success_when.
 func TestWriteGateAcceptsStepIDsDefinedAnywhereInTheFlow(t *testing.T) {
+	t.Parallel()
 	flow := `on:
   request: { method: POST, path: /api/ok, auth: required }
 jobs:
@@ -152,6 +153,7 @@ jobs:
 
 // Each job is its own flow, so a step id from another job never resolves.
 func TestWriteGateRefusesStepIDFromAnotherJob(t *testing.T) {
+	t.Parallel()
 	flow := `on:
   request: { method: POST, path: /api/two }
 jobs:

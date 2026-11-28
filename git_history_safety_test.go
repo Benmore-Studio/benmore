@@ -30,6 +30,7 @@ func historyGit(t *testing.T, dir string, args ...string) string {
 }
 
 func TestGitHistoryStagesOnlySourceDespiteIgnoreOverrides(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, ".gitignore", "custom.tmp\nstatic/data.db-private/\n!env.yaml\n")
@@ -94,6 +95,7 @@ func TestGitHistoryStagesOnlySourceDespiteIgnoreOverrides(t *testing.T) {
 }
 
 func TestGitHistoryRestorePreservesProtectedDirectoryObstructions(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "nested", "old source file")
@@ -122,6 +124,7 @@ func TestGitHistoryRestorePreservesProtectedDirectoryObstructions(t *testing.T) 
 }
 
 func TestGitHistoryStagesLiteralNamesAndDeletions(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	paths := []string{"*.txt", ":(glob)*", "line\nbreak.txt", "normal.txt", "delete.txt"}
@@ -144,6 +147,7 @@ func TestGitHistoryStagesLiteralNamesAndDeletions(t *testing.T) {
 }
 
 func TestGitHistoryPreservesSourceTypeChanges(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "source/child.txt", "directory version")
@@ -167,6 +171,7 @@ func TestGitHistoryPreservesSourceTypeChanges(t *testing.T) {
 }
 
 func TestGitHistoryRefusesStagedAndCommittedRuntimeData(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	for _, state := range []string{"staged", "committed", "staged removal"} {
 		t.Run(state, func(t *testing.T) {
@@ -199,6 +204,7 @@ func TestGitHistoryRefusesStagedAndCommittedRuntimeData(t *testing.T) {
 }
 
 func TestGitHistoryRestoreAndPublishRejectHistoricalSecrets(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "app.yaml", "v1")
@@ -234,6 +240,7 @@ func TestGitHistoryRestoreAndPublishRejectHistoricalSecrets(t *testing.T) {
 }
 
 func TestGitHistoryCommitFailureCannotReturnStaleSnapshot(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "app.yaml", "v1")
@@ -251,6 +258,7 @@ func TestGitHistoryCommitFailureCannotReturnStaleSnapshot(t *testing.T) {
 }
 
 func TestGitHistoryRejectsPreviouslyCommittedRollbackJournal(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "app.yaml", "fixture")
@@ -279,6 +287,7 @@ func TestGitHistoryRejectsPreviouslyCommittedRollbackJournal(t *testing.T) {
 }
 
 func TestGitHistoryPublishChecksMergedHistory(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	historyWrite(t, dir, "app.yaml", "fixture")

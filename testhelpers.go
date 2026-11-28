@@ -18,17 +18,6 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req)
 }
 
-// newTestClient returns an HTTP client that authenticates with Bearer token.
-func newTestClient(token string) *http.Client {
-	return &http.Client{
-		Timeout:   5 * 1e9,
-		Transport: &bearerTransport{token: token, base: http.DefaultTransport},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-}
-
 // smartTestValue generates a realistic test value for a column based on its name and type.
 func smartTestValue(col Column) string {
 	name := strings.ToLower(col.Name)

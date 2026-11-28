@@ -113,6 +113,7 @@ func sduiRun(t *testing.T, vm *goja.Runtime, js string) goja.Value {
 // with the token as the only credential (credentials: 'omit', so the
 // browser's own cookie session is untouched).
 func TestSDUIStepUpRevokesTheTokenItMints(t *testing.T) {
+	t.Parallel()
 	vm := sduiAuthVM(t)
 	sduiRun(t, vm, `var result; sdui.StepUp({}).then(function (v) { result = v; }); 0`)
 	sduiRun(t, vm, `submit(created[1].kids['[data-bm-body]'].kids['form'], {password: 'right-password'});`)
@@ -140,6 +141,7 @@ func TestSDUIStepUpRevokesTheTokenItMints(t *testing.T) {
 // server returns otpauth_uri, and never showed the backup codes the server
 // returns exactly once.
 func TestSDUIMfaSetupEnrollsWithPasswordAndShowsBackupCodes(t *testing.T) {
+	t.Parallel()
 	vm := sduiAuthVM(t)
 	sduiRun(t, vm, `var el = mkEl('target'); sdui.MfaSetup(el, {});`)
 	if n := sduiRun(t, vm, `enrolled.length`).ToInteger(); n != 0 {
@@ -169,6 +171,7 @@ func TestSDUIMfaSetupEnrollsWithPasswordAndShowsBackupCodes(t *testing.T) {
 // passed it to bm.mfa.disable, but the server turns the factor off only for a
 // current authenticator code, so the form could never succeed.
 func TestSDUIMfaSetupDisablesWithAnAuthenticatorCode(t *testing.T) {
+	t.Parallel()
 	vm := sduiAuthVM(t)
 	sduiRun(t, vm, `me.mfa_enabled = true; var el = mkEl('target'); sdui.MfaSetup(el, {});`)
 	html := vm.Get("el").ToObject(vm).Get("innerHTML").String()
@@ -185,6 +188,7 @@ func TestSDUIMfaSetupDisablesWithAnAuthenticatorCode(t *testing.T) {
 // script URLs but allowed any other site, so an app that forwards a ?next=
 // value became an open redirect after sign-in. Only this origin is honored.
 func TestSDUILoginRedirectStaysOnThisOrigin(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"/dashboard?tab=1":                       "/dashboard?tab=1",
 		"settings":                               "settings",

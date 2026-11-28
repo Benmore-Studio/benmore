@@ -23,6 +23,7 @@ package main
 //     author chose and are not counted.
 
 import (
+	"context"
 	"strconv"
 	"sync"
 	"time"
@@ -42,6 +43,14 @@ type extractTextResult struct {
 	complete, truncated   bool
 	quality               []string
 	pages                 []string
+	// Parallel to pages: whether Tesseract read the page, and the mean word
+	// confidence (0-100) of an OCR page (nil for a native-text page).
+	pageOCR        []bool
+	pageConfidence []*float64
+	// The tool versions the extraction ran with ("" when unknown).
+	engine appMCPPDFEngine
+	// Clockwise degrees the page was turned to read upright (0, 90, 180, 270).
+	pageRotation []int
 }
 
 func (r extractTextResult) size() int {
@@ -52,7 +61,7 @@ func (r extractTextResult) size() int {
 	for _, p := range r.pages {
 		n += len(p) + 16
 	}
-	return n
+	return n + len(r.pageOCR) + 16*len(r.pageConfidence) + 8*len(r.pageRotation)
 }
 
 type extractTextCacheEntry struct {
@@ -115,6 +124,40 @@ func extractTextCachePut(key string, r extractTextResult, now time.Time) {
 	c.entries[key] = extractTextCacheEntry{result: r, stored: now}
 	c.order = append(c.order, key)
 	c.bytes += size
+}
+
+// extractTextWaitingSources is how many runs of one app may hold a source
+// file (up to 25 MiB, DefaultIngestLimits().MaxFileBytes) while they wait for
+// the file-work slot. `run: extract_text` and `run: export_docx` read the
+// source before that wait, because the result cache is keyed by the file's
+// hash and a repeat must not wait for the slot. Without a bound every waiting
+// run held its file: 32 data-event runs were 800 MiB. With it the waiting
+// runs of an app hold 2 x 25 = 50 MiB at most, beside the 25 MiB of the run
+// that holds the slot; a further run waits for its turn to read, holding
+// nothing, inside the same bounded wait.
+//
+// A small semaphore, not a streamed hash and a second read: reading twice
+// needs a streaming read for each of the three storage backends and a check
+// that the bytes did not change in between, for the same bound. Two, not one,
+// so a repeat (a cache hit, which never waits for the slot) still gets its
+// turn to read while one run waits behind a long extraction.
+const extractTextWaitingSources = 2
+
+var extractTextSourceStages sync.Map // app dir -> chan struct{}
+
+// acquireExtractTextSourceStage waits, until ctx ends, for one of the app's
+// turns to hold a source file while waiting for the file-work slot. The
+// returned function gives the turn back; calling it again does nothing.
+func acquireExtractTextSourceStage(ctx context.Context, appDir string) (leave func(), ok bool) {
+	stages, _ := extractTextSourceStages.LoadOrStore(appDir, make(chan struct{}, extractTextWaitingSources))
+	stage := stages.(chan struct{})
+	select {
+	case stage <- struct{}{}:
+	case <-ctx.Done():
+		return nil, false
+	}
+	var once sync.Once
+	return func() { once.Do(func() { <-stage }) }, true
 }
 
 type extractTextUsage struct {

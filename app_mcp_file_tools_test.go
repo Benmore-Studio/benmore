@@ -754,7 +754,7 @@ func TestAppMCPFileToolCallsWaitForTheProcessWorkSlot(t *testing.T) {
 	app.DB.SetMaxOpenConns(1)
 	generation := snapshotAppMCPGeneration(app)
 	input := map[string]any{"file_ref": "uploads/private/source.csv", "record_id": "1"}
-	release, ok := appMCPAcquireFileWork(context.Background())
+	release, ok := appMCPAcquireFileWork(context.Background(), app.Dir)
 	if !ok {
 		t.Fatal("work slot unavailable")
 	}

@@ -123,6 +123,7 @@ func insertSession(t *testing.T, app *App, s *importSession) {
 }
 
 func TestImportableColumnsExcludesProtectedAndPK(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -143,6 +144,7 @@ func TestImportableColumnsExcludesProtectedAndPK(t *testing.T) {
 }
 
 func TestGetTableColumnsMarksAllCompositePrimaryKeys(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -169,6 +171,7 @@ func TestGetTableColumnsMarksAllCompositePrimaryKeys(t *testing.T) {
 // (import_parse.go) already tolerates it at load time, so rejecting it
 // here would only reject a file the loader itself would go on to accept.
 func TestValidateImportColumnsNormalizesLikeCSVHeaderParsing(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -185,6 +188,7 @@ func TestValidateImportColumnsNormalizesLikeCSVHeaderParsing(t *testing.T) {
 }
 
 func TestRunImportLoadsCSV(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -222,6 +226,7 @@ func TestRunImportLoadsCSV(t *testing.T) {
 }
 
 func TestRunImportNDJSONPreservesLargeInteger(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -247,6 +252,7 @@ func TestRunImportNDJSONPreservesLargeInteger(t *testing.T) {
 }
 
 func TestBoundedReaderAllowsExactLimitAndRejectsExtraByte(t *testing.T) {
+	t.Parallel()
 	got, err := io.ReadAll(&boundedReader{r: strings.NewReader("abc"), limit: 3})
 	if err != nil || string(got) != "abc" {
 		t.Fatalf("exact-limit stream = %q, %v; want abc and no error", got, err)
@@ -259,6 +265,7 @@ func TestBoundedReaderAllowsExactLimitAndRejectsExtraByte(t *testing.T) {
 }
 
 func TestRunImportGzipAllowsExactDecompressedBound(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -294,6 +301,7 @@ func TestRunImportGzipAllowsExactDecompressedBound(t *testing.T) {
 // sessions are looked up fresh from the DB row, not carried from the HTTP
 // request's ephemeral Session).
 func TestRunImportAuditEntryCarriesSubject(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	EnsureAuditLogTable(app.DB)
@@ -324,6 +332,7 @@ func TestRunImportAuditEntryCarriesSubject(t *testing.T) {
 }
 
 func TestRunImportIsAtomicOnBadRow(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE strict (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)")
@@ -362,6 +371,7 @@ func TestRunImportIsAtomicOnBadRow(t *testing.T) {
 }
 
 func TestRunImportRollsBackWhenCompletionCannotBeRecorded(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	EnsureAuditLogTable(app.DB)
@@ -405,6 +415,7 @@ func TestRunImportRollsBackWhenCompletionCannotBeRecorded(t *testing.T) {
 // longer reach it either). The purge has to happen here, as part of the
 // same terminal transition that writes "failed".
 func TestRunImportPurgesStagingOnFailure(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, "CREATE TABLE strict2 (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)")
@@ -432,6 +443,7 @@ func TestRunImportPurgesStagingOnFailure(t *testing.T) {
 }
 
 func TestRunImportRejectsChecksumMismatch(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -455,6 +467,7 @@ func TestRunImportRejectsChecksumMismatch(t *testing.T) {
 }
 
 func TestRunImportRejectsSizeMismatch(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -473,6 +486,7 @@ func TestRunImportRejectsSizeMismatch(t *testing.T) {
 }
 
 func TestRunImportRejectsEmptyResultFromNonEmptyFile(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -492,6 +506,7 @@ func TestRunImportRejectsEmptyResultFromNonEmptyFile(t *testing.T) {
 }
 
 func TestRunImportLoadsNDJSON(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -514,6 +529,7 @@ func TestRunImportLoadsNDJSON(t *testing.T) {
 }
 
 func TestRunImportIgnoresProtectedColumnInFile(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -533,6 +549,7 @@ func TestRunImportIgnoresProtectedColumnInFile(t *testing.T) {
 }
 
 func TestRunImportHonoursDefaultForOmittedColumn(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE withdefault (
@@ -565,6 +582,7 @@ func TestRunImportHonoursDefaultForOmittedColumn(t *testing.T) {
 }
 
 func TestRunImportScales(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping bulk load in -short mode")
 	}
@@ -596,6 +614,7 @@ func TestRunImportScales(t *testing.T) {
 }
 
 func TestRunImportLoadsGzipCSV(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -628,6 +647,7 @@ func TestRunImportLoadsGzipCSV(t *testing.T) {
 }
 
 func TestRunImportGzipRejectsUncompressedDigest(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -669,6 +689,7 @@ func TestRunImportGzipRejectsUncompressedDigest(t *testing.T) {
 // treating as a bomb (see
 // TestRunImportGzipHintSmallerThanCompressedDoesNotLowerCeiling below).
 func TestRunImportAbortsOnDecompressionBomb(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -716,6 +737,7 @@ func TestRunImportAbortsOnDecompressionBomb(t *testing.T) {
 // (64) was the OLD TestRunImportAbortsOnDecompressionBomb, asserting
 // abort - that assertion was itself the bug this test now proves fixed.
 func TestRunImportGzipHintSmallerThanCompressedDoesNotLowerCeiling(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -756,6 +778,7 @@ func TestRunImportGzipHintSmallerThanCompressedDoesNotLowerCeiling(t *testing.T)
 // exceeds what the (structurally partial) hint claims must still load in
 // full, not abort as a false-positive bomb.
 func TestRunImportMultiMemberGzipLoadsDespiteLastMemberOnlyHint(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -819,6 +842,7 @@ func TestRunImportMultiMemberGzipLoadsDespiteLastMemberOnlyHint(t *testing.T) {
 // upload - the guard exists to catch genuine bombs, not to require every
 // caller to declare uncompressed_bytes.
 func TestRunImportGzipFallbackRatioAllowsUndeclaredNormalContent(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
@@ -1048,6 +1072,7 @@ func TestRunImportAtTargetScale(t *testing.T) {
 // A key a later NDJSON object leaves out takes the column's DEFAULT, as a
 // column no object carries does; a key written as null stays NULL.
 func TestRunImportNDJSONMissingKeyTakesDefault(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE stock (
@@ -1084,6 +1109,7 @@ func TestRunImportNDJSONMissingKeyTakesDefault(t *testing.T) {
 // writes: text in an Int column fails the load (atomically), and a Boolean
 // takes true/false.
 func TestRunImportChecksPrismaTypes(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 	mustExec(t, app.DB, `CREATE TABLE gadgets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, qty INTEGER, live BOOLEAN)`)

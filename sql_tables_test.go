@@ -15,6 +15,7 @@ func extractAndSort(sql string) []string {
 }
 
 func TestExtractTableRefs_BasicFromAndJoin(t *testing.T) {
+	t.Parallel()
 	got := extractAndSort(`SELECT a.*, b.name FROM notes a JOIN users b ON a.user_id = b.id`)
 	want := []string{"notes", "users"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -23,6 +24,7 @@ func TestExtractTableRefs_BasicFromAndJoin(t *testing.T) {
 }
 
 func TestExtractTableRefs_UpdateInsert(t *testing.T) {
+	t.Parallel()
 	got := extractAndSort(`UPDATE notes SET title = 'x' WHERE id = 1`)
 	if len(got) != 1 || got[0] != "notes" {
 		t.Errorf("UPDATE: got %v", got)
@@ -34,6 +36,7 @@ func TestExtractTableRefs_UpdateInsert(t *testing.T) {
 }
 
 func TestExtractTableRefs_CTE_ExcludesCTEName(t *testing.T) {
+	t.Parallel()
 	// CTE `active` should NOT appear in refs; `notes` and `users` should.
 	sql := `WITH active AS (SELECT id FROM notes WHERE archived = 0)
 	        SELECT * FROM active JOIN users ON active.id = users.note_id`
@@ -45,6 +48,7 @@ func TestExtractTableRefs_CTE_ExcludesCTEName(t *testing.T) {
 }
 
 func TestExtractTableRefs_RecursiveCTE(t *testing.T) {
+	t.Parallel()
 	sql := `WITH RECURSIVE tree AS (
 	          SELECT id, parent_id FROM categories WHERE parent_id IS NULL
 	          UNION ALL
@@ -57,6 +61,7 @@ func TestExtractTableRefs_RecursiveCTE(t *testing.T) {
 }
 
 func TestExtractTableRefs_MultipleCTEs(t *testing.T) {
+	t.Parallel()
 	sql := `WITH a AS (SELECT * FROM notes), b AS (SELECT * FROM users)
 	        SELECT * FROM a JOIN b ON a.id = b.note_id`
 	got := extractAndSort(sql)
@@ -67,6 +72,7 @@ func TestExtractTableRefs_MultipleCTEs(t *testing.T) {
 }
 
 func TestExtractTableRefs_Subquery_AliasDoesntCount(t *testing.T) {
+	t.Parallel()
 	// `FROM (SELECT ...) AS t` - t is an alias, not a real table.
 	// We should pick up `notes` (the inner FROM) but NOT `t`.
 	sql := `SELECT * FROM (SELECT * FROM notes WHERE x = 1) AS t`
@@ -77,6 +83,7 @@ func TestExtractTableRefs_Subquery_AliasDoesntCount(t *testing.T) {
 }
 
 func TestExtractTableRefs_QuotedIdentifiers(t *testing.T) {
+	t.Parallel()
 	// Double-quoted and backtick-quoted identifiers must be unquoted.
 	got := extractAndSort(`SELECT * FROM "Notes" JOIN ` + "`Users`" + ` u ON 1=1`)
 	want := []string{"notes", "users"}
@@ -86,6 +93,7 @@ func TestExtractTableRefs_QuotedIdentifiers(t *testing.T) {
 }
 
 func TestExtractTableRefs_SchemaQualified(t *testing.T) {
+	t.Parallel()
 	got := extractAndSort(`SELECT * FROM main.notes WHERE id = 1`)
 	if len(got) != 1 || got[0] != "notes" {
 		t.Errorf("schema-qualified: got %v", got)
@@ -93,6 +101,7 @@ func TestExtractTableRefs_SchemaQualified(t *testing.T) {
 }
 
 func TestExtractTableRefs_NoTablesReferenced(t *testing.T) {
+	t.Parallel()
 	got := extractAndSort(`SELECT 1`)
 	if len(got) != 0 {
 		t.Errorf("scalar SELECT shouldn't ref any table: %v", got)
@@ -100,6 +109,7 @@ func TestExtractTableRefs_NoTablesReferenced(t *testing.T) {
 }
 
 func TestExtractTableRefs_CommentsStripped(t *testing.T) {
+	t.Parallel()
 	sql := `-- pull active notes
 	        SELECT * FROM notes /* used by dashboard */ WHERE active = 1`
 	got := extractAndSort(sql)
@@ -109,6 +119,7 @@ func TestExtractTableRefs_CommentsStripped(t *testing.T) {
 }
 
 func TestExtractTableRefs_StringLiteralsIgnored(t *testing.T) {
+	t.Parallel()
 	// `FROM` inside a string literal must not be parsed as a keyword.
 	sql := `SELECT 'value from foo' as x, * FROM notes`
 	got := extractAndSort(sql)

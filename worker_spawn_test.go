@@ -10,6 +10,7 @@ import (
 )
 
 func TestNoBareGoFuncInWorkers(t *testing.T) {
+	t.Parallel()
 	workerFiles := []string{
 		"cron.go",
 		"rbac.go",

@@ -9,6 +9,7 @@ import (
 )
 
 func TestBrokerConnGateBoundsPerPeerAndOverall(t *testing.T) {
+	t.Parallel()
 	g := newBrokerConnGate(3, 2)
 	const a, b, c = 700001, 700002, 700003
 	r1, ok1 := g.acquire(a)
@@ -34,6 +35,7 @@ func TestBrokerConnGateBoundsPerPeerAndOverall(t *testing.T) {
 
 // The router's own uid (first-party _platform mail) is bounded overall only.
 func TestBrokerConnGateDoesNotPerUIDLimitTheRoutersOwnUID(t *testing.T) {
+	t.Parallel()
 	g := newBrokerConnGate(8, 1)
 	for i := 0; i < 8; i++ {
 		if _, ok := g.acquire(os.Getuid()); !ok {

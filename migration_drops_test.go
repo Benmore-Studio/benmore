@@ -50,6 +50,7 @@ func TestUserMigrationThatDropsDataIsLoggedAsDestructive(t *testing.T) {
 }
 
 func TestUserMigrationFileName(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]string{
 		"migrations/0005_x.sql":        "0005_x.sql",
 		"./migrations/0005_x.sql":      "0005_x.sql",
@@ -74,6 +75,7 @@ func TestUserMigrationFileName(t *testing.T) {
 // the statement text missed the first two, so such a file was neither refused
 // nor logged.
 func TestMigrationDataDropsReadsStatementsAsSQLiteDoes(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +128,7 @@ func TestMigrationDataDropsReadsStatementsAsSQLiteDoes(t *testing.T) {
 // scratches_retired;` passed the write gate, promote and restore (2026-11-04),
 // and so did a rebuild that copied nothing.
 func TestMigrationDataDropsFollowsRenamesAndCopies(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
 		t.Fatal(err)

@@ -77,6 +77,7 @@ func TestPrismaMigrationAddsNonConstantDefaultColumnsToTableWithRows(t *testing.
 }
 
 func TestPrismaMigrationAddsNonConstantDefaultColumnToEmptyTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := openNonConstTestDB(t, dir)
 	loadSchemaForTest(t, db, dir, `model Note {
@@ -98,6 +99,7 @@ func TestPrismaMigrationAddsNonConstantDefaultColumnToEmptyTable(t *testing.T) {
 // A table another table references is not rebuilt (checkTableRebuildReferences);
 // the refusal says what to do instead of SQLite's error.
 func TestPrismaMigrationRefusesNonConstantColumnOnReferencedTableWithRows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := openNonConstTestDB(t, dir)
 	loadSchemaForTest(t, db, dir, `model Author {
@@ -137,6 +139,7 @@ model Post {
 }
 
 func TestInsertColumnDefinitionsKeepsTableConstraintsLast(t *testing.T) {
+	t.Parallel()
 	ddl := `CREATE TABLE "t_tmp" (a INTEGER NOT NULL, b TEXT, PRIMARY KEY (a, b), CHECK (a > 0)) STRICT`
 	got, err := insertColumnDefinitions(ddl, []string{"created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"})
 	if err != nil {

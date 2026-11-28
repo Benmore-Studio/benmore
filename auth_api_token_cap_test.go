@@ -20,6 +20,7 @@ import (
 // account (a script holding its session) could add rows until the app's
 // database reached its storage ceiling and every other user's writes failed.
 func TestAPITokensPerAccountAreCapped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(dir, "data.db"), dir))
 	if err != nil {

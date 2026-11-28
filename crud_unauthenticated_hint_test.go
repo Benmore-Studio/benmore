@@ -14,6 +14,7 @@ import (
 // for an anonymous visitor (round 2, L14). It is now told its credential is
 // not valid; a request with no credential keeps the public-feed hint.
 func TestUnauthenticatedHintDistinguishesRejectedCredentials(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	EnsureSessionsTable(app.DB)

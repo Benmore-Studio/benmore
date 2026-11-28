@@ -84,6 +84,7 @@ func TestAppMCPCheckAndReviewSummary(t *testing.T) {
 }
 
 func TestAppMCPSummaryListsWarnings(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	report := &appMCPInspection{SourceValid: true, ConnectorEnabled: true, ContractDigest: strings.Repeat("a", 64), ExecutionDigest: strings.Repeat("b", 64),
 		Inventory:     []appMCPInventoryEntry{{Kind: "crud", State: "exposed"}, {Kind: "crud", State: "command-only"}, {Kind: "request_flow", State: "command-only"}},

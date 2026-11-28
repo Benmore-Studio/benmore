@@ -75,6 +75,10 @@ func loadFlowsCheckedFromSourcesSkipping(dir string, allowLegacy bool, captured 
 	var commandTables map[string]bool
 	var commandColumns map[string]map[string]string
 	commandTablesLoaded := false
+	// A file whose bytes were parsed before is not parsed again
+	// (flows_parse_cache.go). The directory holds one parse per file listed
+	// here and lets go of the rest.
+	cache := flowParseCacheBegin(dir, paths)
 	for _, path := range paths {
 		var data []byte
 		var err error
@@ -83,20 +87,36 @@ func loadFlowsCheckedFromSourcesSkipping(dir string, allowLegacy bool, captured 
 			if err != nil {
 				return nil, err
 			}
+			if data == nil {
+				// No such file (the root flows.yaml is optional): nothing
+				// to parse and nothing to keep.
+				cache.absent(path)
+				continue
+			}
 		} else {
 			data = captured[path]
 			if data == nil {
 				if path != "flows.yaml" {
 					return nil, fmt.Errorf("%s: missing captured flow bytes", path)
 				}
+				cache.absent(path)
 				continue
 			}
 		}
+		key := flowParseCacheKey(path, data)
+		kept, hit := cache.get(path, key)
+		commandPresent := hit && kept.command
 		var shape map[string]any
-		if err := decodeConfigYAML(data, &shape); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		if !hit {
+			if err := decodeConfigYAML(data, &shape); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+			_, commandPresent = shape["command"]
 		}
-		if _, commandPresent := shape["command"]; commandPresent {
+		if commandPresent {
+			if !hit {
+				cache.put(path, key, &flowParseEntry{command: true})
+			}
 			if path == "flows.yaml" {
 				return nil, fmt.Errorf("%s: command declarations are only allowed in flows/<name>.yaml", path)
 			}
@@ -137,24 +157,34 @@ func loadFlowsCheckedFromSourcesSkipping(dir string, allowLegacy bool, captured 
 			out = append(out, flow)
 			continue
 		}
-		if len(shape) == 0 {
-			continue
-		}
 		var flows []Flow
-		_, on := shape["on"]
-		_, jobs := shape["jobs"]
-		if on || jobs {
-			flows, err = parseGHAFlowFileWarn(path, data, warn)
-		} else if path == "flows.yaml" {
-			if !allowLegacy {
+		if hit {
+			kept.replay(warn)
+			flows = kept.flows
+		} else {
+			if len(shape) == 0 {
+				cache.put(path, key, &flowParseEntry{})
 				continue
 			}
-			flows, err = parseLegacyFlowsYAMLWarn(data, warn)
-		} else {
-			err = fmt.Errorf("expected file-level on and jobs")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			_, on := shape["on"]
+			_, jobs := shape["jobs"]
+			if on || jobs {
+				var warnings []string
+				flows, warnings, err = parseGHAFlowFileKept(path, data, warn)
+				if err == nil {
+					cache.put(path, key, &flowParseEntry{flows: flows, warnings: warnings})
+				}
+			} else if path == "flows.yaml" {
+				if !allowLegacy {
+					continue
+				}
+				flows, err = parseLegacyFlowsYAMLWarn(data, warn)
+			} else {
+				err = fmt.Errorf("expected file-level on and jobs")
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
 		}
 		// A role gate that admits nobody but a global admin, or not the
 		// tenant admins its name suggests: a warning when the file is

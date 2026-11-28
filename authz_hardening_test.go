@@ -84,6 +84,7 @@ func accessFromYAML(t *testing.T, y string) *AccessConfig {
 // ---- Finding 1: tenant "admin" is not a global admin ----
 
 func TestHasAnyRole_TenantAdminDoesNotPassOtherRoleGates(t *testing.T) {
+	t.Parallel()
 	tenantAdmin := &Session{Role: "user", Roles: []string{"user", "admin"}}
 	if HasAnyRole(tenantAdmin, []string{"staff"}) {
 		t.Error("a tenant (membership) admin role must not satisfy role:staff")
@@ -170,6 +171,7 @@ func visibleIDs(t *testing.T, app *App, table string, s *Session) string {
 // ---- Finding 2: perm: fails closed ----
 
 func TestPermModeFailsClosedWithoutRoles(t *testing.T) {
+	t.Parallel()
 	noRoles := accessFromYAML(t, "access:\n  posts:\n    write: perm:posts.publish\n")
 	if noRoles.Allowed("perm:posts.publish", &Session{UserID: 1}, 0) {
 		t.Error("cookie session in an app without roles: must not pass perm:")
@@ -198,6 +200,7 @@ func TestPermModeFailsClosedWithoutRoles(t *testing.T) {
 // ---- Finding 3: admin console endpoints refuse delegated credentials ----
 
 func TestAdminEndpointsRequireAdminConsole(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	app.Roles = &RolesConfig{Roles: map[string]RoleDef{"admin": {Scopes: "*"}}}
 	mux := http.NewServeMux()
@@ -226,6 +229,7 @@ func TestAdminEndpointsRequireAdminConsole(t *testing.T) {
 }
 
 func TestNotificationsHonorCredentialScopes(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	mux := http.NewServeMux()
 	RegisterNotificationRoutes(mux, app)
@@ -309,6 +313,7 @@ func TestWorkflowTransitionBeforeHookSeesTargetState(t *testing.T) {
 // ---- Findings 5 + 7: include audit and per-parent cap ----
 
 func TestIncludeChildrenCappedAndAudited(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "projects", "CREATE TABLE projects (id INTEGER PRIMARY KEY, title TEXT)")
 	authzTable(t, app, "tasks", "CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT)")
@@ -352,6 +357,7 @@ func TestIncludeChildrenCappedAndAudited(t *testing.T) {
 }
 
 func TestAsOfAndVersionReadsAreAudited(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, created_at DATETIME DEFAULT '2020-01-01 00:00:00')")
 	uid := authzUser(t, app, "a@example.com", "user")
@@ -376,6 +382,7 @@ func TestAsOfAndVersionReadsAreAudited(t *testing.T) {
 // ---- Finding 6: docs never list hidden columns ----
 
 func TestDocsOmitHiddenColumns(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "integrations", "CREATE TABLE integrations (id INTEGER PRIMARY KEY, name TEXT, api_key TEXT, public_key TEXT)")
 	app.Access = accessFromYAML(t, "access:\n  integrations: everyone\n")
@@ -401,6 +408,7 @@ func TestDocsOmitHiddenColumns(t *testing.T) {
 // ---- Finding 8: deterministic tenant resolution ----
 
 func TestResolveGroupIDIsDeterministic(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	mustExec(t, app.DB, "CREATE TABLE members (email TEXT, org_id TEXT)")
 	// The index would make the planner return the smallest org_id first.
@@ -440,6 +448,7 @@ func TestBootstrapHonorsOrgWriteMode(t *testing.T) {
 // ---- Finding 11: single-row read matches the list's broad read ----
 
 func TestHandleReadHonorsEveryoneMode(t *testing.T) {
+	t.Parallel()
 	app := authzApp(t)
 	authzTable(t, app, "posts", "CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT)")
 	app.Access = accessFromYAML(t, "access:\n  posts:\n    read: everyone\n")
@@ -463,6 +472,7 @@ func TestHandleReadHonorsEveryoneMode(t *testing.T) {
 // ---- Finding 10: authorization warnings ----
 
 func TestAuthzWarnings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, content string) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {

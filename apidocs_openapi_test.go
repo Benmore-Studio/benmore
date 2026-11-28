@@ -256,6 +256,7 @@ func TestOpenAPIReadSchemaAllowsIncludeKeys(t *testing.T) {
 // TestOpenAPIColumnTypeMapping covers nullable [type,"null"] handling and the
 // JSON multi-type union, which the original tests did not exercise.
 func TestOpenAPIColumnTypeMapping(t *testing.T) {
+	t.Parallel()
 	nullable := openAPISchemaForColumn(Column{Name: "body", Type: "TEXT"})
 	if got, want := nullable["type"], []string{"string", "null"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("nullable TEXT type = %#v, want %#v", got, want)

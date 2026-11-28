@@ -11,6 +11,7 @@ import "testing"
 // POST /login 404'd nondeterministically. The conventional /login
 // route must always win, and the result must be identical every run.
 func TestDiscoverAuthPaths_DeterministicOnDuplicateType(t *testing.T) {
+	t.Parallel()
 	pages := map[string]*Page{
 		"/login":    {Route: "/login", Type: "login"},
 		"/cli-auth": {Route: "/cli-auth", Type: "login"}, // mislabeled duplicate
@@ -33,6 +34,7 @@ func TestDiscoverAuthPaths_DeterministicOnDuplicateType(t *testing.T) {
 // at the conventional route, the choice is still stable (sorted-first)
 // rather than map-order-dependent.
 func TestDiscoverAuthPaths_NonDefaultStable(t *testing.T) {
+	t.Parallel()
 	pages := map[string]*Page{
 		"/sign-in": {Route: "/sign-in", Type: "login"},
 		"/enter":   {Route: "/enter", Type: "login"},
@@ -54,6 +56,7 @@ func TestDiscoverAuthPaths_NonDefaultStable(t *testing.T) {
 // TestDiscoverAuthPaths_DefaultsWhenNoPages confirms the documented
 // fallbacks survive the rewrite.
 func TestDiscoverAuthPaths_DefaultsWhenNoPages(t *testing.T) {
+	t.Parallel()
 	p := DiscoverAuthPaths(map[string]*Page{})
 	if p.Login != "/login" || p.Signup != "/signup" || p.Logout != "/logout" {
 		t.Fatalf("defaults wrong: %+v", p)

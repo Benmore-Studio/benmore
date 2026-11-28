@@ -321,6 +321,7 @@ func TestQueryDateTimeFilterAcceptsTimeValue(t *testing.T) {
 // would still give a meaning to (a bare time, 'now', a number) keep the text
 // comparison too, because none of them sorts inside a window.
 func TestInstantComparisonWindowAgreesWithInstants(t *testing.T) {
+	t.Parallel()
 	app := newGateApp(t, `CREATE TABLE stamps (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, at DATETIME)`)
 	offsets := []string{"", "Z", "+00:00", "+05:30", "-08:00", "+14:00", "-12:00", "+14:59", "-14:59"}
 	tx, err := app.DB.Begin()
@@ -457,6 +458,7 @@ func TestListDateTimeFilterKeepsColumnIndex(t *testing.T) {
 // Only columns the driver reads as a time are compared as instants, and an
 // encrypted one never is (SQL sees ciphertext; its range filters stay dropped).
 func TestInstantFilterColumns(t *testing.T) {
+	t.Parallel()
 	cols := []Column{
 		{Name: "a", Type: "DATETIME"}, {Name: "b", Type: "date"}, {Name: "c", Type: "Timestamp"},
 		{Name: "d", Type: "TEXT"}, {Name: "e", Type: "INTEGER"}, {Name: "f", Type: "TIME"}, {Name: "sealed", Type: "DATETIME"},
@@ -699,6 +701,7 @@ func TestWorkflowWritesStoreFrameworkTimestampSpelling(t *testing.T) {
 // only the first and updated_at holds both, which is what lets a sort on
 // either stay the plain ORDER BY.
 func TestFrameworkTimestampSpellingsOrderAsInstants(t *testing.T) {
+	t.Parallel()
 	app := newGateApp(t, `CREATE TABLE ticks (id INTEGER PRIMARY KEY AUTOINCREMENT, at DATETIME)`, `CREATE INDEX idx_ticks_at ON ticks(at)`)
 	rng := rand.New(rand.NewSource(20261109))
 	base := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
@@ -876,6 +879,7 @@ func TestListDateTimeSortOnManagedTimestampsWalksIndex(t *testing.T) {
 }
 
 func TestInstantSortsAsText(t *testing.T) {
+	t.Parallel()
 	for _, c := range []Column{
 		{Name: "created_at", Type: "DATETIME", Default: "CURRENT_TIMESTAMP"},
 		{Name: "created_at", Type: "datetime", Default: "current_timestamp"},

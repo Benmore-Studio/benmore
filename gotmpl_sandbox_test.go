@@ -105,6 +105,7 @@ func TestGotmplCapsRefuseHugeAllocations(t *testing.T) {
 }
 
 func TestGotmplRegexReplaceMatchesStdlib(t *testing.T) {
+	t.Parallel()
 	fm := gotmplSprigFuncs()
 	expand := fm["regexReplaceAll"].(func(string, string, string) (string, error))
 	literal := fm["regexReplaceAllLiteral"].(func(string, string, string) (string, error))
@@ -152,6 +153,7 @@ func TestGotmplValidationIsBounded(t *testing.T) {
 // The bounded pass still reports template-intrinsic execute errors and
 // html/template escaping errors.
 func TestGotmplValidationStillReportsErrors(t *testing.T) {
+	t.Parallel()
 	for body, want := range map[string]string{
 		`{{$x := dict "only_one_arg"}}{{$x}}`:                   "even number",
 		`{{env "A" "B"}}`:                                       "wrong number of args",
@@ -216,6 +218,7 @@ func TestGotmplPartialsDoNotFollowSymlinksOutOfApp(t *testing.T) {
 }
 
 func TestGotmplRenderOutputIsBounded(t *testing.T) {
+	t.Parallel()
 	w := &gotmplLimitWriter{limit: 10}
 	if _, err := w.Write(make([]byte, 8)); err != nil {
 		t.Fatal(err)
@@ -232,6 +235,7 @@ func TestGotmplRenderOutputIsBounded(t *testing.T) {
 // single call over many references to one in-cap string allocates any
 // multiple of the cap.
 func TestGotmplValidationBoundsBuiltinEscapers(t *testing.T) {
+	t.Parallel()
 	for _, fn := range []string{"html", "js", "urlquery"} {
 		b := &gotmplValidateBudget{deadline: time.Now().Add(time.Minute)}
 		tmpl, err := ttemplate.New("p").Funcs(gotmplValidationFuncs(b)).Parse(`{{$x := repeat 4000000 "a"}}{{` + fn + ` $x $x}}`)

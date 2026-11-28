@@ -23,6 +23,7 @@ func requireGit(t *testing.T) {
 // gitEnsureRepo creates the .git directory, writes .gitignore, and
 // makes an initial commit. Idempotent across repeat calls.
 func TestGitEnsureRepo_InitializesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: test"), 0644)
@@ -52,6 +53,7 @@ func TestGitEnsureRepo_InitializesAndIsIdempotent(t *testing.T) {
 // gitAutoCommit stages everything + commits with the supplied message.
 // A second call with no changes is a no-op (no empty commits).
 func TestGitAutoCommit_CommitsAndSkipsWhenClean(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("v1"), 0644)
@@ -82,6 +84,7 @@ func TestGitAutoCommit_CommitsAndSkipsWhenClean(t *testing.T) {
 // .gitignore must keep runtime state out of git - data.db, env.yaml,
 // uploads/, .benmore/ would all flood diffs with binary/secret churn.
 func TestGitEnsureRepo_GitignoreExcludesRuntimeState(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("ok"), 0644)
@@ -115,6 +118,7 @@ func TestGitEnsureRepo_GitignoreExcludesRuntimeState(t *testing.T) {
 // NEW commit on top. History must NOT be rewritten - both the
 // original commits and the revert commit remain.
 func TestGitRevert_NonDestructive(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("v1"), 0644)
@@ -170,6 +174,7 @@ func TestGitRevert_NonDestructive(t *testing.T) {
 // gitLog returns nothing (not an error) for an uninitialized directory.
 // The MCP tool surfaces this as "no history yet" rather than an error.
 func TestGitLog_EmptyForUninitialized(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	commits, err := gitLog(dir, 10)

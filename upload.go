@@ -1215,56 +1215,6 @@ func normalizeUploadKind(kind string) (string, error) {
 	return kind, nil
 }
 
-// ParseUploadDirective extracts :upload, :max, :types from an HTML input element.
-func ParseUploadDirective(html string) (folder string, maxSize int64, types []string) {
-	// :upload="avatars"
-	if idx := strings.Index(html, `:upload="`); idx >= 0 {
-		rest := html[idx+9:]
-		if end := strings.Index(rest, `"`); end >= 0 {
-			folder = rest[:end]
-		}
-	}
-
-	// :max="5mb"
-	if idx := strings.Index(html, `:max="`); idx >= 0 {
-		rest := html[idx+6:]
-		if end := strings.Index(rest, `"`); end >= 0 {
-			sizeStr := strings.ToLower(rest[:end])
-			var n int64
-			if strings.HasSuffix(sizeStr, "mb") {
-				fmt.Sscanf(sizeStr, "%dmb", &n)
-				maxSize = n << 20
-			} else if strings.HasSuffix(sizeStr, "kb") {
-				fmt.Sscanf(sizeStr, "%dkb", &n)
-				maxSize = n << 10
-			}
-		}
-	}
-
-	// :types="jpg,png,gif"
-	if idx := strings.Index(html, `:types="`); idx >= 0 {
-		rest := html[idx+8:]
-		if end := strings.Index(rest, `"`); end >= 0 {
-			for _, t := range strings.Split(rest[:end], ",") {
-				types = append(types, strings.TrimSpace(t))
-			}
-		}
-	}
-
-	return
-}
-
-// applyUploadDispositionHeaders forces user-uploaded files to be treated
-// as non-executable in the browser. Without this, an uploaded .html or
-// .svg renders in the app's origin with full DOM access (CSP currently
-// allows 'unsafe-inline' which means stored XSS lands). We allow inline
-// rendering only for an allowlist of safe media types; everything else
-// gets Content-Disposition: attachment so browsers download instead of
-// rendering. Also sets X-Content-Type-Options to defeat MIME sniffing.
-func applyUploadDispositionHeaders(w http.ResponseWriter, fullPath string) {
-	applyUploadDispositionWithSniff(w, fullPath, func() bool { return uploadsSniffActive(fullPath) })
-}
-
 // applyUploadFileDispositionHeaders sniffs the same pinned file that the
 // caller will serve. ReadAt leaves its position unchanged for streaming.
 func applyUploadFileDispositionHeaders(w http.ResponseWriter, fullPath string, file io.ReaderAt) {
@@ -1297,19 +1247,6 @@ func applyUploadDispositionWithSniff(w http.ResponseWriter, fullPath string, sni
 	// unknown or sniffed-active) downloads instead of renders.
 	base := filepath.Base(fullPath)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+base+`"`)
-}
-
-// uploadsSniffActive reports whether the file's leading bytes sniff to an
-// active/scriptable content type (HTML, XML, SVG) that must never be
-// served inline in the app origin. Best-effort: an unreadable file is
-// treated as non-active (the extension allowlist already vetted it).
-func uploadsSniffActive(fullPath string) bool {
-	f, err := os.Open(fullPath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	return uploadsReaderSniffActive(f)
 }
 
 func uploadsReaderSniffActive(f io.ReaderAt) bool {

@@ -13,6 +13,7 @@ import (
 // caller-supplied revision to gitShow in the router process. It must be
 // treated only as a revision, never as a git option.
 func TestGitShowTreatsInputOnlyAsRevision(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: show\n"), 0644); err != nil {

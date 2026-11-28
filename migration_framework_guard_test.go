@@ -66,6 +66,7 @@ func runGuardMigration(t *testing.T, app *App, sqlText string) error {
 // table and then rewrote an audit row: the text check on audit tables applies
 // only while the triggers exist, and nothing refused writable_schema.
 func TestMigrationCannotUnseatAuditTriggersThroughWritableSchema(t *testing.T) {
+	t.Parallel()
 	app := appSQLGuardApp(t, true)
 	before := appSQLGuardSchema(t, app)
 	err := runGuardMigration(t, app, `PRAGMA writable_schema=ON;
@@ -86,6 +87,7 @@ UPDATE _benmore_audit_log SET user_email='tampered@example.com';`)
 // What takes a framework control away is refused in a migration of every
 // app, whatever the statement looks like, and the file changes nothing.
 func TestMigrationRefusesToRemoveFrameworkControls(t *testing.T) {
+	t.Parallel()
 	statements := map[string]string{
 		"writable_schema":                    `PRAGMA writable_schema = 1;`,
 		"writable_schema, main.":             "/* tidy */ PRAGMA main.writable_schema(ON);",
@@ -124,6 +126,7 @@ func TestMigrationRefusesToRemoveFrameworkControls(t *testing.T) {
 // The decision comes from the app's app.yaml: the triggers are gone here, so
 // neither they nor the text check that depends on them can be what refuses.
 func TestMigrationCannotRewriteAuditHistoryOfAHIPAAApp(t *testing.T) {
+	t.Parallel()
 	statements := map[string]string{
 		"update":             `UPDATE _benmore_audit_log SET user_email = 'tampered@example.com';`,
 		"update, quoted":     `UPDATE main."_BENMORE_audit_log" SET user_email = 'tampered@example.com' WHERE id = 1;`,
@@ -178,6 +181,7 @@ END;`,
 // row writes, dropping a framework trigger from an app table, a table rebuild
 // that takes such triggers along, and a view over a framework table.
 func TestMigrationKeepsItsSchemaWorkOnFrameworkTables(t *testing.T) {
+	t.Parallel()
 	const file = `ALTER TABLE _benmore_users ADD COLUMN plan TEXT;
 CREATE INDEX IF NOT EXISTS users_plan ON _benmore_users (plan);
 CREATE TRIGGER trg_users_signup AFTER INSERT ON _benmore_users BEGIN

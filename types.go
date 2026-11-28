@@ -246,11 +246,15 @@ func (app *App) Shutdown() {
 			// a clean WAL. Ignore errors - we still need to close the DB
 			// regardless, and the comment above describes why a failure
 			// here is survivable.
+			if err := closeReadPool(app.DB); err != nil {
+				log.Printf("shutdown: read pool: %v", err)
+			}
 			if _, err := app.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 				log.Printf("shutdown: wal_checkpoint: %v", err)
 			}
 			app.leaveCleanShutdownMarker(app.DB.Close(), true)
 		}
+		unregisterWebPushApp(app.DB)
 		// Its descriptor of data.db is closed only now that the pool is.
 		app.stopDBFileWatch()
 	})
@@ -679,6 +683,8 @@ type DesignConfig struct {
 	PWA             map[string]string               // name, short_name, icon, theme_color, offline
 	Recording       map[string]string               // enabled, production, mask_inputs
 	Compliance      string                          // app.yaml `compliance:` ("" or complianceHIPAA)
+	Push            string                          // app.yaml `push:` (true/false/generic): notifications on the user's devices (webpush.go)
+	PushContact     string                          // app.yaml `push_contact:` (mailto: or https: URL sent to push services)
 	Features        *FeaturesConfig                 // opt-in/opt-out for admin, search, sse, docs
 	AutoMemberships map[string]AutoMembershipConfig `yaml:"auto_memberships"`
 }

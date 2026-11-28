@@ -10,6 +10,7 @@ import (
 )
 
 func TestHookColumnRefWarnings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {

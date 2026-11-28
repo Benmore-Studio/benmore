@@ -141,6 +141,7 @@ func (a *testAuthenticator) get(rpID, origin string, challenge []byte, flags byt
 const testRP, testOrigin = "app.example.com", "https://app.example.com"
 
 func TestWebAuthnRegistrationAndAssertion(t *testing.T) {
+	t.Parallel()
 	for _, ed := range []bool{false, true} {
 		a := newTestAuthenticator(t, ed)
 		challenge := make([]byte, 32)
@@ -176,6 +177,7 @@ func TestWebAuthnRegistrationAndAssertion(t *testing.T) {
 }
 
 func TestWebAuthnRejections(t *testing.T) {
+	t.Parallel()
 	a := newTestAuthenticator(t, false)
 	challenge := make([]byte, 32)
 	rand.Read(challenge)
@@ -202,6 +204,7 @@ func TestWebAuthnRejections(t *testing.T) {
 }
 
 func TestCBORDecoderBounds(t *testing.T) {
+	t.Parallel()
 	deep := bytes.Repeat([]byte{0x81}, 50) // 50 nested one-element arrays
 	deep = append(deep, 0x00)
 	if _, _, err := cborDecodeFirst(deep); err == nil {

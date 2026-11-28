@@ -225,6 +225,7 @@ func TestAppMCPEffectsLeaseExpiryNeverReplaysNonProvenEffect(t *testing.T) {
 }
 
 func TestAppMCPEffectStatusNeverClaimsDeliveredWithoutEvidence(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for _, tc := range []struct{ status, err, lease, want string }{
 		{"pending", "", "", "pending"},

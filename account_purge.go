@@ -412,6 +412,7 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 		{"_benmore_webhooks", []string{"user_id"}, `DELETE FROM _benmore_webhooks WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_scheduled_tasks", []string{"user_id"}, `DELETE FROM _benmore_scheduled_tasks WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_notifications", []string{"user_id"}, `DELETE FROM _benmore_notifications WHERE user_id=?`, purgeUIDArgs, false},
+		{"_benmore_push_subscriptions", []string{"user_id"}, `DELETE FROM _benmore_push_subscriptions WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_saved_views", []string{"user_id"}, `DELETE FROM _benmore_saved_views WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_idempotency", []string{"user_id"}, `DELETE FROM _benmore_idempotency WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_benchmark_urls", []string{"user_id"}, `DELETE FROM _benmore_benchmark_urls WHERE user_id=?`, purgeUIDArgs, false},

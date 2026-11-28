@@ -14,6 +14,7 @@ import (
 // refused for that passkey. A passkey without one is checked against the
 // derived handle, as before.
 func TestPasskeyStoredUserHandle(t *testing.T) {
+	t.Parallel()
 	app, done := newTestApp(t)
 	defer done()
 	EnsureUsersTable(app.DB)

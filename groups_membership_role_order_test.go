@@ -15,6 +15,7 @@ import (
 // duplicate ("member" sorts before "org_admin") is the one an unordered
 // LIMIT 1 returned.
 func TestMembershipRoleUsesOldestDuplicate(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"rowid", "without rowid"} {
 		t.Run(shape, func(t *testing.T) {
 			dir := t.TempDir()

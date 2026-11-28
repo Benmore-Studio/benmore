@@ -44,6 +44,7 @@ func serveSW(t *testing.T, app *App) (string, http.Header) {
 }
 
 func TestServiceWorkerUnchangedWithoutOptIn(t *testing.T) {
+	t.Parallel()
 	// Even with a static/sw.js on disk, no key means the generated worker,
 	// byte for byte: running apps must not change behaviour.
 	for _, pwa := range []map[string]string{nil, {"offline": "true"}, {"name": "X"}} {
@@ -59,6 +60,7 @@ func TestServiceWorkerUnchangedWithoutOptIn(t *testing.T) {
 }
 
 func TestServiceWorkerServesAppWorkerWhenOptedIn(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"/static/sw.js", "static/sw.js", "sw.js", " /static/sw.js "} {
 		body, hdr := serveSW(t, swTestApp(t, map[string]string{"service_worker": v}))
 		if body != "// app worker\nself.addEventListener('fetch', function(){});\n" {
@@ -71,6 +73,7 @@ func TestServiceWorkerServesAppWorkerWhenOptedIn(t *testing.T) {
 }
 
 func TestServiceWorkerOptInCannotLeaveStatic(t *testing.T) {
+	t.Parallel()
 	app := swTestApp(t, map[string]string{})
 	outside := filepath.Join(t.TempDir(), "secret.js")
 	if err := os.WriteFile(outside, []byte("// outside"), 0o644); err != nil {
@@ -97,6 +100,7 @@ func TestServiceWorkerOptInCannotLeaveStatic(t *testing.T) {
 }
 
 func TestServiceWorkerReadsCurrentFile(t *testing.T) {
+	t.Parallel()
 	// Read per request, so a push of static/sw.js takes effect without a reload.
 	app := swTestApp(t, map[string]string{"service_worker": "/static/sw.js"})
 	if err := os.WriteFile(filepath.Join(app.Dir, "static", "sw.js"), []byte("// v2"), 0o644); err != nil {

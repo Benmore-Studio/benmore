@@ -191,6 +191,7 @@ func TestComputedOverEncryptedColumnCheckErrorButAppLoads(t *testing.T) {
 // missing from /api/_aggregates, and one that had a value before kept serving
 // that old value as current.
 func TestAggregateNullResultStoredAndServed(t *testing.T) {
+	t.Parallel()
 	app := ssrTestApp(t)
 	EnsureAggregatesTable(app.DB)
 	maxNote := AggregateConfig{Name: "max_note", SQL: "SELECT MAX(id) FROM notes"}
@@ -278,6 +279,7 @@ func TestAggregateNullResultStoredAndServed(t *testing.T) {
 // Apps created before NULL aggregates have value declared NOT NULL; the table
 // is rebuilt with a nullable value, keeping the stored values.
 func TestAggregatesTableUpgradeKeepsValues(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +307,7 @@ func TestAggregatesTableUpgradeKeepsValues(t *testing.T) {
 // clean, not because the analysis gave up: the compiler resolves the reads,
 // and the rewrite touches only null tests and COUNT(col).
 func TestEncryptedComputeReadAnalysis(t *testing.T) {
+	t.Parallel()
 	got := encryptedComputeAnalysisSQL(`x IS NOT NULL AND (a+b) IS NULL AND COUNT("t".y) > 0 AND COUNT(DISTINCT z) > 0 AND w NOTNULL AND 'v IS NULL' = s AND f(u) IS NULL`)
 	want := `NULL IS NOT NULL AND (a+b) IS NULL AND COUNT(NULL) > 0 AND COUNT(DISTINCT z) > 0 AND NULL NOTNULL AND 'v IS NULL' = s AND f(u) IS NULL`
 	if got != want {

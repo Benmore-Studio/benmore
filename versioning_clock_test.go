@@ -13,6 +13,7 @@ import (
 )
 
 func TestVersionHistoryClockMaterializesStartOnceAndChainsBackwardClock(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 10, 16, 12, 0, 0, 123456789, time.UTC)
 	calls := 0
 	name := fmt.Sprintf("sqlite3_benmore_versionclock_%d", time.Now().UnixNano())

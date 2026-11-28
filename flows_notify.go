@@ -208,11 +208,11 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 		}
 		// Announced once the run's transaction commits; a rollback drops it
 		// with the row. A run with no write log announces now.
-		db, kind := ctx.App.DB, notifType
+		db, kind, stored := ctx.App.DB, notifType, id
 		if ctx.Writes != nil {
-			ctx.Writes.onCommit(func() { announceNotification(db, userID, kind, title) })
+			ctx.Writes.onCommit(func() { announceNotification(db, stored, userID, kind, title) })
 		} else {
-			announceNotification(db, userID, kind, title)
+			announceNotification(db, stored, userID, kind, title)
 		}
 	} else {
 		if err := notifyRecipientExists(ctx.App.DB, userID); err != nil {
@@ -222,7 +222,7 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 		if err != nil {
 			return notifyStepError(userID, err)
 		}
-		announceNotification(ctx.App.DB, userID, notifType, title)
+		announceNotification(ctx.App.DB, id, userID, notifType, title)
 	}
 	log.Printf("flows: notify step=%q user=%d notification=%d", step.Name, userID, id)
 	ctx.setStepOutput(step.Name, map[string]any{"id": id, "user_id": userID})

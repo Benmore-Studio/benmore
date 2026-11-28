@@ -709,12 +709,13 @@ may call only these functions: `abs`, `avg`, `char`, `coalesce`, `concat`,
 `length`, `like`, `lower`, `ltrim`, `max`, `min`, `nullif`, `printf`, `quote`,
 `replace`, `round`, `rtrim`, `sign`, `sqlite_version`, `substr`,
 `substring`, `sum`, `time`, `total`, `trim`, `typeof`, `unicode`, `upper`,
-`zeroblob`, `julianday`, `strftime` and the `json`, `json_array`,
+`zeroblob`, `julianday`, `strftime`, the keywords `current_date`,
+`current_time`, `current_timestamp` and the `json`, `json_array`,
 `json_array_length`, `json_group_array`, `json_extract`,
 `json_insert`, `json_object`, `json_patch`, `json_remove`, `json_replace`,
-`json_set`, `json_type`, `json_valid`, `json_quote` family, plus `raise`, `current_timestamp`
-and `benmore_encrypt`, which only triggers may call. Any other call (`random`, `randomblob`, `iif`) and bare
-`current_date`/`current_time` make enrollment fail, so the trigger is refused when
+`json_set`, `json_type`, `json_valid`, `json_quote` family, plus `raise`
+and `benmore_encrypt`, which only triggers may call. Any other call (`random`, `randomblob`, `iif`)
+makes enrollment fail, so the trigger is refused when
 you enable writes, not on the first command.
 
 ### Review text for the approver

@@ -13,6 +13,7 @@ import (
 )
 
 func TestScaffoldSharedAgentContractMatchesEdition(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteBareScaffoldFiles(dir, "Fixture"); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestScaffoldSharedAgentContractMatchesEdition(t *testing.T) {
 }
 
 func TestHTMLScaffoldCarriesQASelectorsAndStarterJourney(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteHTMLScaffoldFiles(dir, "QA App"); err != nil {
 		t.Fatal(err)
@@ -91,6 +93,7 @@ func TestHTMLScaffoldCarriesQASelectorsAndStarterJourney(t *testing.T) {
 // address, as a refusal prints one, is read with `benmore docs`, so the
 // notation may appear only where the file says so.
 func TestFrameworkScaffoldNamesOnlyItsOwnCommands(t *testing.T) {
+	t.Parallel()
 	if editionName != "framework" {
 		t.Skip("the hosted editions have these commands and tools")
 	}
@@ -140,6 +143,7 @@ func TestFrameworkScaffoldNamesOnlyItsOwnCommands(t *testing.T) {
 // what the starter's own files import. It typed update() as the row and a
 // change event as carrying one, and had no Note export for views/notes.tsx.
 func TestScaffoldTypesPlaceholderMatchesTheRuntime(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteHTMLScaffoldFiles(dir, "Types"); err != nil {
 		t.Fatal(err)

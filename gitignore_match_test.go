@@ -150,6 +150,7 @@ var gitignoreCases = []struct {
 }
 
 func TestGitignoreMatcher(t *testing.T) {
+	t.Parallel()
 	for _, tc := range gitignoreCases {
 		t.Run(tc.name, func(t *testing.T) {
 			matcher := parseGitignore(tc.gitignore)
@@ -351,6 +352,7 @@ func TestWorkspaceIgnoredFilesAgreesWithGit(t *testing.T) {
 }
 
 func TestGitignoreMatcherDirectoriesAndRules(t *testing.T) {
+	t.Parallel()
 	matcher := parseGitignore("# header\ncache/\n*.tmp\n!keep.tmp\n")
 	for _, tc := range []struct {
 		rel   string
@@ -385,6 +387,7 @@ func TestGitignoreMatcherDirectoriesAndRules(t *testing.T) {
 }
 
 func TestLoadWorkspaceGitignore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if loadWorkspaceGitignore(dir) != nil {
 		t.Fatal("no .gitignore must give no matcher")

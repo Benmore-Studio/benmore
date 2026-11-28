@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsTextAffinity(t *testing.T) {
+	t.Parallel()
 	// SQLite type-affinity rules: TEXT affinity when the declared type
 	// contains CHAR, CLOB or TEXT. Everything else is numeric/blob here.
 	cases := []struct {
@@ -37,6 +38,7 @@ func TestIsTextAffinity(t *testing.T) {
 }
 
 func TestCoerceCSVValue(t *testing.T) {
+	t.Parallel()
 	textCol := Column{Name: "name", Type: "TEXT"}
 	intCol := Column{Name: "qty", Type: "INTEGER"}
 
@@ -74,6 +76,7 @@ func TestCoerceCSVValue(t *testing.T) {
 }
 
 func TestCSVSourceHeaderMapping(t *testing.T) {
+	t.Parallel()
 	cols := []Column{
 		{Name: "sku", Type: "TEXT"},
 		{Name: "qty", Type: "INTEGER"},
@@ -112,6 +115,7 @@ func TestCSVSourceHeaderMapping(t *testing.T) {
 }
 
 func TestCSVSourceQuotedAndEmbedded(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "title", Type: "TEXT"}, {Name: "n", Type: "INTEGER"}}
 	in := "title,n\n\"a, comma\",1\n\"line\nbreak\",2\n\"say \"\"hi\"\"\",3\n"
 	src, _, err := newCSVSource(strings.NewReader(in), cols, "")
@@ -131,6 +135,7 @@ func TestCSVSourceQuotedAndEmbedded(t *testing.T) {
 }
 
 func TestCSVSourceRejectsUnknownHeader(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}}
 	_, _, err := newCSVSource(strings.NewReader("sku,nope\nA,B\n"), cols, "")
 	if err == nil {
@@ -142,6 +147,7 @@ func TestCSVSourceRejectsUnknownHeader(t *testing.T) {
 }
 
 func TestCSVSourceRejectsDuplicateNormalizedHeaders(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}}
 	_, _, err := newCSVSource(strings.NewReader(" sku ,\uFEFFsku\nA,B\n"), cols, "")
 	if err == nil {
@@ -157,6 +163,7 @@ func TestCSVSourceRejectsDuplicateNormalizedHeaders(t *testing.T) {
 // must be dropped from the effective list (so the caller's INSERT leaves
 // it out and SQLite applies its DEFAULT), not passed through as NULL.
 func TestCSVSourceOmittedColumn(t *testing.T) {
+	t.Parallel()
 	cols := []Column{
 		{Name: "sku", Type: "TEXT"},
 		{Name: "qty", Type: "INTEGER"},
@@ -184,6 +191,7 @@ func TestCSVSourceOmittedColumn(t *testing.T) {
 }
 
 func TestCSVSourceDisjointHeaderErrors(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}}
 	_, _, err := newCSVSource(strings.NewReader("foo,bar\n1,2\n"), cols, "")
 	if err == nil {
@@ -192,6 +200,7 @@ func TestCSVSourceDisjointHeaderErrors(t *testing.T) {
 }
 
 func TestNDJSONSource(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}, {Name: "qty", Type: "INTEGER"}}
 	// Blank lines are skipped; an absent key (present in the first object,
 	// missing from a later one) is importMissing, so the loader leaves the
@@ -231,6 +240,7 @@ func TestNDJSONSource(t *testing.T) {
 }
 
 func TestNDJSONSourceReportsBadLine(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}}
 	src, _, err := newNDJSONSource(strings.NewReader("{\"sku\":\"A\"}\n{bad\n"), cols)
 	if err != nil {
@@ -250,6 +260,7 @@ func TestNDJSONSourceReportsBadLine(t *testing.T) {
 // omitted-column case: the first object drives the effective column list,
 // so a cols entry it doesn't carry must be dropped from that list.
 func TestNDJSONSourceOmittedColumn(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}, {Name: "qty", Type: "INTEGER"}}
 	src, eff, err := newNDJSONSource(strings.NewReader("{\"sku\":\"ABC\"}\n"), cols)
 	if err != nil {
@@ -273,6 +284,7 @@ func TestNDJSONSourceOmittedColumn(t *testing.T) {
 // the first object (so it never made the effective list). Silently
 // dropping it would lose that column's data from every row it appears in.
 func TestNDJSONSourceRejectsLateColumn(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}, {Name: "qty", Type: "INTEGER"}}
 	in := "{\"sku\":\"ABC\"}\n{\"sku\":\"DEF\",\"qty\":5}\n"
 	src, eff, err := newNDJSONSource(strings.NewReader(in), cols)
@@ -296,6 +308,7 @@ func TestNDJSONSourceRejectsLateColumn(t *testing.T) {
 }
 
 func TestNDJSONSourceEmptyInputErrors(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Name: "sku", Type: "TEXT"}}
 	_, _, err := newNDJSONSource(strings.NewReader(""), cols)
 	if err == nil {

@@ -506,6 +506,7 @@ func TestTableRefusalMatchesRegistrationForEveryFrameworkAPIPath(t *testing.T) {
 // readSessionDuration accepts only forms the runtime's reader gives the same
 // lifetime, so a value that passes the write gate is never applied differently.
 func TestReadSessionDurationAgreesWithTheRuntimeReader(t *testing.T) {
+	t.Parallel()
 	accepted := map[string]time.Duration{"30d": 720 * time.Hour, "7d": 168 * time.Hour, "1d": 24 * time.Hour, "365d": 8760 * time.Hour,
 		"12h": 12 * time.Hour, "90m": 90 * time.Minute, "1h30m": 90 * time.Minute, "1.5h": 90 * time.Minute, "5m": 5 * time.Minute}
 	for value, want := range accepted {

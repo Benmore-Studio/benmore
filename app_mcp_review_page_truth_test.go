@@ -172,6 +172,7 @@ func TestAppMCPReviewPageGrantApprovalIsNotCalledLapsed(t *testing.T) {
 
 // Every reason _status can report has its own sentence on the page.
 func TestAppMCPReviewStateNoteNamesEveryBlock(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, reason := range []string{appMCPBlockSourceChanged, appMCPBlockActorChanged, appMCPBlockApprovalLapsed} {
 		kind, text := appMCPReviewStateNote(&appMCPReview{State: "denied", Reason: reason})
@@ -209,6 +210,7 @@ func TestAppMCPReviewExactDataKeepsAmpersandAndAngleBrackets(t *testing.T) {
 // The text content of a connector result is the JSON a model reads; it carries
 // & < > as written.
 func TestAppMCPToolTextContentKeepsAmpersandAndAngleBrackets(t *testing.T) {
+	t.Parallel()
 	result := appMCPCommandResult(map[string]any{"note": "R&D <draft>"})
 	text := result.Content[0].(*sdk.TextContent).Text
 	if text != `{"note":"R&D <draft>"}` {
@@ -251,6 +253,7 @@ func TestAppMCPCommandInvalidInputNamesThePath(t *testing.T) {
 }
 
 func TestAppMCPSchemaValueErrorNamesNestedPathWithoutTheValue(t *testing.T) {
+	t.Parallel()
 	no := false
 	schema := &AppMCPSchema{Type: "object", AdditionalProperties: &no, Properties: map[string]*AppMCPSchema{
 		"items": {Type: "array", Items: &AppMCPSchema{Type: "object", AdditionalProperties: &no, Properties: map[string]*AppMCPSchema{

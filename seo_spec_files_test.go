@@ -73,6 +73,7 @@ func parseAtomTestFeed(t *testing.T, body string) atomTestFeed {
 // /feed.xml had no <updated> on the feed or its entries and no <author>, both
 // required by RFC 4287, so feed validators rejected it.
 func TestAtomFeedCarriesRequiredUpdatedAndAuthor(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "index.html", "<page title=\"Home\">home</page>")
 	writeTestFile(t, dir, "about.html", "<page title=\"About\">about</page>")
@@ -127,6 +128,7 @@ func TestAtomFeedCarriesRequiredUpdatedAndAuthor(t *testing.T) {
 // security.txt had no Expires (required by RFC 9116) and, without
 // seo.security_contact, an empty `Contact: mailto:`.
 func TestSecurityTxtIsValidOrAbsent(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 4, 15, 4, 5, 0, time.UTC)
 	if body, ok := GenerateSecurityTxt(&App{}, "https://x.example.test", now); ok {
 		t.Fatalf("no contact configured must serve nothing, got:\n%s", body)

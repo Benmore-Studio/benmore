@@ -186,6 +186,7 @@ jobs:
 
 // A `with:` built in code has no source text; a time in it is still sent.
 func TestRespondTimeWithNoSourceTextIsStillSent(t *testing.T) {
+	t.Parallel()
 	var with map[string]any
 	if err := decodeConfigYAML([]byte("status: 200\nbody: 2026-11-12\n"), &with); err != nil {
 		t.Fatal(err)

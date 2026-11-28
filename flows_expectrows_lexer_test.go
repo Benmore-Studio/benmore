@@ -10,6 +10,7 @@ import (
 )
 
 func TestClassifyFlowSQL(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		sql        string
 		kind       flowSQLKind
@@ -74,6 +75,7 @@ func TestClassifyFlowSQL(t *testing.T) {
 // empty statements, and nothing else is cut: the driver would prepare what
 // follows the final `;` as one more, empty, statement.
 func TestFlowSQLShapeText(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"UPDATE t SET a = 1;\n-- one row\n":       "UPDATE t SET a = 1",
 		"SELECT 'a -- b' /* why */  ":             "SELECT 'a -- b'",

@@ -52,6 +52,7 @@ func totpValid(t *testing.T, db *sql.DB, secret, code string) bool {
 // A freshly generated secret plus the code its own algorithm produces right
 // now must validate - this is the happy path an admin step-up gate depends on.
 func TestTOTPSQLAcceptsCurrentCode(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	secret := newTOTPSecret(t)
 	code := currentTOTPCode(t, secret)
@@ -61,6 +62,7 @@ func TestTOTPSQLAcceptsCurrentCode(t *testing.T) {
 }
 
 func TestTOTPSQLRejectsWrongCode(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	secret := newTOTPSecret(t)
 	current := currentTOTPCode(t, secret)
@@ -77,6 +79,7 @@ func TestTOTPSQLRejectsWrongCode(t *testing.T) {
 // column as live ones, so a gate querying totp_secret directly would otherwise
 // accept a code for a factor the user never finished proving they hold.
 func TestTOTPSQLRejectsPendingEnrollment(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	secret := newTOTPSecret(t)
 	code := currentTOTPCode(t, secret)
@@ -86,6 +89,7 @@ func TestTOTPSQLRejectsPendingEnrollment(t *testing.T) {
 }
 
 func TestTOTPSQLRejectsEmptyInput(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	secret := newTOTPSecret(t)
 	code := currentTOTPCode(t, secret)
@@ -106,6 +110,7 @@ func TestTOTPSQLRejectsEmptyInput(t *testing.T) {
 // Garbage in the secret column (truncated, non-base32) must fail closed rather
 // than error the whole statement - a gate's SQL should return "denied", not 500.
 func TestTOTPSQLFailsClosedOnMalformedSecret(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	for _, bad := range []string{"not-base32!!", "AAAA", "!!!!!!!!"} {
 		if totpValid(t, db, bad, "123456") {
@@ -117,6 +122,7 @@ func TestTOTPSQLFailsClosedOnMalformedSecret(t *testing.T) {
 // The realistic shape: a gate joins the users table and never handles the
 // secret itself. Proves the secret can stay inside the engine.
 func TestTOTPSQLWorksAgainstAUsersTableWithoutExposingTheSecret(t *testing.T) {
+	t.Parallel()
 	db := totpTestDB(t)
 	db.Exec(`CREATE TABLE _benmore_users (id INTEGER PRIMARY KEY, totp_secret TEXT)`)
 	live := newTOTPSecret(t)

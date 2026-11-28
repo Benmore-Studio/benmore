@@ -178,6 +178,7 @@ func TestWriteGateBuildsTheWrittenModulesImporters(t *testing.T) {
 // still imports it broke the login and signup scripts. The delete is
 // refused naming the importer; once the import is gone it goes through.
 func TestBundleDeleteRefusalNamesImporters(t *testing.T) {
+	t.Parallel()
 	dir := bundleCheckApp(t)
 	msg := bundleDeleteRefusal(dir, "static/views/notes.tsx")
 	if !strings.Contains(msg, "refusing to delete static/views/notes.tsx") || !strings.Contains(msg, "static/app.tsx:") || !strings.Contains(msg, `Could not resolve "./views/notes"`) {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestOAuthConsentFormActionAllowsRedirectTarget(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"https://claude.ai/api/mcp/auth_callback": "'self' https://claude.ai",
 		"http://127.0.0.1:33418/callback":         "'self' http://127.0.0.1:33418",

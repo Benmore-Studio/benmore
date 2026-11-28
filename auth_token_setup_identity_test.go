@@ -15,6 +15,7 @@ import (
 // and session email drives tenant membership and email-keyed grants, so it
 // must carry the account's own email, never the typed identifier.
 func TestTokenAuthSetupTokenCarriesAccountEmail(t *testing.T) {
+	t.Parallel()
 	app, _, call := tokenAuthFixture(t, "attacker@own.example", fixturePassword, "192.0.2.43")
 	mustExec(t, app.DB, "UPDATE _benmore_users SET username = 'victim@corp.example' WHERE email = 'attacker@own.example'")
 	app.Design = &DesignConfig{Auth: map[string]string{"identifier": "username", "require_mfa_for_roles": "user"}}

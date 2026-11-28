@@ -54,6 +54,7 @@ func TestStepShadowWarnsOnBrokenPlatformShapes(t *testing.T) {
 }
 
 func TestStepShadowCases(t *testing.T) {
+	t.Parallel()
 	flow := func(request, steps string) string {
 		return "on:\n  request:\n    method: POST\n    path: /api/x\n" + request + "jobs:\n  x:\n    steps:\n" + steps
 	}
@@ -94,6 +95,7 @@ func TestStepShadowCases(t *testing.T) {
 // The current _platform flows were renamed after 2.7.248 (commit 454bdab4 on
 // fix/security-round-10); none may still shadow a request field.
 func TestPlatformFlowsDoNotShadowRequestFields(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob(filepath.Join("apps", "_platform", "flows", "*.yaml"))
 	if len(files) == 0 {
 		t.Skip("no _platform flows in this checkout")

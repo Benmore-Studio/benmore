@@ -71,6 +71,7 @@ func browserHeaders(origin, policy string, fetchMetadata bool) map[string]string
 }
 
 func TestBrowserFormPostOriginFollowsTheReferrerPolicy(t *testing.T) {
+	t.Parallel()
 	for policy, want := range map[string]string{
 		"no-referrer": "null", "No-Referrer": "null", "same-origin": "https://a.example", "": "https://a.example",
 		"strict-origin-when-cross-origin": "https://a.example", "unsafe-url": "https://a.example",

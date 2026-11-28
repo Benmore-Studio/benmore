@@ -183,6 +183,7 @@ func packagePlainCallGraph(t *testing.T) map[string]*packageFunction {
 }
 
 func TestAppMCPManifestValidatorsHaveProductionCallersOnTheReviewPath(t *testing.T) {
+	t.Parallel()
 	graph := packagePlainCallGraph(t)
 	reached := map[string]bool{}
 	pending := append([]string(nil), appMCPReviewEntryPoints...)

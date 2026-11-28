@@ -13,6 +13,7 @@ import (
 // with "d.close is not a function"), and its own modal helpers must tolerate
 // a non-<dialog> element.
 func TestDefaultJSKeepsPageDefinedHelpers(t *testing.T) {
+	t.Parallel()
 	vm := goja.New()
 	if _, err := vm.RunString(`
 var window = this, classes = {};

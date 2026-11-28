@@ -41,6 +41,7 @@ func migTestRows(t *testing.T, db *sql.DB, table string) int {
 // diff keyed models by name, so the rename emitted DROP TABLE for the mapped
 // table and the reconcile pass then skipped the CREATE (the table was live).
 func TestPrismaMigration_ModelRenameKeepsMappedTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {
@@ -71,6 +72,7 @@ func TestPrismaMigration_ModelRenameKeepsMappedTable(t *testing.T) {
 // removed never showed as destructive while prod's boot migration dropped the
 // table. PrismaTablesDroppedOnLoad previews those drops (tables holding rows).
 func TestPrismaTablesDroppedOnLoad_ReportsRemovedModelWithRows(t *testing.T) {
+	t.Parallel()
 	prodDir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(prodDir, "data.db"))
 	if err != nil {
@@ -128,6 +130,7 @@ model Draft {
 // CREATE TABLE IF NOT EXISTS never re-runs for a live table and the diff
 // ignored the attribute, so the schema said unique while duplicates saved.
 func TestPrismaMigration_UniqueAddedToExistingColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "data.db"))
 	if err != nil {

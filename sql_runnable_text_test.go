@@ -14,6 +14,7 @@ import (
 // statements the driver cannot run - a comment or a second `;` after the last
 // statement - returning ok=false only when there is no statement at all.
 func TestSQLRunnableText(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		query  string
@@ -87,6 +88,7 @@ func TestSQLRunnableText(t *testing.T) {
 // an empty statement at the end, Query would answer with no columns and no
 // rows (and up to go-sqlite3 v1.14.42 the process died there).
 func TestSQLRunnableTextRunsOnDriver(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3_benmore", sqliteAppDSN(filepath.Join(t.TempDir(), "data.db"), t.TempDir()))
 	if err != nil {
 		t.Fatal(err)

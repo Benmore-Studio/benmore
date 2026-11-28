@@ -120,6 +120,7 @@ func TestMFASetupGrantRevokedByPasswordRecovery(t *testing.T) {
 }
 
 func TestMFASetupGrantRejectsUnboundVersions(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "owner@example.test", "Original!Password1", 1)
 	exp := time.Now().Add(time.Minute).Unix()
@@ -136,6 +137,7 @@ func TestMFASetupGrantRejectsUnboundVersions(t *testing.T) {
 }
 
 func TestMFASetupGrantTracksAccountState(t *testing.T) {
+	t.Parallel()
 	for _, change := range []struct {
 		name, query string
 	}{
@@ -164,6 +166,7 @@ func TestMFASetupGrantTracksAccountState(t *testing.T) {
 }
 
 func TestMFASetupGrantCannotRebindAnOldPasswordProof(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	uid := recoveryUser(t, app, "owner@example.test", "", 1)
 	passwordChangeExec(t, app.DB, "UPDATE _benmore_users SET password_hash='old-verified-hash' WHERE id=?", uid)
@@ -222,6 +225,7 @@ func TestMFASetupGrantRecheckedBeforeVerificationWrite(t *testing.T) {
 }
 
 func TestMFASetupSessionFailureRollsBackActivation(t *testing.T) {
+	t.Parallel()
 	app := recoveryHardeningApp(t)
 	app.DB.SetMaxOpenConns(1) // the new transaction must not recurse into app.DB
 	uid := recoveryUser(t, app, "owner@example.test", "", 1)

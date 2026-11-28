@@ -14,6 +14,7 @@ import (
 // whose own name is not a topic fails here until docAliasAPITopics maps it to
 // one or to "".
 func TestDocsAliasPointersNameRegisteredTopics(t *testing.T) {
+	t.Parallel()
 	answered := func(topic string) bool {
 		got := apiDescribeTopic(topic)
 		_, unknown := got["error"]
@@ -62,6 +63,7 @@ func TestDocsAliasPointersNameRegisteredTopics(t *testing.T) {
 // api(at:"mobile") says which icon the manifest lists when `pwa.icon` is
 // left out, and that `benmore check` names a missing icon file.
 func TestMobileTopicStatesTheDefaultManifestIcon(t *testing.T) {
+	t.Parallel()
 	pwa, _ := topicRecipes["mobile"]["pwa"].(string)
 	for _, want := range []string{"`/static/icon-512.png`", "`seo.favicon`", "`/static/favicon.svg`", "`benmore check`"} {
 		if !strings.Contains(pwa, want) {

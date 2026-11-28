@@ -28,6 +28,7 @@ func newComputedTestDB(t *testing.T) (*sql.DB, func()) {
 // integer PK column named "id".  The computed column must populate on INSERT
 // and recompute on UPDATE.
 func TestComputedTriggerIntegerPK(t *testing.T) {
+	t.Parallel()
 	db, cleanup := newComputedTestDB(t)
 	defer cleanup()
 
@@ -96,6 +97,7 @@ func TestComputedTriggerIntegerPK(t *testing.T) {
 // This test MUST FAIL against the old "WHERE id = NEW.id" code and MUST PASS
 // after the fix.
 func TestComputedTriggerNonIdPrimaryKey(t *testing.T) {
+	t.Parallel()
 	db, cleanup := newComputedTestDB(t)
 	defer cleanup()
 
@@ -160,6 +162,7 @@ func TestComputedTriggerNonIdPrimaryKey(t *testing.T) {
 // clause correctly scopes updates to the NEWLY inserted/updated row only, even
 // when multiple rows exist in a non-id-PK table.
 func TestComputedTriggerMultipleRowsNonIdPK(t *testing.T) {
+	t.Parallel()
 	db, cleanup := newComputedTestDB(t)
 	defer cleanup()
 

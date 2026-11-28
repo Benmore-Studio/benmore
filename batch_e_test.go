@@ -5,6 +5,7 @@ import "testing"
 // TestSMSPhoneValidation covers round-2: E.164 normalization collapses format
 // variants to one rate-limit key and rejects garbage / bad-length numbers.
 func TestSMSPhoneValidation(t *testing.T) {
+	t.Parallel()
 	if a := smsNormalizePhone("+1 (415) 555-1234"); a != "+14155551234" {
 		t.Fatalf("normalize: %q", a)
 	}
@@ -25,6 +26,7 @@ func TestSMSPhoneValidation(t *testing.T) {
 // TestPresenceKeyTenantNamespacing covers round-2: presence keys are namespaced
 // by the caller's group so one tenant can't read another's slug.
 func TestPresenceKeyTenantNamespacing(t *testing.T) {
+	t.Parallel()
 	app := &App{Group: &GroupConfig{Key: "company_id"}}
 	a := &Session{GroupID: "A"}
 	b := &Session{GroupID: "B"}

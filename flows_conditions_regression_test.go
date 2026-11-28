@@ -108,6 +108,7 @@ jobs:
 
 // `>` on a bare step ref must compare numbers, not text ("9" > "10").
 func TestFlowIfConditionGreaterThanIsNumeric(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{"acct": []map[string]any{{"balance": int64(9)}}}, Params: map[string]string{}}
@@ -120,6 +121,7 @@ func TestFlowIfConditionGreaterThanIsNumeric(t *testing.T) {
 // compare text, so `amount >= 100` never matched. `when:` is SQL now; the
 // same conditions hold, and SQL that names no real column fails closed.
 func TestEvaluateConditionOrderingOperators(t *testing.T) {
+	t.Parallel()
 	app := newWhenTestApp(t)
 	row := map[string]any{"amount": int64(250), "stage": "won", "note": "a=b"}
 	for cond, want := range map[string]bool{
@@ -146,6 +148,7 @@ func TestEvaluateConditionOrderingOperators(t *testing.T) {
 
 // Quoted pipe arguments on the left side keep their operator characters.
 func TestFlowIfConditionQuotedPipeArgument(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	ctx := &FlowContext{App: app, Data: map[string]any{}, Params: map[string]string{}}
@@ -161,6 +164,7 @@ func TestFlowIfConditionQuotedPipeArgument(t *testing.T) {
 // position-based splitter before it read `200 && ...` as the value and
 // passed error statuses.
 func TestFlowIfConditionJoinedComparison(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	for status, want := range map[int64]bool{204: true, 200: true, 199: false, 300: false, 404: false, 500: false} {

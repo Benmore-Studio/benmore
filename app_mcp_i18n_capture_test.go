@@ -147,6 +147,7 @@ func TestAppMCPRejectsInvalidCapturedI18nBeforeDatabase(t *testing.T) {
 }
 
 func TestI18nReadersObserveLockedImmutablePublication(t *testing.T) {
+	t.Parallel()
 	app := &App{I18n: &I18n{DefaultLang: "en", Translations: map[string]map[string]string{"en": {"key": "first"}}}}
 	helper := gotmplHelpers(app, nil)["t"].(func(string) string)
 	generations := []*I18n{

@@ -226,6 +226,7 @@ status_and_status_in:
 // free-form values (`data`, `json`, `save`, `headers`) take any key, and a
 // merge key is followed into the mapping it brings in.
 func TestTestFileReaderRefusesWhatTheRunnerWouldSkip(t *testing.T) {
+	t.Parallel()
 	tests, problems, fileProblem := readAppTestFile([]byte(strictSampleFile))
 	if fileProblem != "" {
 		t.Fatalf("the sample does not load: %s", fileProblem)
@@ -317,6 +318,7 @@ func TestTestFileReaderRefusesWhatTheRunnerWouldSkip(t *testing.T) {
 // exactly when the decoder, told to be strict, refuses the document. That is
 // what makes the struct tags the one list of keys.
 func TestDroppedKeysMatchTheStrictDecoder(t *testing.T) {
+	t.Parallel()
 	check := func(label string, data []byte) (strictRefused, dropped int) {
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
@@ -677,6 +679,7 @@ func TestCheckWarnsOnATestTheRunnerRefuses(t *testing.T) {
 // in tests/expected-failures.txt by name (the test-not-read-in-full fixture,
 // which CI runs through the real binary): there every test must be refused.
 func TestFixtureAppTestsAreReadInFullOrExpectedNotToBe(t *testing.T) {
+	t.Parallel()
 	apps, err := filepath.Glob(filepath.Join("testdata", "*", "tests"))
 	if err != nil || len(apps) < 20 {
 		t.Fatalf("found %d fixture apps with tests/ (%v)", len(apps), err)

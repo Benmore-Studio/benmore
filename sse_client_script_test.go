@@ -79,6 +79,7 @@ EventSource.prototype.disconnect = function(terminal) {
 }
 
 func TestSSEClientsPreserveNativeReconnect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		scripts []string
@@ -114,6 +115,7 @@ if (sources.length !== 1 || timers.length !== 0) throw new Error('script retries
 }
 
 func TestSSEClientHandlesGenericRefresh(t *testing.T) {
+	t.Parallel()
 	vm := sseClientScriptVM(t, SSEClientScript)
 	if err := vm.Set("genericRefresh", realtimeSSEGenericRefresh); err != nil {
 		t.Fatal(err)
@@ -137,6 +139,7 @@ if (refreshes.length !== 0) throw new Error('invalid event refreshed components'
 }
 
 func TestSharedSSEStreamStillDeliversLiveAndReloadEvents(t *testing.T) {
+	t.Parallel()
 	vm := sseClientScriptVM(t, SSEClientScript, DevReloadClientScript, DevReloadClientScript)
 	_, err := vm.RunString(`
 if (sources.length !== 1) throw new Error('scripts must share one stream');

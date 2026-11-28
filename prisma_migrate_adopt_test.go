@@ -140,6 +140,7 @@ func columnNames(t *testing.T, db *sql.DB, table string) string {
 }
 
 func TestGeneratedMigrationNamesItsSchemaChain(t *testing.T) {
+	t.Parallel()
 	dev := newAdoptInstance(t)
 	name := dev.load(t, adoptSchemaV1)
 	data, err := os.ReadFile(filepath.Join(dev.dir, "migrations", name))
@@ -169,6 +170,7 @@ func TestGeneratedMigrationNamesItsSchemaChain(t *testing.T) {
 // migration for the change (dev 0002, prod 0003). Prod now applies dev's files
 // and ends with the same migrations/ and the same schema.
 func TestPromotedMigrationsAreReusedNotRegenerated(t *testing.T) {
+	t.Parallel()
 	dev, prod := newAdoptInstance(t), newAdoptInstance(t)
 	dev.load(t, adoptSchemaV1)
 
@@ -228,6 +230,7 @@ func TestPromotedMigrationsAreReusedNotRegenerated(t *testing.T) {
 // A hand-written migration between generated ones keeps running through the
 // user-migration runner, exactly once.
 func TestAdoptedChainLeavesHandWrittenMigrationsToTheRunner(t *testing.T) {
+	t.Parallel()
 	dev, prod := newAdoptInstance(t), newAdoptInstance(t)
 	dev.load(t, adoptSchemaV1)
 	mirrorMigrations(t, dev, prod)
@@ -269,6 +272,7 @@ func TestAdoptedChainLeavesHandWrittenMigrationsToTheRunner(t *testing.T) {
 // Files without schema headers (written before them, or by hand) are never
 // adopted: the instance generates as before and the runner replays them.
 func TestHeaderlessPendingMigrationsKeepGenerating(t *testing.T) {
+	t.Parallel()
 	dev, prod := newAdoptInstance(t), newAdoptInstance(t)
 	dev.load(t, adoptSchemaV1)
 	mirrorMigrations(t, dev, prod)
@@ -304,6 +308,7 @@ func TestHeaderlessPendingMigrationsKeepGenerating(t *testing.T) {
 // A chain that does not apply cleanly changes nothing and falls back to
 // generation, so prod is never left half-migrated.
 func TestFailingChainFallsBackToGeneration(t *testing.T) {
+	t.Parallel()
 	dev, prod := newAdoptInstance(t), newAdoptInstance(t)
 	dev.load(t, adoptSchemaV1)
 	mirrorMigrations(t, dev, prod)
@@ -344,6 +349,7 @@ func TestFailingChainFallsBackToGeneration(t *testing.T) {
 // its own 0003 beside dev's 0002. The chain now runs from the last file, so
 // both instances end with one file name.
 func TestFilelessSchemaChangeKeepsThePromotedChain(t *testing.T) {
+	t.Parallel()
 	const (
 		ranked = `model Note {
   id    Int    @id @default(autoincrement())

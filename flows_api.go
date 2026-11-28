@@ -148,13 +148,6 @@ func soleFlowExpr(template string) (string, bool) {
 	return strings.TrimSpace(inner), true
 }
 
-// execAPIRequest sends one request for an api step. api may be a
-// per-call copy of step.API (pagination), so the shared flow definition is
-// never mutated while other requests run the same flow.
-func execAPIRequest(ctx *FlowContext, step *FlowStep, api *FlowAPICall, literalQuery map[string]string) error {
-	return execAPIRequestWithClient(ctx, step, api, literalQuery, nil)
-}
-
 // execAPIRequestWithClient keeps the production path on the strict SSRF client
 // while allowing native tests to route an already-public URL through a local
 // test server. The caller supplies this client per invocation; there is no
@@ -427,39 +420,6 @@ func apiHandlesStatus(api *FlowAPICall, status int) bool {
 		}
 	}
 	return false
-}
-
-// buildAPIResponseEnvelope assembles the per-step output map that
-// `${{ steps.<id>.outputs.<field> }}` reads from for a `run: api`
-// step. Pulled out so the response-shaping logic can be unit-tested
-// without standing up the network path (httptest binds to loopback,
-// which the SSRF guard rightly rejects).
-//
-// Envelope shape - every key matches the build doc's promised access:
-//   - status  (int):     HTTP status code
-//   - body    (string):  raw response body
-//   - headers (map):     response headers, single-value headers flattened
-//     to a scalar, multi-value headers stay as []string
-//   - json    (any):     parsed body when the response is valid JSON;
-//     omitted otherwise
-//
-// Back-compat: when the body parses to a JSON object, its top-level
-// fields are aliased onto the envelope directly so legacy flows that
-// read `${{ steps.<id>.outputs.<field> }}` (without the `.json.`
-// prefix) keep working. Conflicts with the four envelope keys
-// (status/body/headers/json) leave the envelope key intact.
-// execStepAPIPaginated loops the API call until the upstream stops
-// returning items (or the next-cursor goes empty), accumulating items
-// across pages into one combined slice. Step output is
-// `{ items: [...], pages_fetched: N, last_status: 200 }`.
-//
-// Safety: hard-capped by MaxPages (default 50, cap 500) - silly upstreams
-// that return one item per page can't lock the worker.
-// Each page is sent from a copy of the call with the cursor or page as a
-// literal query value; the shared step config is never written, so
-// concurrent invocations stay independent.
-func execStepAPIPaginated(ctx *FlowContext, step *FlowStep) error {
-	return execStepAPIPaginatedWithClient(ctx, step, nil)
 }
 
 func execStepAPIPaginatedWithClient(ctx *FlowContext, step *FlowStep, client *http.Client) error {

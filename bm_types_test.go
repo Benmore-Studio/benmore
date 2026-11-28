@@ -9,6 +9,7 @@ import (
 // the .d.ts output. Failures here mean the agent's editor stops
 // autocompleting correctly - high-leverage to catch fast.
 func TestGenerateBMTypes_BasicShape(t *testing.T) {
+	t.Parallel()
 	app := &App{
 		Tables: []Table{
 			{
@@ -117,6 +118,7 @@ func TestGenerateBMTypes_BasicShape(t *testing.T) {
 // - same input → same hash; small change → different hash. The CLI's
 // drift check depends on this.
 func TestGenerateBMTypes_Fingerprint(t *testing.T) {
+	t.Parallel()
 	mk := func() *App {
 		return &App{Tables: []Table{
 			{Name: "x", Columns: []Column{
@@ -145,6 +147,7 @@ func TestGenerateBMTypes_Fingerprint(t *testing.T) {
 }
 
 func TestPrismaToTS(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"INTEGER":      "number",
 		"INT":          "number",
@@ -167,6 +170,7 @@ func TestPrismaToTS(t *testing.T) {
 }
 
 func TestSingularize(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"messages":   "message",
 		"users":      "user",

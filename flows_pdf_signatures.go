@@ -11,12 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -49,6 +50,18 @@ func execStepInspectPrivateUpload(ctx *FlowContext, step *FlowStep) error {
 	if kind != "pdf" && kind != "png" {
 		return errors.New("inspect_private_upload kind must be pdf or png")
 	}
+	// The uploader rule, before any byte is read: enforced with `with.record`,
+	// advisory without it (flows_upload_owner.go).
+	if why := pdfStepSourceRefusal(ctx, step, path); why != "" {
+		return fmt.Errorf("inspect_private_upload refused: %s", why)
+	}
+	// The worker child runs under the app's file-work slot, taken before the
+	// file is read (admitPDFWorkerStep).
+	leave, err := admitPDFWorkerStep(ctx, stepCtx, step.Type)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	data, logical, err := readAppPrivateStorageContext(ctx, stepCtx, path, pdfStampMaxInputBytes)
 	if err != nil {
 		return err
@@ -80,7 +93,21 @@ func execStepRenderPDFSignatures(ctx *FlowContext, step *FlowStep) error {
 	stepCtx, cancel := context.WithTimeout(flowStepContext(ctx), pdfStampRenderStepTimeout)
 	defer cancel()
 	config := step.RenderPDFSignatures
-	source, sourcePath, err := readAppPrivatePDFContext(ctx, stepCtx, strings.TrimSpace(interpolateCtx(config.SourcePath, ctx)))
+	rawSource := strings.TrimSpace(interpolateCtx(config.SourcePath, ctx))
+	// The uploader rule for the source, before any byte is read: enforced with
+	// `with.record` (the row that stores source_path), advisory without it.
+	if why := pdfStepSourceRefusal(ctx, step, rawSource); why != "" {
+		return fmt.Errorf("render_pdf_signatures refused: %s", why)
+	}
+	// The worker children run under the app's file-work slot, taken before
+	// the source and the signature images are read and held through the save
+	// (admitPDFWorkerStep).
+	leave, err := admitPDFWorkerStep(ctx, stepCtx, step.Type)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	source, sourcePath, err := readAppPrivatePDFContext(ctx, stepCtx, rawSource)
 	if err != nil {
 		return err
 	}
@@ -105,6 +132,11 @@ func execStepRenderPDFSignatures(ctx *FlowContext, step *FlowStep) error {
 		if placement.Page > geometry.PageCount {
 			return fmt.Errorf("signature placement %d references page %d in a %d-page PDF", i+1, placement.Page, geometry.PageCount)
 		}
+		// `record:` names the row of the source PDF, not of a signature image:
+		// an image gets the advisory check (a log line when the caller did not
+		// upload it). Its hash must be known to place it, and the inspect step
+		// that reports the hash applies its own `record:`.
+		pdfStepUploadRefusal(ctx, step.Type, nil, placement.SignaturePath)
 		signature, _, err := readAppPrivateSignatureContext(ctx, stepCtx, placement.SignaturePath)
 		if err != nil {
 			return fmt.Errorf("signature placement %d: %w", i+1, err)
@@ -122,37 +154,45 @@ func execStepRenderPDFSignatures(ctx *FlowContext, step *FlowStep) error {
 		workerPlacements[i] = pdfStampPlacement{Page: placement.Page, Rect: placement.Rect, Signature: signature}
 		fingerprintPlacements[i] = pdfPlacementFingerprint{Page: placement.Page, Rect: placement.Rect, SignatureSHA: actualSHA}
 	}
-	canonical, err := json.Marshal(struct {
-		SourceSHA  string                    `json:"source_sha256"`
-		Placements []pdfPlacementFingerprint `json:"placements"`
-	}{SourceSHA: sourceSHA, Placements: fingerprintPlacements})
+	inputSHA, err := pdfStampInputFingerprint(sourceSHA, fingerprintPlacements, config.Flatten)
 	if err != nil {
 		return err
 	}
-	inputSum := sha256.Sum256(canonical)
-	inputSHA := hex.EncodeToString(inputSum[:])
-	result, err := appMCPPDFStamp(stepCtx, ctx.App.Dir, source, workerPlacements)
+	result, err := appMCPPDFStamp(stepCtx, ctx.App.Dir, source, workerPlacements, config.Flatten)
 	if err != nil {
 		return err
 	}
 	// Key each uploaded artifact by its canonical input fingerprint and the
-	// actual output hash. Rendering is not byte-deterministic, so app-level
-	// durable job CAS chooses the winning completion; losing artifacts remain
-	// private for reconciliation. An existing exact-hash object is safe to reuse.
+	// actual output hash; app-level durable job CAS chooses the winning
+	// completion and losing artifacts remain private for reconciliation.
 	key := "uploads/private/__pdf_stamp__/" + inputSHA + "/" + result.SHA256 + ".pdf"
 	backend := storageBackendForApp(ctx.App)
 	if backend == nil {
 		return errors.New("PDF output storage is unavailable")
 	}
-	if existing, _, readErr := readAppPrivateStorageContext(ctx, stepCtx, key, pdfStampMaxOutputBytes); readErr == nil {
-		sum := sha256.Sum256(existing)
-		if hex.EncodeToString(sum[:]) != result.SHA256 {
-			return errors.New("content-addressed PDF output already exists with different bytes")
+	// The stamped copy holds the source document: it is recorded as made from
+	// the source uploader's file before its bytes are stored, so that
+	// account's erasure removes it with the source (upload_derived.go). It
+	// gets no uploader record, as before: the reference rule alone applies.
+	if err := recordDerivedUpload(ctx, sourcePath, key); err != nil {
+		log.Printf("render_pdf_signatures [%s]: recording the source of %s: %v", filepath.Base(ctx.App.Dir), key, err)
+		return errors.New("persist stamped PDF: the output's source could not be recorded")
+	}
+	// A retry with the same inputs yields the same key. On local disk a save
+	// truncates the file in place, so an existing exact-hash file is reused,
+	// never rewritten under a reader. Remote storage replaces objects whole and
+	// answers 403 (not 404) for a missing private key, so it is not read first.
+	if _, local := backend.(*LocalStorage); local {
+		if existing, _, readErr := readAppPrivateStorageContext(ctx, stepCtx, key, pdfStampMaxOutputBytes); readErr == nil {
+			sum := sha256.Sum256(existing)
+			if hex.EncodeToString(sum[:]) != result.SHA256 {
+				return errors.New("content-addressed PDF output already exists with different bytes")
+			}
+			publishPDFStepOutput(ctx, step.Name, pdfStampOutput(sourcePath, key, result.SHA256, inputSHA, geometry.PageCount))
+			return nil
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return fmt.Errorf("check existing PDF output: %w", readErr)
 		}
-		publishPDFStepOutput(ctx, step.Name, pdfStampOutput(sourcePath, key, result.SHA256, inputSHA, geometry.PageCount))
-		return nil
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("check existing PDF output: %w", readErr)
 	}
 	_, storedPath, err := persistPDFStampOutput(
 		func() error {
@@ -173,6 +213,37 @@ func execStepRenderPDFSignatures(ctx *FlowContext, step *FlowStep) error {
 	}
 	publishPDFStepOutput(ctx, step.Name, pdfStampOutput(sourcePath, storedPath, result.SHA256, inputSHA, geometry.PageCount))
 	return nil
+}
+
+// admitPDFWorkerStep admits `run: inspect_private_upload` or `run:
+// render_pdf_signatures` to the work its sandboxed PDF worker child does, the
+// way the other document steps are admitted: a signed-in user with no
+// extractor time left is refused, then the step waits for the app's file-work
+// slot (and with it for the process-wide limit). Both steps used to start
+// their child beside whatever else the app was running: a parser at its 512
+// MiB cap, a conversion, another worker. The wait ends with stepCtx, the
+// step's own deadline and its request's, and both refusals are the fixed
+// `<step>: limit_exceeded` of the other steps. The returned function gives
+// the slot back and charges the time it was held to the user's budget.
+func admitPDFWorkerStep(ctx *FlowContext, stepCtx context.Context, name string) (leave func(), err error) {
+	budgetKey := ""
+	if ctx.Session != nil && ctx.Session.UserID != 0 {
+		budgetKey = extractTextBudgetKey(ctx.App.Dir, ctx.Session.UserID)
+		if !extractTextBudgetAllows(budgetKey, time.Now()) {
+			return nil, fmt.Errorf("%s: limit_exceeded", name)
+		}
+	}
+	release, admitted := appMCPAcquireFileWork(stepCtx, ctx.App.Dir)
+	if !admitted {
+		return nil, fmt.Errorf("%s: limit_exceeded", name)
+	}
+	started := time.Now()
+	return func() {
+		release()
+		if budgetKey != "" {
+			extractTextBudgetSpend(budgetKey, started, time.Since(started))
+		}
+	}, nil
 }
 
 func reservePDFStampImageBytes(total uint64, next int) (uint64, error) {
@@ -204,6 +275,22 @@ func publishPDFStepOutput(ctx *FlowContext, name string, result map[string]any) 
 	ctx.Data[name+".outputs"] = result
 	ctx.DataMu.Unlock()
 	ctx.flatCache.invalidate()
+}
+
+// pdfStampInputFingerprint keys an output by everything that shapes it, so a
+// flattened and an unflattened copy of the same input never share a key. A
+// false flatten is left out, which keeps the keys of existing outputs.
+func pdfStampInputFingerprint(sourceSHA string, placements []pdfPlacementFingerprint, flatten bool) (string, error) {
+	canonical, err := json.Marshal(struct {
+		SourceSHA  string                    `json:"source_sha256"`
+		Placements []pdfPlacementFingerprint `json:"placements"`
+		Flatten    bool                      `json:"flatten,omitempty"`
+	}{SourceSHA: sourceSHA, Placements: placements, Flatten: flatten})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func pdfStampOutput(sourcePath, outputPath, outputSHA, inputSHA string, pageCount int) map[string]any {
@@ -256,10 +343,6 @@ func readAppPrivatePDFContext(ctx *FlowContext, requestCtx context.Context, raw 
 		return nil, "", errors.New("source_path must reference a private PDF")
 	}
 	return data, logical, nil
-}
-
-func readAppPrivateSignature(ctx *FlowContext, raw string) ([]byte, string, error) {
-	return readAppPrivateSignatureContext(ctx, flowStepContext(ctx), raw)
 }
 
 func readAppPrivateSignatureContext(ctx *FlowContext, requestCtx context.Context, raw string) ([]byte, string, error) {
@@ -374,6 +457,8 @@ func extractTextErrorCode(err error) string {
 		return "unavailable_provider"
 	case errors.Is(err, ErrIngestEncrypted):
 		return "encrypted_pdf"
+	case errors.Is(err, errAppMCPPDFResourceExhausted):
+		return "resource_exhausted"
 	case errors.Is(err, ErrIngestLimit), errors.Is(err, ErrIngestTooLarge):
 		return "limit_exceeded"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
@@ -381,10 +466,6 @@ func extractTextErrorCode(err error) string {
 	}
 	return "unsupported_file" // ErrIngestUnsupported, ErrIngestCorrupt and any other tool failure
 }
-
-// extractTextSlots holds one slot per app: a PDF extraction is a CPU-heavy
-// child for up to 10 minutes, so an app runs one at a time.
-var extractTextSlots sync.Map // app dir -> chan struct{}
 
 // extractTextReadTimeout bounds the private read that precedes the cache
 // lookup and the slot wait.
@@ -437,17 +518,44 @@ func execStepExtractText(ctx *FlowContext, step *FlowStep) error {
 		return errors.New("extract_text refused: the signed-in caller cannot read the `record:` row")
 	}
 	ocr := cfg.OCR == nil || *cfg.OCR
+	// One bounded wait covers the turn to read the source and the file-work
+	// slot. The source is read before the slot because the result cache is
+	// keyed by its hash, so only extractTextWaitingSources runs of an app may
+	// hold one while they wait (acquireExtractTextSourceStage).
+	waitCtx, waitCancel := context.WithTimeout(flowStepContext(ctx), appMCPPDFTotalTimeout)
+	defer waitCancel()
+	leaveStage, admitted := acquireExtractTextSourceStage(waitCtx, ctx.App.Dir)
+	if !admitted {
+		return errors.New("extract_text: limit_exceeded")
+	}
+	defer leaveStage()
 	readCtx, readCancel := context.WithTimeout(flowStepContext(ctx), extractTextReadTimeout)
 	data, logical, err := readAppPrivateStorageContext(ctx, readCtx, path, DefaultIngestLimits().MaxFileBytes)
 	readCancel()
 	if err != nil {
 		return fmt.Errorf("extract_text: %s", extractTextErrorCode(err))
 	}
+	result, code := extractPrivatePDFText(ctx, waitCtx, leaveStage, data, ocr)
+	if code != "" {
+		return fmt.Errorf("extract_text: %s", code)
+	}
+	publishExtractTextOutput(ctx, step.Name, logical, result)
+	return nil
+}
+
+// extractPrivatePDFText is the extraction `run: extract_text` and `run:
+// export_docx` share: the result cache (by file hash), the signed-in user's
+// extractor-time budget and the app's one file-work slot. It returns a fixed
+// error code ("" on success), never parser or tool text.
+//
+// The caller read data while holding one of the app's source stages; waitCtx
+// bounds the wait for the slot, and leaveStage is called once the slot is
+// held, when this run stops being one that waits with a source in memory.
+func extractPrivatePDFText(ctx *FlowContext, waitCtx context.Context, leaveStage func(), data []byte, ocr bool) (extractTextResult, string) {
 	sum := sha256.Sum256(data)
 	cacheKey := extractTextCacheKey(ctx.App.Dir, hex.EncodeToString(sum[:]), ocr)
 	if hit, ok := extractTextCacheGet(cacheKey, time.Now()); ok {
-		publishExtractTextOutput(ctx, step.Name, logical, hit)
-		return nil
+		return hit, ""
 	}
 	// The budget is per signed-in user; scheduled runs and jobs without an
 	// actor are the author's own work (and repeats of the same file are free).
@@ -455,22 +563,21 @@ func execStepExtractText(ctx *FlowContext, step *FlowStep) error {
 	if ctx.Session != nil && ctx.Session.UserID != 0 {
 		budgetKey = extractTextBudgetKey(ctx.App.Dir, ctx.Session.UserID)
 		if !extractTextBudgetAllows(budgetKey, time.Now()) {
-			return errors.New("extract_text: limit_exceeded")
+			return extractTextResult{}, "limit_exceeded"
 		}
 	}
-	waitCtx, waitCancel := context.WithTimeout(flowStepContext(ctx), appMCPPDFTotalTimeout)
-	defer waitCancel()
-	slot, _ := extractTextSlots.LoadOrStore(ctx.App.Dir, make(chan struct{}, 1))
-	select {
-	case slot.(chan struct{}) <- struct{}{}:
-		defer func() { <-slot.(chan struct{}) }()
-	case <-waitCtx.Done():
-		return errors.New("extract_text: limit_exceeded")
+	// One slot per app, shared with the connector's file tools: a PDF extraction
+	// is a CPU-heavy child for up to 10 minutes with a 512 MiB cap, and two of
+	// them inside one app unit would exceed its memory.
+	release, admitted := appMCPAcquireFileWork(waitCtx, ctx.App.Dir)
+	if !admitted {
+		return extractTextResult{}, "limit_exceeded"
 	}
+	defer release()
+	leaveStage()
 	// Another run may have extracted the same file while this one waited.
 	if hit, ok := extractTextCacheGet(cacheKey, time.Now()); ok {
-		publishExtractTextOutput(ctx, step.Name, logical, hit)
-		return nil
+		return hit, ""
 	}
 	stepCtx, cancel := context.WithTimeout(flowStepContext(ctx), appMCPPDFTotalTimeout+time.Minute)
 	defer cancel()
@@ -480,12 +587,11 @@ func execStepExtractText(ctx *FlowContext, step *FlowStep) error {
 		extractTextBudgetSpend(budgetKey, started, time.Since(started))
 	}
 	if err != nil {
-		return fmt.Errorf("extract_text: %s", extractTextErrorCode(err))
+		return extractTextResult{}, extractTextErrorCode(err)
 	}
 	result := newExtractTextResult(parsed)
 	extractTextCachePut(cacheKey, result, time.Now())
-	publishExtractTextOutput(ctx, step.Name, logical, result)
-	return nil
+	return result, ""
 }
 
 // extractTextTransactionMessage refuses the step in a `transaction: true`
@@ -499,10 +605,17 @@ const extractTextTransactionMessage = "`run: extract_text` can't run in a `trans
 func newExtractTextResult(parsed appMCPPDFResult) extractTextResult {
 	texts := make([]strings.Builder, parsed.PageCount)
 	last := make([]*appMCPPDFBlock, parsed.PageCount)
+	confSum := make([]float64, parsed.PageCount)
+	confWords := make([]int, parsed.PageCount)
 	for i := range parsed.Blocks {
 		word := &parsed.Blocks[i]
 		if word.Page < 1 || word.Page > len(texts) {
 			continue
+		}
+		// Only OCR words carry a confidence; native-text words never do.
+		if word.Confidence != nil {
+			confSum[word.Page-1] += *word.Confidence
+			confWords[word.Page-1]++
 		}
 		text, prev := &texts[word.Page-1], last[word.Page-1]
 		switch {
@@ -518,8 +631,20 @@ func newExtractTextResult(parsed appMCPPDFResult) extractTextResult {
 		last[word.Page-1] = word
 	}
 	result := extractTextResult{
-		sha256: parsed.SHA256, parserVersion: parsed.ParserVersion, complete: parsed.Complete,
+		sha256: parsed.SHA256, parserVersion: parsed.ParserVersion, engine: parsed.Engine, complete: parsed.Complete,
 		quality: slices.Clone(parsed.Quality), pages: make([]string, parsed.PageCount),
+		pageOCR: make([]bool, parsed.PageCount), pageConfidence: make([]*float64, parsed.PageCount),
+		pageRotation: make([]int, parsed.PageCount),
+	}
+	copy(result.pageRotation, parsed.OCRRotation)
+	for i, n := range confWords {
+		// OCR ran on the page (or it has OCR words, for a result built without
+		// OCRPages): a page OCR found nothing on stays ocr with no confidence.
+		result.pageOCR[i] = n > 0 || (i < len(parsed.OCRPages) && parsed.OCRPages[i])
+		if n > 0 {
+			mean := math.Round(confSum[i]/float64(n)*100) / 100
+			result.pageConfidence[i] = &mean
+		}
 	}
 	budget := extractTextOutputBytes
 	for i := range result.pages {
@@ -533,20 +658,43 @@ func newExtractTextResult(parsed appMCPPDFResult) extractTextResult {
 	return result
 }
 
+// extractTextEngineOutput is the `engine` output: the installed tool versions,
+// each null when they could not be read.
+func extractTextEngineOutput(e appMCPPDFEngine) map[string]any {
+	version := func(v string) any {
+		if v == "" {
+			return nil
+		}
+		return v
+	}
+	return map[string]any{"pdftotext": version(e.Pdftotext), "tesseract": version(e.Tesseract)}
+}
+
 // publishExtractTextOutput writes a fresh output map (a cached result is
 // shared, the maps a flow reads are not) and taints it: the text is the
 // uploader's content, not the author's, so it stays out of sql_dynamic text.
 func publishExtractTextOutput(ctx *FlowContext, name, logical string, r extractTextResult) {
 	pages := make([]map[string]any, len(r.pages))
 	for i, text := range r.pages {
-		pages[i] = map[string]any{"page": i + 1, "text": text}
+		page := map[string]any{"page": i + 1, "text": text, "ocr": false, "confidence": nil, "rotation": 0}
+		// Guard a result built without the per-page slices.
+		if i < len(r.pageOCR) && i < len(r.pageConfidence) {
+			page["ocr"] = r.pageOCR[i]
+			if i < len(r.pageRotation) {
+				page["rotation"] = r.pageRotation[i]
+			}
+			if c := r.pageConfidence[i]; c != nil {
+				page["confidence"] = *c
+			}
+		}
+		pages[i] = page
 	}
 	quality := slices.Clone(r.quality)
 	if quality == nil {
 		quality = []string{}
 	}
 	publishPDFStepOutput(ctx, name, map[string]any{
-		"source_path": logical, "source_sha256": r.sha256, "parser_version": r.parserVersion,
+		"source_path": logical, "source_sha256": r.sha256, "parser_version": r.parserVersion, "engine": extractTextEngineOutput(r.engine),
 		"complete": r.complete, "quality_flags": quality, "page_count": len(r.pages),
 		"pages": pages, "truncated": r.truncated,
 	})

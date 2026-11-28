@@ -36,17 +36,25 @@ type ingestXML struct {
 	depth    int
 	tokens   int
 	roots    int
+	part     *budgetReader // set when the part's package bounds one token
 }
 
 func newIngestXML(r io.Reader, lim IngestLimits, rootName string) *ingestXML {
 	d := xml.NewDecoder(r)
 	d.Strict = true
-	return &ingestXML{d: d, lim: lim, rootName: rootName}
+	x := &ingestXML{d: d, lim: lim, rootName: rootName}
+	if part, ok := r.(*budgetReader); ok && part.maxToken > 0 {
+		x.part = part
+	}
+	return x
 }
 
 // next returns the following token (CharData bytes are only valid until the
 // next call) or io.EOF after a clean, complete document.
 func (x *ingestXML) next() (xml.Token, error) {
+	if x.part != nil {
+		x.part.token, x.part.tokenBound = 0, true
+	}
 	x.tokens++
 	if x.tokens > x.lim.MaxXMLTokens {
 		return nil, ingestLimit("MaxXMLTokens", int64(x.lim.MaxXMLTokens), int64(x.tokens))
@@ -117,12 +125,26 @@ type budgetReader struct {
 	maxEntry int64
 	total    *int64
 	maxTotal int64
+	// A package that bounds one XML token (ingestPkg.maxTokenBytes): token
+	// counts the bytes read since the XML reader last asked for a token, once
+	// one has (tokenBound). encoding/xml holds a token whole, and reads at most
+	// one 4 KiB buffer past it.
+	maxToken   int64
+	token      int64
+	tokenBound bool
 }
+
+const ingestXMLReadAhead = 4096
 
 func (b *budgetReader) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
 	b.entry += int64(n)
 	*b.total += int64(n)
+	if b.tokenBound {
+		if b.token += int64(n); b.token > b.maxToken+ingestXMLReadAhead {
+			return 0, ingestLimit("MaxXMLTokenBytes", b.maxToken, b.token)
+		}
+	}
 	if b.entry > b.maxEntry {
 		return 0, ingestLimit("MaxEntryBytes", b.maxEntry, b.entry)
 	}
@@ -137,6 +159,101 @@ type ingestPkg struct {
 	files map[string]*zip.File // key: ingestKey(name)
 	lim   IngestLimits
 	total int64 // bytes inflated so far across all parts
+	// The structural guards (ingestMaxXMLTokenBytes, ingestMaxPackageRecords):
+	// the size of one XML token, and how many relationship, content-type or
+	// format records one part may hold (their text is bounded with them,
+	// ingestPkgRecordBytes). newIngestPkg sets them; the print conversion
+	// (docxToHTML) lowers them.
+	maxTokenBytes int64
+	maxRecords    int
+}
+
+// Structural guards of every package the readers open (the text ingest of
+// .docx, .xlsx and .pptx, and the Word conversion, which sets tighter ones).
+// The readers run in the app process, and these three shapes made a small
+// upload hold 75 to 150 MiB there before any limit of IngestLimits applied.
+// They refuse a structure no office program writes; they are not part of
+// IngestLimits, whose values are recorded with every stored file processing
+// (limits_json) and compared when one is reused, so that struct must not
+// change. A refusal is ErrIngestLimit, like every other over-limit input.
+const (
+	// ingestMaxXMLTokenBytes bounds one XML token (a text node, a comment, a
+	// tag with its attributes): encoding/xml holds a token whole, in a buffer
+	// it doubles, and hands out a copy, so a token costs three to four times
+	// its size. 8 MiB leaves room for the largest tokens real files carry
+	// (base64 drawing data in one attribute) at 28 MiB of memory (measured).
+	ingestMaxXMLTokenBytes = 8 << 20
+	// ingestMaxPackageRecords bounds the relationships of one part, the
+	// content-type records of the package and a workbook's number or cell
+	// formats (Excel itself stops at 65,490 cell formats). A record costs
+	// about 150 bytes: 600,000 relationships held 98 MiB.
+	ingestMaxPackageRecords = 100_000
+	// ingestPkgRecordBytes is the text one table of records may keep, for
+	// each record its bound allows.
+	ingestPkgRecordBytes = 256
+	// ingestZipDirectorySlack: the archive's directory is counted before
+	// archive/zip reads it (ingestZipDirectoryGuard) by its record signature,
+	// which a stored nested archive or compressed data can also hold, so the
+	// count may pass MaxZipEntries by this factor before the file is refused.
+	// The exact entry limit still applies once the directory is read.
+	ingestZipDirectorySlack = 4
+)
+
+// ingestZipDirectoryGuard refuses an archive whose central directory holds
+// far more records than MaxZipEntries, before archive/zip reads it:
+// zip.NewReader builds every record (about 200 bytes each) before the entry
+// limit can be checked, so 400,000 records in an 18 MiB file held 77 MiB.
+// Every record starts with the same four bytes, so their number is at most
+// the number of times the file holds them.
+func ingestZipDirectoryGuard(r io.ReaderAt, size int64, lim IngestLimits) error {
+	signature := []byte("PK\x01\x02")
+	limit := ingestZipDirectorySlack * lim.MaxZipEntries
+	buf := make([]byte, 64<<10)
+	records, keep := 0, 0
+	for off := int64(0); off < size; {
+		end := len(buf)
+		if left := size - off; left < int64(end-keep) {
+			end = keep + int(left)
+		}
+		n, err := r.ReadAt(buf[keep:end], off)
+		if n == 0 && err != nil {
+			return fmt.Errorf("%w: unreadable input: %v", ErrIngestCorrupt, err)
+		}
+		off += int64(n)
+		window := buf[:keep+n]
+		if records += bytes.Count(window, signature); records > limit {
+			return ingestLimit("MaxZipEntries", int64(lim.MaxZipEntries), int64(records))
+		}
+		// A signature may straddle two reads: keep the last three bytes, which
+		// cannot hold a whole one already counted.
+		keep = copy(buf, window[max(0, len(window)-len(signature)+1):])
+	}
+	return nil
+}
+
+// recordBudget counts the records of one relationship or content-type table
+// against the package's bound (none unless maxRecords is set).
+type ingestRecordBudget struct {
+	pkg     *ingestPkg
+	name    string
+	records int
+	bytes   int
+}
+
+func (b *ingestRecordBudget) add(values ...string) error {
+	if b.pkg.maxRecords <= 0 {
+		return nil
+	}
+	if b.records++; b.records > b.pkg.maxRecords {
+		return ingestLimit(b.name, int64(b.pkg.maxRecords), int64(b.records))
+	}
+	for _, v := range values {
+		b.bytes += len(v)
+	}
+	if maxBytes := b.pkg.maxRecords * ingestPkgRecordBytes; b.bytes > maxBytes {
+		return ingestLimit(b.name+"Bytes", int64(maxBytes), int64(b.bytes))
+	}
+	return nil
 }
 
 func ingestKey(name string) string {
@@ -164,7 +281,7 @@ func newIngestPkg(zr *zip.Reader, lim IngestLimits) (*ingestPkg, error) {
 	if len(zr.File) > lim.MaxZipEntries {
 		return nil, ingestLimit("MaxZipEntries", int64(lim.MaxZipEntries), int64(len(zr.File)))
 	}
-	p := &ingestPkg{files: make(map[string]*zip.File, len(zr.File)), lim: lim}
+	p := &ingestPkg{files: make(map[string]*zip.File, len(zr.File)), lim: lim, maxTokenBytes: ingestMaxXMLTokenBytes, maxRecords: ingestMaxPackageRecords}
 	var declared uint64
 	for _, f := range zr.File {
 		if ingestUnsafeName(f.Name) {
@@ -225,7 +342,7 @@ func (p *ingestPkg) withPart(name string, fn func(io.Reader) error) error {
 		return asIngestErr(err)
 	}
 	defer rc.Close()
-	return asIngestErr(fn(&budgetReader{r: rc, maxEntry: p.lim.MaxEntryBytes, total: &p.total, maxTotal: p.lim.MaxDecompressedBytes}))
+	return asIngestErr(fn(&budgetReader{r: rc, maxEntry: p.lim.MaxEntryBytes, total: &p.total, maxTotal: p.lim.MaxDecompressedBytes, maxToken: p.maxTokenBytes}))
 }
 
 // ingestRel is one relationship from a .rels part.
@@ -238,6 +355,7 @@ func (p *ingestPkg) rels(relsPath string) (map[string]ingestRel, error) {
 	}
 	err := p.withPart(relsPath, func(r io.Reader) error {
 		x := newIngestXML(r, p.lim, "Relationships")
+		budget := ingestRecordBudget{pkg: p, name: "MaxRelationships"}
 		for {
 			tok, err := x.next()
 			if err == io.EOF {
@@ -247,6 +365,9 @@ func (p *ingestPkg) rels(relsPath string) (map[string]ingestRel, error) {
 				return err
 			}
 			if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "Relationship" {
+				if err := budget.add(ingestAttr(se, "Id"), ingestAttr(se, "Type"), ingestAttr(se, "Target")); err != nil {
+					return err
+				}
 				if strings.EqualFold(ingestAttr(se, "TargetMode"), "External") {
 					// External targets are recorded by type only; never resolved.
 					out[ingestAttr(se, "Id")] = ingestRel{ID: ingestAttr(se, "Id"), Type: ingestAttr(se, "Type"), Target: ""}

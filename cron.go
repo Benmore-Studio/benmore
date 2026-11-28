@@ -134,20 +134,6 @@ type cronMapEntry struct {
 	Monitor     *CronMonitor   `yaml:"monitor"`
 }
 
-// LoadCron is the compatibility wrapper. Startup and reload propagate parse errors.
-func LoadCron(dir string) *CronConfig {
-	data, err := readOptionalConfig(dir, "cron.yaml")
-	if err != nil {
-		log.Printf("%s", err)
-		return nil
-	}
-	config, err := parseCronYAML(data)
-	if err != nil {
-		log.Printf("%s", err)
-	}
-	return config
-}
-
 func parseCronYAML(data []byte) (*CronConfig, error) {
 	var shape map[string]any
 	if err := decodeConfigYAML(data, &shape); err != nil {

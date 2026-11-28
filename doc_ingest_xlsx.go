@@ -90,6 +90,9 @@ func IngestXLSX(r io.ReaderAt, size int64, limits IngestLimits) (IngestResult, e
 	if err := ingestSniffOLE(r, size); err != nil {
 		return res, err
 	}
+	if err := ingestZipDirectoryGuard(r, size, lim); err != nil {
+		return res, err
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return res, fmt.Errorf("%w: not a ZIP/OOXML package: %v", ErrIngestCorrupt, err)
@@ -384,6 +387,7 @@ func (p *ingestPkg) parseStyles(part string) (ingestStyles, error) {
 	err := p.withPart(part, func(r io.Reader) error {
 		x := newIngestXML(r, p.lim, "styleSheet")
 		inCellXfs := false
+		formats := ingestRecordBudget{pkg: p, name: "MaxStyleFormats"}
 		for {
 			tok, err := x.next()
 			if err == io.EOF {
@@ -397,12 +401,19 @@ func (p *ingestPkg) parseStyles(part string) (ingestStyles, error) {
 				switch t.Name.Local {
 				case "numFmt":
 					if id, err := strconv.Atoi(ingestAttr(t, "numFmtId")); err == nil {
-						codes[id] = ingestAttr(t, "formatCode")
+						code := ingestAttr(t, "formatCode")
+						if err := formats.add(code); err != nil {
+							return err
+						}
+						codes[id] = code
 					}
 				case "cellXfs":
 					inCellXfs = true
 				case "xf":
 					if inCellXfs {
+						if err := formats.add(); err != nil {
+							return err
+						}
 						id, _ := strconv.Atoi(ingestAttr(t, "numFmtId"))
 						ids = append(ids, id)
 					}

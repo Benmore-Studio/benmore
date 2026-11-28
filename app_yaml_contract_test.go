@@ -14,6 +14,7 @@ import (
 // four-space indent, a flow mapping or a comment after `auth:` skipped it and
 // `require_verifed: true` (verification OFF) passed the gate.
 func TestAppYAMLAuthKeysCheckedWhateverTheLayout(t *testing.T) {
+	t.Parallel()
 	for name, content := range map[string]string{
 		"four-space":   "site_name: x\nauth:\n    identifier: email\n    require_verifed: true\n",
 		"flow mapping": "site_name: x\nauth: { require_verifed: true }\n",
@@ -35,6 +36,7 @@ func TestAppYAMLAuthKeysCheckedWhateverTheLayout(t *testing.T) {
 // Every auth key the runtime reads must pass the gate: read_audit is
 // documented (api(at:"audit")) yet was refused.
 func TestAppYAMLAcceptsEveryRuntimeAuthKey(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(`\.Auth\["([a-z_]+)"\]`)
 	files, _ := filepath.Glob("*.go")
 	read := map[string]bool{}
@@ -87,6 +89,7 @@ func TestAppYAMLAcceptsEveryRuntimeAuthKey(t *testing.T) {
 // access op keys other than read/write/update/delete/all are never read, so
 // the op kept its broader fallback while the file read as restricted.
 func TestAppYAMLRefusesUnreadAccessOps(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"create", "list", "raed", "edit", "remove"} {
 		content := "site_name: x\naccess:\n  notes:\n    read: everyone\n    " + op + ": admin\n"
 		if msg := validateAppYAML(content); !strings.Contains(msg, "not an access operation") {
@@ -102,6 +105,7 @@ func TestAppYAMLRefusesUnreadAccessOps(t *testing.T) {
 // Auth flags were compared to "true" only; YAML 1.2 hands yes/on/1 over as
 // strings, so `require_verified: yes` left unverified accounts signed in.
 func TestAuthFlagSpellingsCanonicalized(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("site_name: x\nauth:\n  require_verified: yes\n  otp: on\n  verify_email: \"1\"\n  read_audit_sync: no\n  oauth_only: false\n  signup: off\n  password_reset: no\n  api_tokens: 0\n  redirect: /home\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -127,6 +131,7 @@ func TestAuthFlagSpellingsCanonicalized(t *testing.T) {
 // Feature switches: only "false" used to turn a string value off, so
 // `ws_anonymous: no` opened /ws and /sse/events to anonymous clients.
 func TestFeatureSwitchFalsySpellings(t *testing.T) {
+	t.Parallel()
 	off := func(v any) bool {
 		fc := parseFeaturesConfig(map[string]any{"ws_anonymous": v, "admin": v})
 		return fc.WSAnonymous != nil && !*fc.WSAnonymous && !fc.IsEnabled("admin")
@@ -169,6 +174,7 @@ func TestFeatureSwitchFalsySpellings(t *testing.T) {
 }
 
 func TestAppYAMLGroupKeysChecked(t *testing.T) {
+	t.Parallel()
 	base := "site_name: x\ngroups:\n  table: members\n  key: org_id\n  user_field: email\n"
 	if msg := validateAppYAML(base + "  role_feild: role\n"); !strings.Contains(msg, "groups.role_feild") {
 		t.Errorf("groups typo accepted: %q", msg)
@@ -186,6 +192,7 @@ func TestAppYAMLGroupKeysChecked(t *testing.T) {
 // encrypted.yaml vocabulary lost its unmask roles (every reader saw
 // plaintext), so it is refused at write and at load.
 func TestAppYAMLInlineEncryptedShape(t *testing.T) {
+	t.Parallel()
 	good := "site_name: x\nencrypted:\n  notes: [body]\n  patients:\n    - column: ssn\n      roles: [admin]\n"
 	if msg := validateAppYAML(good); msg != "" {
 		t.Fatalf("documented inline encrypted: refused: %s", msg)

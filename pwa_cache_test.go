@@ -14,6 +14,7 @@ import (
 // stores no page at all (TestOfflineServiceWorkerServesPrecachedOfflinePage
 // runs it): navigations fall back to the anonymous offline page.
 func TestOfflineServiceWorkerOnlyCachesAnonymousResponses(t *testing.T) {
+	t.Parallel()
 	app := &App{Design: &DesignConfig{PWA: map[string]string{"offline": "true"}}, Pages: map[string]*Page{
 		"/pricing":   {},
 		"/dashboard": {Auth: "required"},

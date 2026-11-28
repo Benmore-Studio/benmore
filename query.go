@@ -716,11 +716,6 @@ func queryResultLimit(limit int) int {
 	return limit
 }
 
-func validateQueryFieldAccess(app *App, spec *querySpec, session *Session) error {
-	_, _, err := queryFieldAccessScope(app, spec, session)
-	return err
-}
-
 // SQL operations on encrypted columns must use the same row authorization as
 // response masking. Tenant holders keep these operations inside their tenant;
 // owner-only operations retain their existing refusal instead of broadening

@@ -309,6 +309,7 @@ func TestSlowWriteLockHoldIsLogged(t *testing.T) {
 }
 
 func TestUnlabelledWriteTxIsNamedByItsCaller(t *testing.T) {
+	t.Parallel()
 	if got := writeTxLabel(context.Background()); !strings.Contains(got, "TestUnlabelledWriteTxIsNamedByItsCaller (db_write_lock_test.go:") {
 		t.Fatalf("label = %q", got)
 	}
@@ -319,6 +320,7 @@ func TestUnlabelledWriteTxIsNamedByItsCaller(t *testing.T) {
 // driver connection must unwrap it rather than assert the mattn type (the
 // assertion fails on a wrapped connection).
 func TestFrameworkDriversWrapEveryConnection(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"sqlite3_benmore", sqliteMaintenanceDriver} {
 		db := openWriteLockTestDB(t, name, 1000)
 		if _, ok := db.Driver().(*benmoreDriver); !ok {

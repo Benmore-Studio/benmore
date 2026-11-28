@@ -10,6 +10,7 @@ import (
 )
 
 func TestGeneratedFrameworkExpectationsFollowDisabledFeatureRoutes(t *testing.T) {
+	t.Parallel()
 	no := false
 	app, cleanup := newTestApp(t)
 	defer cleanup()
@@ -53,6 +54,7 @@ func TestGeneratedFrameworkExpectationsFollowDisabledFeatureRoutes(t *testing.T)
 }
 
 func TestGeneratedFrameworkExpectationsKeepFeatureDefaultsEnabled(t *testing.T) {
+	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
 	app.Paths = DiscoverAuthPaths(nil)

@@ -180,6 +180,7 @@ func TestRevertChangesLeavesOutWhatTheUpdateDrops(t *testing.T) {
 }
 
 func TestRevertSameValue(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name             string
 		current, version any

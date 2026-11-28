@@ -51,6 +51,7 @@ func runIgnoredValueCases(t *testing.T, cases []ignoredValueCase) {
 }
 
 func TestFlowRetryValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
+	t.Parallel()
 	step := func(modifiers string) string {
 		return ignoredValueFlow("      - id: w\n        run: sql\n" + modifiers + "        with: { query: \"SELECT 1 AS n\" }\n")
 	}
@@ -73,6 +74,7 @@ func TestFlowRetryValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
 
 // A step's `retry_delay` and its `timeout` take the same two forms.
 func TestRetryDelayReadsWhatTimeoutReads(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"5s", "650ms", "1m", "5", " 7 "} {
 		delay, err := parseFlowRetryDelay(text)
 		if err != nil {
@@ -94,6 +96,7 @@ func TestRetryDelayReadsWhatTimeoutReads(t *testing.T) {
 }
 
 func TestFlowPaginateValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
+	t.Parallel()
 	step := func(paginate string) string {
 		return ignoredValueFlow("      - id: c\n        run: api\n        with:\n          url: https://api.example.com/v1/contacts\n          paginate: " + paginate + "\n")
 	}
@@ -133,6 +136,7 @@ func TestFlowPaginateValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
 // table lists, nothing sets a FlowAPIPaginate field the table does not name,
 // and a number key is read only as a YAML integer.
 func TestFlowPaginateKeysMatchLoader(t *testing.T) {
+	t.Parallel()
 	probes := map[string]any{
 		"strategy": "page", "items_field": "$.probe", "max_pages": 7,
 		"cursor_field": "$.next", "cursor_param": "after", "page_param": "p", "page_start": 3,
@@ -177,6 +181,7 @@ func TestFlowPaginateKeysMatchLoader(t *testing.T) {
 }
 
 func TestParallelSQLInATransactionalFlowIsRefused(t *testing.T) {
+	t.Parallel()
 	flow := func(trigger, parallel string) string {
 		return "on:\n" + trigger + "jobs:\n  j:\n    steps:\n" + parallel
 	}
@@ -206,6 +211,7 @@ func TestParallelSQLInATransactionalFlowIsRefused(t *testing.T) {
 }
 
 func TestForEachLoopNamesTheRuntimeOwnsAreRefused(t *testing.T) {
+	t.Parallel()
 	loop := func(as string) string {
 		return ignoredValueFlow("      - for_each: ${{ params.items }}\n" + as + "        steps:\n          - run: set\n            with: { seen: \"1\" }\n")
 	}
@@ -250,6 +256,7 @@ func TestForEachLoopNamesTheRuntimeOwnsAreRefused(t *testing.T) {
 }
 
 func TestEmailAttachmentShapesTheRuntimeCannotSendAreRefused(t *testing.T) {
+	t.Parallel()
 	step := func(attachments string) string {
 		return ignoredValueFlow("      - run: email\n        with:\n          to: \"a@example.com\"\n          subject: \"S\"\n          text: \"T\"\n          attachments: " + attachments + "\n")
 	}
@@ -469,6 +476,7 @@ func mustParseFlowFile(t *testing.T, content string) FlowFileGHA {
 // flowEmailAttachmentKeys against the loader: withToEmail reads each key of
 // an attachment the table lists, and no other.
 func TestFlowEmailAttachmentKeysMatchLoader(t *testing.T) {
+	t.Parallel()
 	entry := map[string]any{"content": "cHJvYmU="}
 	base := withToEmail(map[string]any{"attachments": []any{entry}})
 	if len(base.Attachments) != 1 || base.AttachmentsError != "" {
