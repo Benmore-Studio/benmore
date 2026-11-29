@@ -600,6 +600,9 @@ jobs:
 			f.do("POST", "/api/signed", token, `{"n":1}`, map[string]string{"X-Sig": signReloadBody("first-secret-value", `{"n":1}`)})
 		}
 		f.app.DB.Exec("INSERT INTO notes (title) VALUES ('direct')")
+		// A moment for the event flow the insert may start. Nothing below
+		// depends on whether it ran: the kept parses must equal fresh ones
+		// either way.
 		time.Sleep(50 * time.Millisecond)
 	}
 	exercise()

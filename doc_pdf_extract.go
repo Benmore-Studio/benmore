@@ -14,6 +14,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -135,20 +136,53 @@ type appMCPPDFResult struct {
 	Engine appMCPPDFEngine `json:"-"`
 }
 
+// pdfExtractionFixedFiles are the tool binaries and trained data extraction
+// reads at fixed paths (scripts/install-doc-tools.sh puts them there). A
+// variable only so a test can point it at files of its own.
+var pdfExtractionFixedFiles = []string{appMCPPDFTextPath, appMCPPDFRenderPath, appMCPPDFOCRPath, appMCPPDFInfoPath, appMCPPDFEnglishData, appMCPPDFOSDData}
+
+// pdfExtractionMissingFiles returns the fixed files that are absent or
+// unusable, and how many are in place. Some missing while others are in place
+// is a host set up for an earlier release: 2.7.337 added the orientation data
+// to the set, and a host with the other five files lost PDF extraction on
+// upgrade with nothing saying why.
+func pdfExtractionMissingFiles() (missing []string, present int) {
+	for _, path := range pdfExtractionFixedFiles {
+		info, err := os.Stat(path)
+		usable := err == nil && info.Mode().IsRegular() &&
+			(strings.HasSuffix(path, ".traineddata") || info.Mode()&0111 != 0)
+		if usable {
+			present++
+		} else {
+			missing = append(missing, path)
+		}
+	}
+	return missing, present
+}
+
+// pdfExtractionPartialInstall names the missing files of a host that has some
+// of the document tools but not all, or "" when all or none are in place.
+func pdfExtractionPartialInstall() string {
+	missing, present := pdfExtractionMissingFiles()
+	if len(missing) == 0 || present == 0 {
+		return ""
+	}
+	return strings.Join(missing, ", ")
+}
+
+var pdfPartialInstallLogged sync.Once
+
 // pdfExtractionAvailable reports whether the fixed tools are installed and a
 // parser child can run confined away from appDir (see appMCPPDFIsolationAvailable).
 func pdfExtractionAvailable(appDir string) bool {
-	for _, path := range []string{appMCPPDFTextPath, appMCPPDFRenderPath, appMCPPDFOCRPath, appMCPPDFInfoPath, appMCPPDFEnglishData, appMCPPDFOSDData} {
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			return false
+	if missing, present := pdfExtractionMissingFiles(); len(missing) > 0 {
+		if present > 0 {
+			// Once per process: the caller only ever sees unavailable_provider.
+			pdfPartialInstallLogged.Do(func() {
+				log.Printf("[pdf] extraction is unavailable: %s missing while the other document tools are installed; run scripts/install-doc-tools.sh as root", strings.Join(missing, ", "))
+			})
 		}
-		if strings.HasSuffix(path, ".traineddata") {
-			continue
-		}
-		if info.Mode()&0111 == 0 {
-			return false
-		}
+		return false
 	}
 	return appMCPPDFIsolationAvailable(appDir)
 }
