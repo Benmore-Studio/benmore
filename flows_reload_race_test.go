@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Flow files are edited and the app reloaded while requests are served and
@@ -86,6 +87,11 @@ func TestFlowReloadWhileRequestsAreServed(t *testing.T) {
 				}
 			}
 		}(read)
+	}
+	// The reloads start once requests are being served, so they race them
+	// on any machine (the limit only keeps a broken handler from hanging).
+	for limit := time.Now().Add(5 * time.Minute); served.Load() == 0 && !t.Failed() && time.Now().Before(limit); {
+		time.Sleep(time.Millisecond)
 	}
 	const reloads = 25
 	for version := 1; version <= reloads; version++ {

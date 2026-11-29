@@ -57,6 +57,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -359,6 +360,38 @@ func LoadFlowsGHA(dir string) []Flow {
 		log.Printf("%s", err)
 	}
 	return flows
+}
+
+// loadDiskFlowsChecked is LoadFlowsGHA (allowLegacy false) or LoadFlowsYAML
+// (true) for a reader that answers somebody with what it found. In the
+// process every tenant shares, a load can be refused for want of room
+// (shared_parse_gate.go); LoadFlowsGHA and LoadFlowsYAML log that and return
+// no flows, which such a reader would report as an app without flows. This
+// returns errSharedParseBusy instead, for the reader to answer with. Any
+// other load error is logged and yields no flows, as in the unchecked two.
+//
+// Router-side tools must use this (TestRouterSideFlowReadersAreChecked).
+func loadDiskFlowsChecked(dir string, allowLegacy bool) ([]Flow, error) {
+	flows, err := loadFlowsChecked(dir, allowLegacy)
+	var busy *sharedParseBusy
+	if errors.As(err, &busy) {
+		return nil, busy
+	}
+	if err != nil {
+		log.Printf("%s", err)
+	}
+	return flows, nil
+}
+
+// loadDiskFlowsPreferGHA is what the tools that list an app's flows read
+// from disk: the flows of flows/*.yaml, or with none of those the legacy
+// root flows.yaml's as well.
+func loadDiskFlowsPreferGHA(dir string) ([]Flow, error) {
+	flows, err := loadDiskFlowsChecked(dir, false)
+	if err != nil || len(flows) > 0 {
+		return flows, err
+	}
+	return loadDiskFlowsChecked(dir, true)
 }
 
 func loadOneGHAFile(path string) []Flow {

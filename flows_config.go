@@ -75,6 +75,20 @@ func loadFlowsCheckedFromSourcesSkipping(dir string, allowLegacy bool, captured 
 	var commandTables map[string]bool
 	var commandColumns map[string]map[string]string
 	commandTablesLoaded := false
+	// In the process every tenant shares, a load by a caller that holds no
+	// room for this directory takes it here, for the files the parse cache
+	// does not hold (shared_parse_gate.go).
+	releaseParse, err := sharedParseForLoad(dir, paths, func(path string) []byte {
+		if captured != nil {
+			return captured[path]
+		}
+		data, _ := readOptionalConfig(dir, path)
+		return data
+	})
+	if err != nil {
+		return nil, fmt.Errorf("flows: %w", err)
+	}
+	defer releaseParse()
 	// A file whose bytes were parsed before is not parsed again
 	// (flows_parse_cache.go). The directory holds one parse per file listed
 	// here and lets go of the rest.

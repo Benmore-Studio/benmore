@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"database/sql"
 	"log"
 	"net/http"
@@ -41,13 +40,16 @@ func pdfTestApp(t *testing.T) *App {
 	return &App{Dir: dir, DB: db, Pages: map[string]*Page{"/receipt": page}}
 }
 
-func capturePDFLog(t *testing.T) *bytes.Buffer {
+// capturePDFLog collects the process log for one test. The sink is locked:
+// the render path starts the page CSP's source scan in the background
+// (pageCDNSources), and that goroutine may log while the test reads.
+func capturePDFLog(t *testing.T) *syncBuffer {
 	t.Helper()
-	var logs bytes.Buffer
+	logs := &syncBuffer{}
 	prev := log.Writer()
-	log.SetOutput(&logs)
+	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(prev) })
-	return &logs
+	return logs
 }
 
 // On a hosted dev instance Chrome died with `signal: aborted (core dumped)`

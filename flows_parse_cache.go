@@ -219,6 +219,16 @@ func (l flowParseLoad) get(path string, k flowParseKey) (*flowParseEntry, bool) 
 	return e, ok
 }
 
+// flowParseCacheHolds reports whether a parse is kept for the key, without
+// making any directory hold it.
+func flowParseCacheHolds(k flowParseKey) bool {
+	c := &flowParseCache
+	c.Lock()
+	defer c.Unlock()
+	_, ok := c.entries[k]
+	return ok
+}
+
 // absent lets go of what the directory held for a path that has no file now.
 func (l flowParseLoad) absent(path string) {
 	c := &flowParseCache

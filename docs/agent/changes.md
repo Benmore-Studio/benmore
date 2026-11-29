@@ -15,6 +15,10 @@ repository's `CHANGELOG.md` records every change.
 
 ## Next release
 
+## 2.7.338 (2026-11-28)
+
+- **Self-hosted PDF text needs the orientation data since 2.7.337:** a machine whose document tools were installed before 2.7.337 lacks `osd.traineddata`, and `run: extract_text` and the connector's PDF reads fail `unavailable_provider` until `sudo scripts/install-doc-tools.sh` is run again. The server now logs `[pdf] extraction is unavailable: <file> missing` once, naming the file. Hosted apps need no change.
+
 ## 2.7.337 (2026-11-28)
 
 - An app's own request budget (RATE_LIMIT_PER_MIN) is charged per signed-in user, and per IP only for anonymous requests, so users sharing an office address no longer share it; the hosted per-IP budgets still apply to them together. Read `api(at:"environments.request_budgets")`.
