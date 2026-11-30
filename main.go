@@ -12,7 +12,7 @@ import (
 // version is the release version. It defaults to the value baked here and is
 // overridden at release time via -ldflags "-X main.version=<tag>" (see the
 // public edition's .goreleaser.yaml).
-var version = "2.7.338"
+var version = "2.7.339"
 
 type appMCPCLIUsageError string
 
@@ -127,6 +127,10 @@ func main() {
 	case "help", "--help", "-h":
 		printUsage()
 	default:
+		// `update` exists only in the hosted CLI (cli_update.go).
+		if dispatchHostedCLIOnly(cmd) {
+			return
+		}
 		// Platform CLI commands - login/signup, the deployed-app
 		// thin-clients (push/pull/sql/probe/…), publish, and the
 		// hosted MCP surface - live behind the `platform` build tag. In the
@@ -162,17 +166,20 @@ func cliStartup(cmd string, args []string) {
 
 	// Bootstrap must complete authentication before any setup writes and
 	// installs both skills itself after successful authentication.
-	if cmd != "bootstrap" && cmd != "login" && cmd != "signup" {
+	// `update` only replaces this binary: it writes no skill and sends no usage.
+	if cmd != "bootstrap" && cmd != "login" && cmd != "signup" && cmd != "update" {
 		maybeAutoInstallSkill()
 	}
-	if !offline {
+	if !offline && cmd != "update" {
 		maybeSyncAgentUsageOnStartup(cmd)
 	}
 }
 
 func runCLIUpdateCheck(cmd string, check func()) {
 	switch cmd {
-	case "bootstrap", "login", "signup":
+	case "bootstrap", "login", "signup", "update":
+		// `update` is the updater itself, in the foreground or as the
+		// detached process this check starts.
 		return
 	default:
 		check()

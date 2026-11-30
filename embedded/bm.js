@@ -13,7 +13,75 @@
 //  1. fetch wrapper - auto CSRF, auto JSON, uniform { ok, status, data }
 // =================================================================
 
-const CSRF_META = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
+// The page's CSRF token: the <meta name="csrf-token"> the runtime writes into
+// every page, or the token this module fetched when the page has no such tag.
+let _csrfOwn = '';
+const CSRF_META = () => document.querySelector('meta[name="csrf-token"]')?.content || _csrfOwn;
+
+// A token is `nonce|unix seconds|signature` and the server accepts it for 24
+// hours. A page that stays open longer (an installed app on a phone, a pinned
+// tab) kept sending the token it was loaded with, so the first tap of the
+// next day was refused with 403 "Invalid CSRF token" until the person
+// reloaded. Two things keep a long-lived page working:
+//   - before a mutation, and when the page comes back into view, a token
+//     older than CSRF_REFRESH_AFTER_S is replaced from GET /api/_csrf;
+//   - a mutation the server refuses for its token (csrfRefused) gets a fresh
+//     token and is sent once more. That also covers what the token's age
+//     does not show: a rotated signing key, or a token bound to a session
+//     the page has since signed out of. The refusal comes before the server
+//     runs anything, so sending the request again cannot repeat an action.
+const CSRF_REFRESH_AFTER_S = 12 * 3600;
+let _csrfFetched = '';   // the last token fetched here: never judged stale again (a wrong device clock)
+let _csrfRefreshing = null;
+
+function csrfStale(token) {
+  if (!token || token === _csrfFetched) return false;
+  const issued = Number(token.split('|')[1]);
+  return Number.isFinite(issued) && issued > 0 && Date.now() / 1000 - issued > CSRF_REFRESH_AFTER_S;
+}
+
+// refreshCSRF fetches a token and puts it where the page's code reads one:
+// the meta tag and every hidden _csrf form field. Resolves false when no
+// token could be fetched (offline, signed out of reach); the caller then
+// goes on with the token it has. Concurrent callers share one fetch.
+function refreshCSRF() {
+  if (!_csrfRefreshing) {
+    _csrfRefreshing = (async () => {
+      try {
+        const res = await fetch('/api/_csrf', {
+          credentials: 'same-origin', cache: 'no-store',
+          headers: { Accept: 'application/json', 'X-Benmore-Background': '1' },
+        });
+        const token = res.ok ? JSON.parse(await res.text())?.token : '';
+        if (typeof token !== 'string' || !token) return false;
+        _csrfFetched = token;
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) meta.content = token;
+        else _csrfOwn = token;
+        document.querySelectorAll?.('input[name="_csrf"]').forEach((input) => { input.value = token; });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        _csrfRefreshing = null;
+      }
+    })();
+  }
+  return _csrfRefreshing;
+}
+
+// csrfRefused: is this the server's refusal of the request's CSRF token?
+// The framework answers 403 with one of these texts in `error`.
+function csrfRefused(status, data) {
+  return status === 403 && !!data && typeof data === 'object' && typeof data.error === 'string'
+    && /^(invalid csrf( token)?\b|missing or expired csrf token|csrf validation failed)/i.test(data.error);
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && csrfStale(CSRF_META())) refreshCSRF();
+  });
+}
 
 // Requests the SDK sends with nobody at the tab (a live query's refetch after
 // a realtime event, heartbeats, the refresh when a tab becomes visible) carry
@@ -30,14 +98,18 @@ async function request(method, path, body, options) {
   if (options?.headers) {
     new Headers(options.headers).forEach((value, name) => headers.set(name, value));
   }
-  if (_backgroundDepth > 0 || options?.background) headers.set('X-Benmore-Background', '1');
+  // Read before the first await: inBackground marks only what starts synchronously.
+  const background = _backgroundDepth > 0 || !!options?.background;
+  if (background) headers.set('X-Benmore-Background', '1');
   const init = { method, credentials: 'same-origin', headers };
   if (options?.signal !== undefined) init.signal = options.signal;
   if (body !== undefined && body !== null) {
     headers.set('Content-Type', 'application/json');
     init.body = JSON.stringify(body);
   }
-  if (method !== 'GET' && method !== 'HEAD') {
+  const mutation = method !== 'GET' && method !== 'HEAD';
+  if (mutation) {
+    if (csrfStale(CSRF_META())) await refreshCSRF();
     headers.set('X-CSRF-Token', CSRF_META());
   }
   const started = Date.now();
@@ -59,6 +131,9 @@ async function request(method, path, body, options) {
   } catch (err) {
     captureRequest(method, path, res.status, started, res.headers.get('X-Request-Id'), err);
     throw err;
+  }
+  if (mutation && !options?.csrfRetried && csrfRefused(res.status, data) && await refreshCSRF()) {
+    return request(method, path, body, { ...options, background, csrfRetried: true });
   }
   observeSessionResponse(method, path, res.ok, data);
   captureRequest(method, path, res.status, started, (data && typeof data === 'object' && typeof data.request_id === 'string' && data.request_id) || res.headers.get('X-Request-Id'));
@@ -1412,21 +1487,33 @@ if (typeof window !== 'undefined') _pushRebind();
 // the deployed framework version honors header-CSRF for multipart
 // (newer) or only form-CSRF (older).
 export async function upload(file, opts = {}) {
-  const csrf = CSRF_META();
-  const fd = new FormData();
-  fd.append('file', file, opts.filename || (file.name || 'upload'));
-  if (opts.kind) fd.append('kind', opts.kind);
-  if (csrf) fd.append('_csrf', csrf);
-  const res = await fetch('/api/_upload', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'X-CSRF-Token': csrf },
-    body: fd,
-  });
+  if (csrfStale(CSRF_META())) await refreshCSRF();
+  const send = () => {
+    const csrf = CSRF_META();
+    const fd = new FormData();
+    fd.append('file', file, opts.filename || (file.name || 'upload'));
+    if (opts.kind) fd.append('kind', opts.kind);
+    if (csrf) fd.append('_csrf', csrf);
+    return fetch('/api/_upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': csrf },
+      body: fd,
+    });
+  };
+  let res = await send();
   if (!res.ok) {
     // Same Error shape as bm.api: a proxy's HTML "413 Request Entity Too
     // Large" page stays in err.body, not in the message.
-    throw apiError({ status: res.status, data: await responseData(res, 'POST') }, `upload failed (HTTP ${res.status})`);
+    let data = await responseData(res, 'POST');
+    // A token refused for a reason its age does not show (see refreshCSRF):
+    // nothing was stored, so the file is sent once more with a fresh token.
+    if (csrfRefused(res.status, data) && await refreshCSRF()) {
+      res = await send();
+      if (res.ok) return res.json();
+      data = await responseData(res, 'POST');
+    }
+    throw apiError({ status: res.status, data }, `upload failed (HTTP ${res.status})`);
   }
   return res.json();
 }
@@ -2063,7 +2150,7 @@ function presence(slug) {
     if (left) return;
     left = true;
     try {
-      const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+      const csrf = CSRF_META();
       const blob = new Blob(
         [JSON.stringify({ slug, action: 'leave', _csrf: csrf })],
         { type: 'application/json' }

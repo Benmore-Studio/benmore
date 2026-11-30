@@ -117,6 +117,24 @@ func RegisterAuthRoutes(mux appRouteRegistrar, app *App) {
 	registerAuthRoutes(mux, app)
 }
 
+// registerCSRFTokenRoute registers GET /api/_csrf. It belongs to every app,
+// with sign-in or without: a mutation that carries no Bearer token needs a
+// CSRF token, an anonymous create on an `anon` table included, and a page
+// open longer than the token's 24 hours has nowhere else to get a new one
+// (the bm SDK fetches it there). Apps without sign-in used to answer 404;
+// buildAppRouteMux registers it for them.
+func registerCSRFTokenRoute(mux appRouteRegistrar) {
+	mux.HandleFunc("GET /api/_csrf", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		// H-11: bind the issued token to THIS request's session id when
+		// one is present, so a token fetched from this unauthenticated
+		// endpoint only validates mutations from the same session. A
+		// session-less caller (pre-login) still gets a back-compat
+		// unbound token (sid="").
+		httpJSON(w, http.StatusOK, map[string]any{"token": authMintCSRFToken(authRawSessionID(r))})
+	})
+}
+
 func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	// POST handlers registered at discovered paths - no auto-generated GET pages.
 	// The developer creates their own pages with type="login", type="signup", etc.
@@ -154,15 +172,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	// token over reading the auto-injected <meta> tag, or for cases where
 	// the meta tag has gone stale (page open for 24h+). Tokens are
 	// stateless HMACs so this endpoint is read-only and side-effect-free.
-	mux.HandleFunc("GET /api/_csrf", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		// H-11: bind the issued token to THIS request's session id when
-		// one is present, so a token fetched from this unauthenticated
-		// endpoint only validates mutations from the same session. A
-		// session-less caller (pre-login) still gets a back-compat
-		// unbound token (sid="").
-		httpJSON(w, http.StatusOK, map[string]any{"token": authMintCSRFToken(authRawSessionID(r))})
-	})
+	registerCSRFTokenRoute(mux)
 
 	// Token auth: native/API clients exchange email+password for a Bearer token
 	mux.HandleFunc("POST /api/_auth/token", func(w http.ResponseWriter, r *http.Request) {

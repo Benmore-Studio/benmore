@@ -15,6 +15,11 @@ repository's `CHANGELOG.md` records every change.
 
 ## Next release
 
+## 2.7.339 (2026-11-29)
+
+- **The CLI updates itself:** once a day the hosted CLI checks for a newer release and installs it in the background; the next command runs it. `benmore update` does it on request and `benmore update --check` only reports. Turn it off with `benmore update --auto=off` or `BENMORE_NO_AUTO_UPDATE=1`; it never runs where `CI` is set. A CLI older than this release has no updater: update it once by hand (`brew upgrade --cask benmore-studio/benmore/benmore`, or run the installer again). See `api(at:"cli-install")` → `updates`.
+- **A page left open for more than a day keeps working:** an installed app or a tab that stayed open past 24 hours used to get 403 `Invalid CSRF token` on its first save until it was reloaded. The `bm` SDK now fetches a fresh token and sends the request again by itself. Code that calls `fetch()` directly still has to do that: on that 403, `GET /api/_csrf` and send again. See `api(at:"csrf")`.
+
 ## 2.7.338 (2026-11-28)
 
 - **Self-hosted PDF text needs the orientation data since 2.7.337:** a machine whose document tools were installed before 2.7.337 lacks `osd.traineddata`, and `run: extract_text` and the connector's PDF reads fail `unavailable_provider` until `sudo scripts/install-doc-tools.sh` is run again. The server now logs `[pdf] extraction is unavailable: <file> missing` once, naming the file. Hosted apps need no change.

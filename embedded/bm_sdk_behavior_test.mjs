@@ -57,6 +57,175 @@ await section('api: request options preserve CSRF and same-origin credentials', 
   }
 });
 
+// A page that outlives its CSRF token (an installed app, a pinned tab): the
+// token is replaced before or after a refusal and the request is sent once more.
+function csrfPage(token) {
+  const meta = { content: token };
+  const inputs = [{ value: token }, { value: token }];
+  return {
+    meta, inputs,
+    document: {
+      querySelector: (sel) => (sel === 'meta[name="csrf-token"]' ? meta : null),
+      querySelectorAll: (sel) => (sel === 'input[name="_csrf"]' ? inputs : []),
+    },
+  };
+}
+const reply = (status, body) => ({
+  ok: status >= 200 && status < 300, status,
+  headers: { get: (name) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+  text: async () => JSON.stringify(body), json: async () => body,
+});
+async function withCSRFPage(token, serve, fn) {
+  const realFetch = globalThis.fetch;
+  const hadDocument = 'document' in globalThis;
+  const previousDocument = globalThis.document;
+  const page = csrfPage(token);
+  const calls = [];
+  globalThis.document = page.document;
+  globalThis.fetch = async (path, init = {}) => {
+    const headers = new Headers(init.headers);
+    const call = { path, method: init.method || 'GET', token: headers.get('X-CSRF-Token'), background: headers.get('X-Benmore-Background'), body: init.body };
+    calls.push(call);
+    return serve(call, calls);
+  };
+  try { await fn(page, calls); } finally {
+    globalThis.fetch = realFetch;
+    if (hadDocument) globalThis.document = previousDocument;
+    else delete globalThis.document;
+  }
+}
+const tokenAged = (hours, tag) => `nonce-${tag}|${Math.floor(Date.now() / 1000 - hours * 3600)}|sig-${tag}`;
+
+await section('csrf: a token older than half its life is replaced before the request', async () => {
+  const fresh = tokenAged(0, 'fresh-a');
+  await withCSRFPage(tokenAged(13, 'old-a'), (call) => (call.path === '/api/_csrf' ? reply(200, { token: fresh }) : reply(200, { ok: true })), async (page, calls) => {
+    const res = await bm.api.raw.post('/api/checkins', { day: 1 });
+    ok(res.ok, 'the request should succeed');
+    ok(calls.length === 2 && calls[0].path === '/api/_csrf' && calls[0].method === 'GET', `expected the token fetch first, got ${calls.map((c) => c.method + ' ' + c.path)}`);
+    ok(calls[0].background === '1', 'the token fetch must not count as activity');
+    ok(calls[1].path === '/api/checkins' && calls[1].token === fresh, 'the request did not carry the fresh token');
+    ok(page.meta.content === fresh, 'the meta tag was not updated');
+    ok(page.inputs.every((i) => i.value === fresh), 'hidden _csrf form fields were not updated');
+    await bm.api.raw.post('/api/checkins', { day: 2 });
+    ok(calls.length === 3 && calls[2].token === fresh, 'a second request fetched a token again');
+  });
+});
+
+await section('csrf: a young token is sent as it is, and a GET never fetches one', async () => {
+  const young = tokenAged(11, 'young');
+  await withCSRFPage(young, () => reply(200, { ok: true }), async (_page, calls) => {
+    await bm.api.raw.post('/api/checkins', {});
+    await bm.api.raw.get('/api/checkins');
+    ok(calls.length === 2 && calls.every((c) => c.path === '/api/checkins'), 'no token fetch expected');
+    ok(calls[0].token === young, 'the page token was not sent');
+  });
+  await withCSRFPage(tokenAged(40, 'old-get'), () => reply(200, []), async (_page, calls) => {
+    await bm.api.raw.get('/api/checkins');
+    ok(calls.length === 1 && calls[0].path === '/api/checkins', 'a GET fetched a token');
+  });
+});
+
+await section('csrf: a refused token is replaced and the request sent once more', async () => {
+  const fresh = tokenAged(0, 'fresh-b');
+  const stale = tokenAged(1, 'rotated');   // young by its age: signed with a key the server no longer has
+  for (const text of ['Invalid CSRF token', 'invalid csrf token', 'invalid CSRF', 'missing or expired CSRF token: GET /api/_csrf and send it']) {
+    await withCSRFPage(stale, (call) => {
+      if (call.path === '/api/_csrf') return reply(200, { token: fresh });
+      return call.token === fresh ? reply(200, { id: 7 }) : reply(403, { error: text });
+    }, async (page, calls) => {
+      const data = await inBackgroundPost('/api/checkins', { day: 3 });
+      ok(data && data.id === 7, `"${text}": the retried request should succeed`);
+      const posts = calls.filter((c) => c.path === '/api/checkins');
+      ok(posts.length === 2 && posts[0].token === stale && posts[1].token === fresh, `"${text}": expected one retry with the fresh token`);
+      ok(posts[1].body === posts[0].body, 'the retry changed the body');
+      ok(posts.every((c) => c.background === '1'), 'the retry lost the background mark');
+      ok(page.meta.content === fresh, 'the meta tag was not updated');
+    });
+  }
+});
+function inBackgroundPost(path, body) {
+  return bm.api.post(path, body, { background: true });
+}
+
+await section('csrf: one retry only, and only for a token refusal', async () => {
+  const fresh = tokenAged(0, 'fresh-c');
+  // The server refuses the fresh token too (another origin, say): two sends, then the 403.
+  await withCSRFPage(tokenAged(1, 'c1'), (call) => (call.path === '/api/_csrf' ? reply(200, { token: fresh }) : reply(403, { error: 'Invalid CSRF token' })), async (_page, calls) => {
+    const res = await bm.api.raw.post('/api/checkins', {});
+    ok(res.status === 403 && calls.filter((c) => c.path === '/api/checkins').length === 2, 'expected exactly one retry');
+    ok(calls.filter((c) => c.path === '/api/_csrf').length === 1, 'expected one token fetch');
+  });
+  // Any other 403 is the app's answer and is not sent again.
+  for (const body of [{ error: 'forbidden' }, { error: 'role admin required' }, { error: 'not allowed: csrf training incomplete' }, { message: 'Invalid CSRF token' }]) {
+    await withCSRFPage(tokenAged(1, 'c2'), () => reply(403, body), async (_page, calls) => {
+      const res = await bm.api.raw.post('/api/checkins', {});
+      ok(res.status === 403 && calls.length === 1, `a 403 ${JSON.stringify(body)} was retried`);
+    });
+  }
+  // A 500 that mentions the token is not a refusal either.
+  await withCSRFPage(tokenAged(1, 'c3'), () => reply(500, { error: 'Invalid CSRF token' }), async (_page, calls) => {
+    await bm.api.raw.post('/api/checkins', {});
+    ok(calls.length === 1, 'a 500 was retried');
+  });
+  // No token to be had: the refusal is returned, with no second send.
+  await withCSRFPage(tokenAged(1, 'c4'), (call) => (call.path === '/api/_csrf' ? reply(503, { error: 'down' }) : reply(403, { error: 'Invalid CSRF token' })), async (page, calls) => {
+    const res = await bm.api.raw.post('/api/checkins', {});
+    ok(res.status === 403 && calls.filter((c) => c.path === '/api/checkins').length === 1, 'retried without a fresh token');
+    ok(page.meta.content.includes('c4'), 'the meta tag changed without a fresh token');
+  });
+});
+
+await section('csrf: a fetched token is not fetched again for its age (wrong device clock)', async () => {
+  const oddClock = tokenAged(30, 'server-thinks-now');
+  await withCSRFPage(tokenAged(13, 'old-d'), (call) => (call.path === '/api/_csrf' ? reply(200, { token: oddClock }) : reply(200, { ok: true })), async (_page, calls) => {
+    await bm.api.raw.post('/api/checkins', {});
+    await bm.api.raw.post('/api/checkins', {});
+    await bm.api.raw.post('/api/checkins', {});
+    ok(calls.filter((c) => c.path === '/api/_csrf').length === 1, `expected one token fetch, got ${calls.filter((c) => c.path === '/api/_csrf').length}`);
+  });
+});
+
+await section('csrf: a page without the meta tag keeps the token it fetched', async () => {
+  const fresh = tokenAged(0, 'fresh-e');
+  const realFetch = globalThis.fetch;
+  const hadDocument = 'document' in globalThis;
+  const previousDocument = globalThis.document;
+  const sent = [];
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+  globalThis.fetch = async (path, init = {}) => {
+    const token = new Headers(init.headers).get('X-CSRF-Token');
+    if (path === '/api/_csrf') return reply(200, { token: fresh });
+    sent.push(token);
+    return token === fresh ? reply(200, { ok: true }) : reply(403, { error: 'Invalid CSRF token' });
+  };
+  try {
+    ok((await bm.api.raw.post('/api/checkins', {})).ok, 'the request should succeed after one refusal');
+    ok((await bm.api.raw.post('/api/checkins', {})).ok && sent.length === 3 && sent[2] === fresh, 'the fetched token was not kept for the next request');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadDocument) globalThis.document = previousDocument;
+    else delete globalThis.document;
+  }
+});
+
+await section('csrf: an upload refused for its token is sent once more', async () => {
+  const fresh = tokenAged(0, 'fresh-f');
+  await withCSRFPage(tokenAged(1, 'f1'), (call) => {
+    if (call.path === '/api/_csrf') return reply(200, { token: fresh });
+    return call.token === fresh && call.body.get('_csrf') === fresh ? reply(200, { path: '/uploads/a.txt' }) : reply(403, { error: 'invalid CSRF token' });
+  }, async (_page, calls) => {
+    const stored = await bm.upload(new Blob(['hello']), { filename: 'a.txt' });
+    ok(stored.path === '/uploads/a.txt', 'the upload should succeed on the second send');
+    ok(calls.filter((c) => c.path === '/api/_upload').length === 2, 'expected one retry of the upload');
+  });
+  await withCSRFPage(tokenAged(1, 'f2'), (call) => (call.path === '/api/_csrf' ? reply(200, { token: fresh }) : reply(403, { error: 'invalid CSRF token' })), async (_page, calls) => {
+    let thrown = null;
+    try { await bm.upload(new Blob(['hello'])); } catch (e) { thrown = e; }
+    ok(thrown && thrown.status === 403, 'a twice-refused upload should throw the 403');
+    ok(calls.filter((c) => c.path === '/api/_upload').length === 2, 'expected exactly two sends');
+  });
+});
+
 await section('store: shallow-equality no-op suppression', () => {
   const s = bm.createStore({ a: 1, b: 2 });
   let calls = 0;

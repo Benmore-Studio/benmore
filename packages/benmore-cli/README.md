@@ -17,5 +17,10 @@ later cannot change what the launcher accepts), caches the
 binary under `~/.cache/benmore/npm/<version>` (`%LOCALAPPDATA%\benmore\npm` on
 Windows, or `$BENMORE_NPM_CACHE`) and runs it. It has no install scripts.
 
+The launcher runs the CLI version of this package, so update the package to
+update the CLI: `npm install -g benmore@latest` (or `npx benmore@latest`).
+`benmore update` says the same; the CLI's own background update leaves an npm
+install alone.
+
 On macOS, Homebrew is the preferred install:
 `brew install benmore-studio/benmore/benmore`.
