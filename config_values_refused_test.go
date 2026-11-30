@@ -374,9 +374,10 @@ func TestTableNamesThatRegisterAreNotRefused(t *testing.T) {
 	}
 }
 
-// The refusal follows the routes this app registers, not a fixed list:
-// GET /api/_csrf exists only for an app with auth, so a table `_csrf` loads
-// without auth and cannot load with it.
+// The refusal follows the routes this app registers, not a fixed list: the
+// auth routes register GET /api/_csrf whatever the tables are, so a table
+// `_csrf` cannot load with auth. Without auth the token route is registered
+// only when no table has taken the path, so that app still loads.
 func TestTableRouteRefusalFollowsTheAppsOwnRoutes(t *testing.T) {
 	schema := prismaSchemaWithTable("_csrf")
 	for appYAML, refused := range map[string]bool{

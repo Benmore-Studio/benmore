@@ -1,0 +1,8 @@
+[
+  "The CLI keeps itself current: once a day a command starts a background check (a detached `benmore update --background`), a newer release is installed, and the next command runs it. A running command is never interrupted, and nothing is printed outside an interactive terminal.",
+  "`benmore update` installs the newest release now; `benmore update --check` only says whether one exists (`--json`: current, latest, update_available, install, auto_update).",
+  "How it installs follows how the CLI was installed. From the curl installer: it downloads the release archive, verifies the release's signature and the archive's checksum, checks that the new binary runs, and replaces its own file. From Homebrew: it runs `brew upgrade --cask` for its cask. Through the npm launcher it changes nothing: run `npm install -g benmore@latest` (or `npx benmore@latest`).",
+  "Turn the installing off with `benmore update --auto=off` (saved; `--auto=on` restores it) or BENMORE_NO_AUTO_UPDATE=1; the CLI then prints a one-line hint when a newer release exists. BENMORE_NO_UPDATE_CHECK=1 stops the check too. Neither runs where CI is set: pin a release there with BENMORE_VERSION for the installer.",
+  "A binary in a directory you cannot write (a root-owned /usr/local/bin) is not replaced in the background; `benmore update` says so. Reinstall where you can write (BENMORE_INSTALL_DIR=~/.local/bin) or run the update with the rights that installed it.",
+  "What the background updater last did is in `update.log` beside the saved login (~/Benmore/.config). No update request carries the saved token or anything about the account."
+]

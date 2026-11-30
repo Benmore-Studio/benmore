@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -685,6 +686,11 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 			appOAuthEnsureTables(app)
 		}
 		registerAppOAuthProviderAt(mux, app, appMCPResourceAt(app, baseURL))
+	} else if !slices.Contains(mux.patterns, "GET /api/_csrf") {
+		// The auth routes register it themselves. An app without sign-in may
+		// have a table named `_csrf`, whose list route this is; that app
+		// loaded before the route existed here and keeps its table.
+		registerCSRFTokenRoute(mux)
 	}
 	// Auto-create user columns referenced by page require="" attributes
 	if initialize {
