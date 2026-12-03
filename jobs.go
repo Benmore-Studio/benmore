@@ -577,12 +577,28 @@ func StartJobWorker(app *App) {
 	app.startJobRunner("jobs.worker", func(stop <-chan struct{}) {
 		recoverCheck := time.NewTicker(jobsHeartbeatInterval())
 		defer recoverCheck.Stop()
-		jobsRecoverOrphanedJobs(app) // sweep stale leases left by a previous crash on startup
+		// Sweep stale leases left by a previous crash, once this worker may
+		// run jobs: at start, or at resume when it started paused.
+		swept := false
 		for {
 			select {
 			case <-stop:
 				return
 			default:
+			}
+			// A paused hosted app claims nothing (app_pause.go): pending
+			// jobs stay pending, and lapsed leases are left for resume. The
+			// job in progress when the pause arrived has already finished,
+			// because this is asked between jobs.
+			if backgroundWorkPaused(app) {
+				if !waitWhilePaused(stop) {
+					return
+				}
+				continue
+			}
+			if !swept {
+				swept = true
+				jobsRecoverOrphanedJobs(app)
 			}
 			if processNextJob(app) {
 				continue // a job ran - more may be queued, drain without sleeping

@@ -15,6 +15,10 @@ repository's `CHANGELOG.md` records every change.
 
 ## Next release
 
+## 2.7.340 (2026-12-03)
+
+- **A paused app stops its background work:** `benmore disable <app>` used to stop only visitors; cron jobs, queued jobs, scheduled tasks, workflow timeouts, the retention sweep and web push kept running. They now wait, in dev and production, until `benmore enable <app>`: pending jobs run then, and a schedule missed while paused is not made up. See `api(at:"environments.pause")`.
+
 ## 2.7.339 (2026-11-29)
 
 - **The CLI updates itself:** once a day the hosted CLI checks for a newer release and installs it in the background; the next command runs it. `benmore update` does it on request and `benmore update --check` only reports. Turn it off with `benmore update --auto=off` or `BENMORE_NO_AUTO_UPDATE=1`; it never runs where `CI` is set. A CLI older than this release has no updater: update it once by hand (`brew upgrade --cask benmore-studio/benmore/benmore`, or run the installer again). See `api(at:"cli-install")` → `updates`.

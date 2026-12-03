@@ -77,6 +77,14 @@ func parseTTLDuration(s string) time.Duration {
 	return 0
 }
 
+// retentionFirstSweep is how long after a load the first sweep runs, and
+// retentionPausedRecheck how often a paused app's sweep asks whether the app
+// was resumed. Variables for tests.
+var (
+	retentionFirstSweep    = newTunableDuration(5 * time.Second)
+	retentionPausedRecheck = newTunableDuration(time.Minute)
+)
+
 // StartRetentionWorker runs the TTL enforcement loop.
 // Checks every hour, hard-deletes expired rows, logs for compliance.
 func StartRetentionWorker(app *App, policies []RetentionPolicy) {
@@ -89,7 +97,7 @@ func StartRetentionWorker(app *App, policies []RetentionPolicy) {
 	}
 
 	app.startWorker("retention.sweep", func(stop <-chan struct{}) {
-		timer := time.NewTimer(5 * time.Second)
+		timer := time.NewTimer(retentionFirstSweep.get())
 		defer timer.Stop()
 		for {
 			select {
@@ -101,6 +109,12 @@ func StartRetentionWorker(app *App, policies []RetentionPolicy) {
 			case <-stop:
 				return
 			default:
+			}
+			// A paused hosted app deletes none of its rows (app_pause.go);
+			// the sweep is asked again each minute and runs after resume.
+			if backgroundWorkPaused(app) {
+				timer.Reset(retentionPausedRecheck.get())
+				continue
 			}
 			enforceRetention(app.DB, policies)
 			timer.Reset(time.Hour)

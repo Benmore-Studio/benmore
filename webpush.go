@@ -799,6 +799,13 @@ func (s *webPushState) kick(db *sql.DB) {
 	if s.closed.Load() {
 		return
 	}
+	// A paused hosted app sends no push (app_pause.go). What is queued
+	// waits and is looked at again while anything is; a message older than
+	// webPushOutboxMaxAge at resume is given up as always.
+	if backgroundWorkPaused(s.app.Load()) {
+		s.wakeAfterPause(db)
+		return
+	}
 	if !s.draining.CompareAndSwap(false, true) {
 		s.again.Store(true)
 		return
@@ -825,6 +832,24 @@ func (s *webPushState) kick(db *sql.DB) {
 			}
 		}
 	}()
+}
+
+// webPushPausedRecheck is how often a paused app's sender looks whether the
+// app was resumed, while its outbox holds a message.
+var webPushPausedRecheck = 30 * time.Second
+
+// wakeAfterPause sets the timer to try again later when a message is queued.
+func (s *webPushState) wakeAfterPause(db *sql.DB) {
+	var queued int
+	if err := db.QueryRow("SELECT 1 FROM _benmore_push_outbox LIMIT 1").Scan(&queued); err != nil {
+		return
+	}
+	s.timerMu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(webPushPausedRecheck, func() { s.kick(db) })
+	s.timerMu.Unlock()
 }
 
 // wakeForNextRetry sets the timer for the earliest message still queued.

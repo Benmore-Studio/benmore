@@ -126,6 +126,10 @@ type App struct {
 	// the right port. Zero when no server is running (CLI subcommands,
 	// MCP context).
 	ServerPort int
+	// pause caches whether the platform paused this hosted app, read from
+	// its environment file (app_pause.go). Background loops ask it before
+	// each unit of work.
+	pause appPauseState
 	// walShippedOffset is maintained by the optional platform WAL shipper.
 	// This is an uploaded committed boundary, never physical file length.
 	// It is diagnostic capture progress, not TRUNCATE permission. The shipper
