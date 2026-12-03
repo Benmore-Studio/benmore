@@ -16,6 +16,7 @@
     "secret_isolation",
     "summary",
     "media",
+    "pause",
     "remove_production",
     "no_production_instance",
     "model",

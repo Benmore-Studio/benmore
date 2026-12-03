@@ -646,6 +646,10 @@ type timeParseError struct{}
 
 func (e *timeParseError) Error() string { return "invalid time" }
 
+// schedulerSweepInterval is how often due scheduled tasks are fired. A
+// variable for tests.
+var schedulerSweepInterval = newTunableDuration(30 * time.Second)
+
 // StartSchedulerSweeper fires due scheduled tasks every 30s until app.Stop.
 func StartSchedulerSweeper(app *App) {
 	if app == nil || app.DB == nil {
@@ -654,7 +658,7 @@ func StartSchedulerSweeper(app *App) {
 	// Tracked, so a `serve` process's Shutdown lets a sweep in progress (a
 	// scheduled flow mid-run) finish before it closes the database.
 	app.startJobRunner("scheduling.sweeper", func(stop <-chan struct{}) {
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(schedulerSweepInterval.get())
 		defer ticker.Stop()
 		for {
 			select {
@@ -665,6 +669,11 @@ func StartSchedulerSweeper(app *App) {
 				case <-stop:
 					return
 				default:
+				}
+				// A paused hosted app fires no task (app_pause.go); a
+				// task that came due meanwhile fires once after resume.
+				if backgroundWorkPaused(app) {
+					continue
 				}
 				sweepScheduledTasks(app)
 			}

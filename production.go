@@ -294,6 +294,12 @@ func healthHandler(app *App) http.HandlerFunc {
 			"instance_id":       runtimeInstanceID,
 			"reload_generation": app.reloadGeneration.Load(),
 		}
+		// A hosted app the platform paused says so (app_pause.go): the
+		// router reads this to confirm a pause or a resume reached the
+		// process. Read fresh, not from the loops' cached answer.
+		if backgroundWorkPausedNow(app) {
+			resp["background_work"] = "paused"
+		}
 		if deep {
 			resp["ready"] = httpStatus == http.StatusOK
 			if httpStatus != http.StatusOK {

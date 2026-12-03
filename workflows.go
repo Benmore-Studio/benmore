@@ -628,6 +628,12 @@ func startWorkflowTimeoutChecker(app *App, wf *Workflow) <-chan struct{} {
 			case <-stop:
 				return
 			case <-ticker.C:
+				// A paused hosted app times nothing out (app_pause.go):
+				// a timeout transition runs hooks. Rows past their
+				// deadline time out on the first sweep after resume.
+				if backgroundWorkPaused(app) {
+					continue
+				}
 				func() {
 					defer func() {
 						if r := recover(); r != nil {

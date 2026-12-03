@@ -339,7 +339,7 @@ func StartCronScheduler(app *App) {
 	app.CronStop = cronStop
 	appStop := app.workerStopGeneration()
 	safeGo("cron.scheduler", func() {
-		t := time.NewTicker(60 * time.Second)
+		t := time.NewTicker(cronTickInterval.get())
 		defer t.Stop()
 		// First tick: run any job that was scheduled in the last minute
 		// so a deploy doesn't miss a job that should have just fired.
@@ -363,6 +363,10 @@ func StartCronScheduler(app *App) {
 	})
 	log.Printf("  cron: %d job(s) scheduled", len(app.Cron.Jobs))
 }
+
+// cronTickInterval is how often the scheduler looks for due jobs. Schedules
+// have minute resolution; a variable for tests.
+var cronTickInterval = newTunableDuration(60 * time.Second)
 
 type cronState struct {
 	mu         sync.Mutex
@@ -483,6 +487,13 @@ func persistCronFire(app *App, jobID string, t time.Time) {
 }
 
 func (s *cronState) tick(app *App, now time.Time) {
+	// A paused hosted app fires nothing (app_pause.go). No fire is recorded,
+	// so after resume an `every` job whose interval has passed fires once on
+	// the next tick, and a five-field or @named schedule waits for its next
+	// matching minute; a schedule missed while paused is not made up.
+	if backgroundWorkPaused(app) {
+		return
+	}
 	s.mu.Lock()
 	jobs := s.jobs
 	s.mu.Unlock()
