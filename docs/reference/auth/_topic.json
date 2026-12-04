@@ -36,6 +36,7 @@
     "admin_panel_tables",
     "admin_panel_config",
     "recovery_hardening",
+    "burst_log_lines",
     "step_pages",
     "summary",
     "endpoints",

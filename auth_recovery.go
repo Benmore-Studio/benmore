@@ -67,6 +67,10 @@ func handleForgotPassword(w http.ResponseWriter, r *http.Request, app *App) {
 		authRedirect(w, r, app.Paths.ForgotPassword, "Email is required")
 		return
 	}
+	// Many requests for many addresses is a list being walked; the operator
+	// gets one log line for it (auth_burst.go). Counted here, so an address
+	// with no account and one the limiter below turns away count as well.
+	noteResetRequest(app.DB, email, clientIP(r), time.Now())
 
 	// Per-target cooldown: cap reset emails per address so an attacker can't
 	// inbox-bomb a known user or flood _benmore_password_resets. Checked
