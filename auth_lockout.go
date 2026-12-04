@@ -77,6 +77,13 @@ func recordLoginAttempt(db *sql.DB, email string, success bool) {
 		log.Printf("ERROR recording login attempt: %s", err)
 	}
 	sweepLoginAttempts(db)
+	if !success {
+		// The failure that locks an account may complete a burst of lockouts
+		// the operator should hear about (auth_burst.go).
+		noteLoginFailure(db, key, time.Now())
+	} else {
+		noteLoginSuccess(db, key)
+	}
 }
 
 // The busy retry: at most 3 retries after waits of 50-100, 100-200 and
@@ -103,8 +110,12 @@ func isAccountLocked(db *sql.DB, email string) bool {
 		 AND attempted_at > datetime('now', '-15 minutes')`,
 		email, email,
 	).Scan(&count)
-	return count >= 5
+	return count >= accountLockoutFailures
 }
+
+// accountLockoutFailures is how many failed attempts since the last success,
+// inside the 15-minute window, lock an account key.
+const accountLockoutFailures = 5
 
 // authIPLockKey namespaces a client IP into the shared
 // _benmore_login_attempts table so per-IP throttling reuses the same
