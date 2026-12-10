@@ -1096,3 +1096,26 @@ func TestWebPushKeyIsSealedAndFollowsKeyRotation(t *testing.T) {
 		t.Fatal("a key that cannot be opened was not replaced by a new sealed one")
 	}
 }
+
+func TestWebPushResubscribeResetsFailureWindow(t *testing.T) {
+	p := newPushApp(t, "true")
+	_, token, userID := loginTestUserAs(p.app, "ada@example.com", "user", false)
+	device := newPushDevice(t, p.svc, "ada-phone")
+	p.subscribe(t, token, device)
+	p.svc.answer(http.StatusBadGateway)
+	p.notify(t, userID, "Hello", "", "")
+	var failures, countedAt int64
+	if err := p.app.DB.QueryRow(`SELECT failures, failure_counted_at FROM _benmore_push_subscriptions WHERE endpoint = ?`, device.endpoint).Scan(&failures, &countedAt); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 1 || countedAt == 0 {
+		t.Fatalf("after failed delivery: failures=%d failure_counted_at=%d, want 1 and >0", failures, countedAt)
+	}
+	p.subscribe(t, token, device)
+	if err := p.app.DB.QueryRow(`SELECT failures, failure_counted_at FROM _benmore_push_subscriptions WHERE endpoint = ?`, device.endpoint).Scan(&failures, &countedAt); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 0 || countedAt != 0 {
+		t.Fatalf("after resubscribe: failures=%d failure_counted_at=%d, want 0 and 0", failures, countedAt)
+	}
+}

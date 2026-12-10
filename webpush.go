@@ -598,7 +598,7 @@ func storeWebPushSubscription(ctx context.Context, db *sql.DB, session *Session,
 		`INSERT INTO _benmore_push_subscriptions (user_id, session_key, endpoint, p256dh_key, auth_secret, origin)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, session_key = excluded.session_key,
-		   p256dh_key = excluded.p256dh_key, auth_secret = excluded.auth_secret, origin = excluded.origin, failures = 0`,
+		   p256dh_key = excluded.p256dh_key, auth_secret = excluded.auth_secret, origin = excluded.origin, failures = 0, failure_counted_at = 0`,
 		session.UserID, session.ID, endpoint, p256dh, auth, origin); err != nil {
 		return err
 	}

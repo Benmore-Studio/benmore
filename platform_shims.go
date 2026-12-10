@@ -36,13 +36,7 @@ func clientIP(r *http.Request) string {
 
 // protoOf returns the public-facing scheme, proxy-correct. (Mirror of router.go.)
 func protoOf(r *http.Request) string {
-	if r.TLS != nil {
-		return "https"
-	}
-	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
-		return v
-	}
-	return "http"
+	return normalizedRequestProto(r)
 }
 
 // isInternalTable reports whether a table is a framework-internal table that
