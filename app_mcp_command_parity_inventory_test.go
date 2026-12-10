@@ -236,6 +236,7 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"jsonToUpdateValue":         {nil, commandParityPlumbing},
 	"prismaWriteColumns":        {nil, "generic CRUD captures the loaded Prisma scalar metadata; command inputs use the reviewed closed input schema"},
 	"prepareJSONCreateData":     {nil, commandParityPlumbing},
+	"prepareTransactionValues":  {nil, commandParityPlumbing},
 	"normalizePrismaValue":      {[]string{"validateAppMCPSchemaValue"}, "generic CRUD validates raw values against loaded Prisma declarations; commands validate closed reviewed input schemas before their authored SQL"},
 	"normalizePrismaFields":     {[]string{"validateAppMCPSchemaValue"}, "generic CRUD validates raw values against loaded Prisma declarations; commands validate closed reviewed input schemas before their authored SQL"},
 	"requirePrismaCreateFields": {[]string{"validateAppMCPSchemaValue"}, "generic CRUD requires declared non-null fields without defaults; commands require fields from their reviewed input schema and author their SQL defaults"},

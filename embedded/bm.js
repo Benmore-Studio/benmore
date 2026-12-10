@@ -603,7 +603,9 @@ export function table(name) {
       const perPage = opts.per_page ?? opts.perPage;
       if (perPage != null) qs.set('per_page', String(perPage));
       if (opts.where) {
-        for (const [k, v] of Object.entries(opts.where)) qs.set(k, String(v));
+        for (const [k, v] of Object.entries(opts.where)) {
+          if (v !== undefined) qs.set(k, String(v));
+        }
       }
       _warnUnknownListOpts(t, opts);
       const path = base + (qs.toString() ? '?' + qs : '');
@@ -612,9 +614,16 @@ export function table(name) {
       // Retain { rows: [...] } compatibility for existing table adapters.
       return Array.isArray(r) ? r : (r.rows || r.data || []);
     },
-    get(id) {
-      _runHooks('read', { id }, { table: t, op: 'get' });
-      return api.get(`${base}/${_rowRef(id)}`);
+    get(id, opts = {}) {
+      const merged = _runHooks('read', { ...opts, id }, { table: t, op: 'get' });
+      const rowId = merged.id ?? id;
+      const qs = new URLSearchParams();
+      const csv = (v) => (Array.isArray(v) ? v.join(',') : String(v));
+      if (merged.include) qs.set('include', csv(merged.include));
+      if (merged.fields)  qs.set('fields',  csv(merged.fields));
+      if (merged.as_of)   qs.set('as_of',   String(merged.as_of));
+      const suffix = qs.toString() ? '?' + qs : '';
+      return api.get(`${base}/${_rowRef(rowId)}${suffix}`);
     },
     create(body) {
       const opts = _runHooks('write', { body }, { table: t, op: 'create' });
@@ -625,8 +634,8 @@ export function table(name) {
       return api.patch(`${base}/${_rowRef(opts.id ?? id)}`, opts.body ?? body);
     },
     delete(id) {
-      _runHooks('write', { id }, { table: t, op: 'delete' });
-      return api.delete(`${base}/${_rowRef(id)}`);
+      const opts = _runHooks('write', { id }, { table: t, op: 'delete' });
+      return api.delete(`${base}/${_rowRef(opts.id ?? id)}`);
     },
     // bm.table('x').count({ where, q }) - TRUE row count, no LIMIT cap.
     //
@@ -641,7 +650,9 @@ export function table(name) {
       const qs = new URLSearchParams({ count: '1' });
       if (opts.q) qs.set('q', String(opts.q));
       if (opts.where) {
-        for (const [k, v] of Object.entries(opts.where)) qs.set(k, String(v));
+        for (const [k, v] of Object.entries(opts.where)) {
+          if (v !== undefined) qs.set(k, String(v));
+        }
       }
       const r = await api.get(`${base}?${qs}`);
       return (r && typeof r.count === 'number') ? r.count : 0;
@@ -745,7 +756,10 @@ export function live(tableOrStar, cb) {
     }
   };
   bus.subs.add(handler);
-  return () => bus.subs.delete(handler);
+  return () => {
+    bus.subs.delete(handler);
+    if (bus.subs.size === 0) bus.close();
+  };
 }
 
 // bm.live.scoped(table, fetchAndRender, opts) - `live()` with the
@@ -1203,9 +1217,9 @@ export function workflow(table, id) {
   return {
     table,
     id,
-    // Server expects { to: <newState> } (workflows.go handleTransition) and
-    // answers { status: 'transitioned', from, to, id }.
-    transitionTo: (state) => api.post(`${base}/transition`, { to: state }),
+    // Server expects { to: <newState>, comment? } (workflows.go handleTransition)
+    // and answers { status: 'transitioned', from, to, id }.
+    transitionTo: (state, comment) => api.post(`${base}/transition`, comment ? { to: state, comment } : { to: state }),
     // { current, transitions: [{ to, role? }] } (handleAvailableTransitions).
     available:    () => api.get(`${base}/transitions`),
     // The transitions endpoint reads the workflow's own field (workflows.yaml
@@ -1469,7 +1483,8 @@ export const push = {
     if (sub) {
       // The server row first: a browser that already forgot the
       // subscription could no longer name it.
-      await request('DELETE', '/api/_push/subscriptions', { endpoint: sub.endpoint });
+      const res = await request('DELETE', '/api/_push/subscriptions', { endpoint: sub.endpoint });
+      if (!res.ok && res.status !== 404) throw apiError(res, `HTTP ${res.status}`);
       await sub.unsubscribe();
     }
     return { subscribed: false };
@@ -2141,7 +2156,7 @@ function presence(slug) {
   }
   let left = false;
   let heartbeatTimer = null;
-  let onChangeUnsub = null;
+  const onChangeUnsubs = new Set();
 
   const post = (action) => api.post('/api/_presence/heartbeat', { slug, action }, action === 'heartbeat' ? { background: true } : undefined).catch(() => {});
   const sendBeaconLeave = () => {
@@ -2185,15 +2200,21 @@ function presence(slug) {
     // fires after any join/leave/sweep so the caller can refresh.
     onChange(fn) {
       if (typeof fn !== 'function') return () => {};
-      onChangeUnsub = live('_benmore_presence', () => fn());
-      return onChangeUnsub;
+      const stop = live('_benmore_presence', () => fn());
+      onChangeUnsubs.add(stop);
+      return () => { onChangeUnsubs.delete(stop); stop(); };
     },
     leave() {
       if (left) return;
       left = true;
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
-      if (onChangeUnsub) { onChangeUnsub(); onChangeUnsub = null; }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', sendBeaconLeave);
+        window.removeEventListener('beforeunload', sendBeaconLeave);
+      }
+      for (const stop of onChangeUnsubs) stop();
+      onChangeUnsubs.clear();
       post('leave');
     },
   };

@@ -178,6 +178,9 @@ func handleListVersions(w http.ResponseWriter, r *http.Request, app *App, table 
 		}
 	}
 
+	if rows == nil {
+		rows = []map[string]any{}
+	}
 	httpJSON(w, http.StatusOK, map[string]any{
 		"id":       id,
 		"versions": rows,

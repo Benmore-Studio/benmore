@@ -298,6 +298,10 @@ func cascadeSoftDeleteChildren(tx *sql.Tx, app *App, childTable, fkCol, parentTa
 	if err != nil || len(candidates) == 0 {
 		return nil, err
 	}
+	var hasLocksTable bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE name = '_benmore_locks' COLLATE NOCASE AND type IN ('table', 'view'))`).Scan(&hasLocksTable); err != nil {
+		return nil, err
+	}
 	var lockUID int64
 	if session != nil {
 		lockUID = session.UserID
@@ -308,13 +312,15 @@ func cascadeSoftDeleteChildren(tx *sql.Tx, app *App, childTable, fkCol, parentTa
 		// Held by someone else, as for DELETE /api/<child>/<id>. Read in tx
 		// (CheckLock writes through the pool and would wait on this
 		// transaction); an expired lock does not count.
-		var holder int64
-		lockErr := tx.QueryRow(`SELECT user_id FROM main._benmore_locks WHERE table_name = ? AND row_id = ? AND datetime(expires_at) >= datetime('now')`, childTable, id).Scan(&holder)
-		if lockErr == nil && holder != lockUID {
-			continue
-		}
-		if lockErr != nil && !errors.Is(lockErr, sql.ErrNoRows) {
-			return nil, lockErr
+		if hasLocksTable {
+			var holder int64
+			lockErr := tx.QueryRow(`SELECT user_id FROM main._benmore_locks WHERE table_name = ? AND row_id = ? AND datetime(expires_at) >= datetime('now')`, childTable, id).Scan(&holder)
+			if lockErr == nil && holder != lockUID {
+				continue
+			}
+			if lockErr != nil && !errors.Is(lockErr, sql.ErrNoRows) {
+				return nil, lockErr
+			}
 		}
 		// A savepoint per child: a before-hook that refuses one row must not
 		// leave its own writes (or its queued effects) behind while the

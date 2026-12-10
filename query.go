@@ -324,6 +324,9 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 		if !ok {
 			return
 		}
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
 	})
 
@@ -351,6 +354,9 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 			}
 			rows = kept
 		}
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"views": rows})
 	})
 	mux.HandleFunc("POST /api/_query/views", func(w http.ResponseWriter, r *http.Request) {
@@ -368,8 +374,13 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 			Name string          `json:"name"`
 			Spec json.RawMessage `json:"spec"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" || len(body.Spec) == 0 {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "name and spec required"})
+			return
+		}
+		var specObj map[string]any
+		if err := json.Unmarshal(body.Spec, &specObj); err != nil || specObj == nil {
+			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "spec must be a JSON object"})
 			return
 		}
 		if !requireCredentialTableScope(w, session, savedViewTable(string(body.Spec)), "write", savedViewScopeSubject) {

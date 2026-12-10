@@ -954,6 +954,57 @@ await section('query: optimistic rollback preserves a newer pending forced fetch
   }
 });
 
+await section('table: where skips undefined, get supports opts & hooks, delete honors hooks, workflow forwards comment', async () => {
+  const seen = [];
+  const real = { get: bm.api.get, post: bm.api.post, delete: bm.api.delete };
+  bm.api.get = async (p) => { seen.push(['GET', p]); return p.includes('count=1') ? { count: 2 } : []; };
+  bm.api.post = async (p, b) => { seen.push(['POST', p, b]); return { status: 'transitioned' }; };
+  bm.api.delete = async (p) => { seen.push(['DELETE', p]); return {}; };
+  const unsubRead = bm.table.before('read', (opts, ctx) => (ctx.op === 'get' ? { ...opts, id: String(opts.id) } : opts));
+  const unsubWrite = bm.table.before('write', (opts, ctx) => (ctx.op === 'delete' ? { ...opts, id: 'rewritten-9' } : opts));
+  try {
+    await bm.table('deals').list({ where: { status: 'open', owner: undefined } });
+    ok(seen.at(-1)[1] === '/api/deals?status=open', 'list sent undefined where param: ' + seen.at(-1)[1]);
+    await bm.table('deals').count({ where: { status: 'open', owner: undefined } });
+    ok(seen.at(-1)[1] === '/api/deals?count=1&status=open', 'count sent undefined where param: ' + seen.at(-1)[1]);
+    await bm.table('deals').get(42, { include: ['contact', 'tasks'], fields: ['id', 'title'], as_of: '2026-01-01T00:00:00Z' });
+    ok(seen.at(-1)[1] === '/api/deals/42?include=contact%2Ctasks&fields=id%2Ctitle&as_of=2026-01-01T00%3A00%3A00Z',
+      'get() did not forward include/fields/as_of: ' + seen.at(-1)[1]);
+    await bm.table('deals').delete(7);
+    ok(seen.at(-1)[1] === '/api/deals/rewritten-9', 'delete() ignored interceptor-rewritten id: ' + seen.at(-1)[1]);
+    await bm.workflow('deals', 42).transitionTo('won', 'signed PO');
+    ok(seen.at(-1)[1] === '/api/deals/42/transition' && seen.at(-1)[2]?.comment === 'signed PO',
+      'workflow.transitionTo did not forward comment');
+  } finally {
+    unsubRead();
+    unsubWrite();
+    bm.api.get = real.get;
+    bm.api.post = real.post;
+    bm.api.delete = real.delete;
+  }
+});
+
+await section('live: closing the last subscriber closes the shared EventSource', () => {
+  const prevES = globalThis.EventSource;
+  let closed = 0, opened = 0;
+  globalThis.EventSource = class FakeEventSource {
+    constructor() { opened++; }
+    addEventListener() {}
+    close() { closed++; }
+  };
+  try {
+    const u1 = bm.live('notes', () => {});
+    const u2 = bm.live('deals', () => {});
+    ok(opened === 1 && closed === 0, 'expected one shared EventSource');
+    u1();
+    ok(closed === 0, 'closed EventSource while a subscriber remained');
+    u2();
+    ok(closed === 1, 'did not close EventSource when the last subscriber left');
+  } finally {
+    globalThis.EventSource = prevES;
+  }
+});
+
 if (failures > 0) {
   console.error(`\n${failures} behavioral assertion(s) failed`);
   process.exit(1);

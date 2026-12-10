@@ -174,11 +174,21 @@ func registerPasskeyRoutes(mux appRouteRegistrar, app *App) {
 // passkeyRP is the relying party for this request: the host the browser is
 // on (an app subdomain or its custom domain) and its exact origin.
 func passkeyRP(r *http.Request) (rpID, origin string) {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
+	proto := protoOf(r)
+	rawHost := strings.ToLower(strings.TrimSpace(r.Host))
+	host := rawHost
+	originHost := rawHost
+	if h, port, err := net.SplitHostPort(rawHost); err == nil {
 		host = h
+		if (proto == "https" && port == "443") || (proto == "http" && port == "80") {
+			if strings.Contains(h, ":") {
+				originHost = "[" + h + "]"
+			} else {
+				originHost = h
+			}
+		}
 	}
-	return strings.ToLower(host), protoOf(r) + "://" + r.Host
+	return host, proto + "://" + originHost
 }
 
 func passkeyJSONError(w http.ResponseWriter, status int, msg string) {

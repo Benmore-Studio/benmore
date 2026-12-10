@@ -26,6 +26,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -600,6 +601,23 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 				if vals[i], err = normalizePrismaValue(pc, vals[i]); err != nil {
 					return 0, fmt.Errorf("row %d: %w", parsed+1, err)
 				}
+			}
+		}
+		// NDJSON objects/arrays on non-Prisma (SQL-schema) columns must be
+		// serialized to JSON text before binding into SQLite.
+		for i, v := range vals {
+			if _, isMap := v.(map[string]any); isMap {
+				encoded, merr := json.Marshal(v)
+				if merr != nil {
+					return 0, fmt.Errorf("row %d: encode JSON value: %w", parsed+1, merr)
+				}
+				vals[i] = string(encoded)
+			} else if _, isSlice := v.([]any); isSlice {
+				encoded, merr := json.Marshal(v)
+				if merr != nil {
+					return 0, fmt.Errorf("row %d: encode JSON value: %w", parsed+1, merr)
+				}
+				vals[i] = string(encoded)
 			}
 		}
 		if len(fixed) > 0 {

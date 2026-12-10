@@ -177,6 +177,7 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 	results := make([]transactionResult, len(operations))
 	oldRows := make([]map[string]any, len(operations))
 	newRows := make([]map[string]any, len(operations))
+	var cascaded []cascadedDelete
 	var hookRefreshTables []string
 	// Masked encrypted-field echoes the updates dropped, as table.column (a
 	// transaction spans tables).
@@ -224,7 +225,8 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				writeMemberOfDenial(w, r, d)
 				return
 			}
-			id, err := txInsert(tx, app, op.Table, op.Data, session)
+			insertData := prepareTransactionValues(op.Data, prismaWriteColumns(app, op.Table))
+			id, err := txInsert(tx, app, op.Table, insertData, session)
 			if err != nil {
 				if respondOwnedField(w, err) || respondStorageFull(w, app, err) || respondDatabaseBusy(w, r, "_transaction insert "+op.Table, err) {
 					return
@@ -246,7 +248,8 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				}
 				delete(op.Data, "_expected_updated_at")
 			}
-			before, after, refreshTables, updateErr := applyCanonicalUpdateTx(tx, app, session, op.Table, rowID, op.Data, expected)
+			updateData := prepareTransactionValues(op.Data, prismaWriteColumns(app, op.Table))
+			before, after, refreshTables, updateErr := applyCanonicalUpdateTx(tx, app, session, op.Table, rowID, updateData, expected)
 			if updateErr != nil {
 				if respondOwnedField(w, updateErr) {
 					return
@@ -303,6 +306,17 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				return
 			}
 			results[i] = transactionResult{Table: op.Table, Action: "delete", ID: op.ID}
+			if hasColumn(app, op.Table, "deleted_at") {
+				children, cascadeErr := cascadeSoftDelete(tx, app, op.Table, oldRows[i], session)
+				if cascadeErr != nil {
+					if respondStorageFull(w, app, cascadeErr) || respondDatabaseBusy(w, r, "_transaction delete "+op.Table, cascadeErr) {
+						return
+					}
+					serverErrorJSON(w, r, app, "_transaction delete "+op.Table, cascadeErr, "transaction failed")
+					return
+				}
+				cascaded = append(cascaded, children...)
+			}
 		}
 		if op.Action != "delete" && op.Action != "update" {
 			rows, readErr := queryNativeRowsWith(tx, app, op.Table, "SELECT * FROM "+quoteIdent(op.Table)+" WHERE id = ?", results[i].ID)
@@ -372,6 +386,7 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 	}
 
 	// Post-commit: event flows and SSE for each operation
+	fireCascadedDeleteEvents(app, cascaded, session)
 	for i, res := range results {
 		FireFlowsForEvent(app, "on_"+res.Action, res.Table, eventRows[i])
 		Broadcast(app, res.Table, res.Action, session)
@@ -385,6 +400,24 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 		"count":   len(results),
 		"results": results,
 	})
+}
+
+// prepareTransactionValues retains typed Prisma values for schema validation
+// while converting non-Prisma JSON containers (maps/slices) and booleans to
+// SQLite-bindable values (preserving explicit nil as SQL NULL).
+func prepareTransactionValues(input map[string]any, schemaCols map[string]Column) map[string]any {
+	if len(input) == 0 {
+		return input
+	}
+	out := make(map[string]any, len(input))
+	for k, v := range input {
+		if _, declared := schemaCols[k]; declared {
+			out[k] = v
+		} else {
+			out[k] = jsonToUpdateValue(v)
+		}
+	}
+	return out
 }
 
 // broadcastHookRefreshes announces the tables a transactional SQL hook wrote,

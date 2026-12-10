@@ -116,6 +116,37 @@ func stripMaskingProjection(rows []map[string]any, hidden []string) {
 	}
 }
 
+// crudIncludeProjection retains the primary-row join keys (?include= parent
+// foreign keys and child "id") when a caller narrows the SELECT with ?fields=
+// so ResolveIncludes can attach requested relations without returning columns
+// the caller did not ask for.
+func crudIncludeProjection(app *App, table, fields, include string) (string, []string) {
+	if fields == "*" || include == "" || app == nil {
+		return fields, nil
+	}
+	selected := strings.Split(fields, ", ")
+	var hidden []string
+	for _, entry := range strings.Split(include, ",") {
+		name := strings.SplitN(strings.TrimSpace(entry), ".", 2)[0]
+		if name == "" {
+			continue
+		}
+		rel, ok := resolveIncludeRelation(app, table, name)
+		if !ok {
+			continue
+		}
+		col := "id"
+		if rel.parent {
+			col = rel.fkCol
+		}
+		if col != "" && hasColumn(app, table, col) && !slices.Contains(selected, col) {
+			selected = append(selected, col)
+			hidden = append(hidden, col)
+		}
+	}
+	return strings.Join(selected, ", "), hidden
+}
+
 // listColumnAllowlist is the set of columns a list request may filter or sort
 // on. Hidden columns (apiHiddenColumn) are excluded: they are stripped from
 // every response, but a `?share_token__like=ab%` or `?sort=share_token` still
@@ -246,6 +277,7 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	// write-backs (M-5).
 	fields := crudSelectFields(r, app, table, "*")
 	fields, hiddenMasking := crudMaskingProjection(app, table, fields)
+	fields, hiddenInclude := crudIncludeProjection(app, table, fields, include)
 	selectList := selectListSQL(table, fields)
 	baseSQL := fmt.Sprintf("SELECT %s FROM %s", selectList, quoteIdent(table))
 
@@ -439,6 +471,10 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 			}
 		}
 		stripMaskingProjection(rows, hiddenMasking)
+		stripMaskingProjection(rows, hiddenInclude)
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"data":        rows,
@@ -513,6 +549,7 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	// honored, not just the primary _benmore_users.role column).
 	sanitizeResponseRows(app, table, rows, session)
 	stripMaskingProjection(rows, hiddenMasking)
+	stripMaskingProjection(rows, hiddenInclude)
 
 	w.Header().Set("Content-Type", "application/json")
 
@@ -662,6 +699,7 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	// so a browser asking for two columns got the whole row.
 	fields := crudSelectFields(r, app, table, "*")
 	fields, hiddenMasking := crudMaskingProjection(app, table, fields)
+	fields, hiddenInclude := crudIncludeProjection(app, table, fields, include)
 	// SECURITY: enforce scoping on reads
 	readSQL := fmt.Sprintf("SELECT %s FROM %s WHERE id = ?", selectListSQL(table, fields), quoteIdent(table))
 	readArgs := []any{id}
@@ -719,6 +757,7 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	// session-aware; see MaskEncryptedFields docstring).
 	sanitizeResponseRows(app, table, rows, session)
 	stripMaskingProjection(rows, hiddenMasking)
+	stripMaskingProjection(rows, hiddenInclude)
 
 	setIgnoredParamsHeader(w, ignoredIncludeEntries(app, table, include))
 	w.Header().Set("Content-Type", "application/json")
