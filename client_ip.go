@@ -159,6 +159,22 @@ func parseHopIP(s string) net.IP {
 	return net.ParseIP(strings.Trim(s, "[]"))
 }
 
+// normalizedRequestProto returns "https" or "http" for r, never echoing an
+// arbitrary client-supplied X-Forwarded-Proto string into generated URLs or
+// router-signed headers. Multi-hop values (e.g. "https, http") use the first
+// entry, case-insensitively.
+func normalizedRequestProto(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
+		if first, _, _ := strings.Cut(v, ","); strings.EqualFold(strings.TrimSpace(first), "https") {
+			return "https"
+		}
+	}
+	return "http"
+}
+
 // clientRateBucket is the rate-limit key for a resolved client address. IPv4
 // addresses stand alone; an IPv6 client is keyed by its /64, because one
 // subscriber is routinely handed a whole /64 and could rotate through its
