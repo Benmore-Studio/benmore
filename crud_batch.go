@@ -182,6 +182,9 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 		created = append(created, rows[0])
 	}
 
+	if ids == nil {
+		ids = []any{}
+	}
 	body, err := json.Marshal(map[string]any{"ids": ids, "count": len(ids), "status": "created"})
 	if err != nil {
 		serverError(w, r, app, table+" batch create", err, "response encoding failed")

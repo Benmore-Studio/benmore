@@ -299,7 +299,7 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 		return
 	}
 
-	updatedRow, refreshTables, err := transitionEffectsTx(tx, app, wf, id, row, currentState, body.To, session)
+	updatedRow, refreshTables, err := transitionEffectsTx(tx, app, wf, id, row, currentState, body.To, strings.TrimSpace(body.Comment), session)
 	if err != nil {
 		serverErrorJSON(w, r, app, wf.Table+" transition", err, "transition side effect failed")
 		return
@@ -313,6 +313,7 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 	FireFlowsForEvent(app, "on_update", wf.Table, updatedRow)
 	Broadcast(app, wf.Table, "update", session)
 	broadcastHookRefreshes(app, session, refreshTables, []transactionResult{{Table: wf.Table, Action: "update"}})
+	appendHXTrigger(w, "benmore:changed")
 
 	// 17. Response
 	httpJSON(w, http.StatusOK, map[string]any{
@@ -919,7 +920,7 @@ func broadcastWorkflowTimeout(app *App, table string, rows []map[string]any) {
 // caller (hook context keys stay the row's own, the audit row names the system
 // and carries `_trigger: timeout`). It returns the new row (with old_<column>
 // deltas and, for a caller, session context) and the tables hooks wrote to.
-func transitionEffectsTx(tx mutationTx, app *App, wf *Workflow, id string, oldRow map[string]any, from, to string, actor *Session) (map[string]any, []string, error) {
+func transitionEffectsTx(tx mutationTx, app *App, wf *Workflow, id string, oldRow map[string]any, from, to, comment string, actor *Session) (map[string]any, []string, error) {
 	// A missing/failed read cannot report a successful transition with
 	// fabricated hook data.
 	updatedRows, err := queryNativeRowsWith(tx, app, wf.Table, "SELECT * FROM "+quoteIdent(wf.Table)+" WHERE id = ?", id)
@@ -931,6 +932,9 @@ func transitionEffectsTx(tx mutationTx, app *App, wf *Workflow, id string, oldRo
 	}
 	stored := rowWithOldValues(updatedRows[0], oldRow) // what a subscription delivers (webhookDataRow)
 	updatedRow := transitionEventRow(updatedRows[0], oldRow, actor)
+	if comment != "" {
+		updatedRow["_comment"] = comment
+	}
 
 	// A timeout has no caller to run hook SQL as: its hooks are queued as jobs
 	// in this transaction instead, so a hook needing a session value, or whose
@@ -947,6 +951,9 @@ func transitionEffectsTx(tx mutationTx, app *App, wf *Workflow, id string, oldRo
 	}
 	if err == nil {
 		auditActor, auditNew := actor, map[string]any{wf.Field: to}
+		if comment != "" {
+			auditNew["comment"] = comment
+		}
 		if actor == nil {
 			auditActor = &Session{ID: "system:timeout", Email: "system@localhost", Role: "system"}
 			auditNew["_trigger"] = "timeout"
@@ -1014,7 +1021,7 @@ func applyWorkflowTimeoutDue(app *App, wf *Workflow, id, fromState, toState stri
 	if n != 1 {
 		return false, nil
 	}
-	updatedRow, refreshTables, err := transitionEffectsTx(tx, app, wf, id, oldRows[0], fromState, toState, nil)
+	updatedRow, refreshTables, err := transitionEffectsTx(tx, app, wf, id, oldRows[0], fromState, toState, "", nil)
 	if err != nil {
 		return false, err
 	}

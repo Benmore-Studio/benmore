@@ -146,6 +146,11 @@ func jsonToFormValue(v any) string {
 		return "0"
 	case nil:
 		return ""
+	case map[string]any, []any:
+		if encoded, err := json.Marshal(x); err == nil {
+			return string(encoded)
+		}
+		return fmt.Sprintf("%v", v)
 	default:
 		return fmt.Sprintf("%v", v)
 	}

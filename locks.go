@@ -157,11 +157,20 @@ func handleLockAcquire(w http.ResponseWriter, r *http.Request, app *App, table s
 	if err == nil {
 		// Lock exists
 		if existingUserID == session.UserID {
-			// Same user - extend the lock (idempotent)
-			app.DB.Exec(
-				`UPDATE _benmore_locks SET expires_at = ?, locked_at = CURRENT_TIMESTAMP WHERE table_name = ? AND row_id = ?`,
-				expiresAt, table, id,
+			// Same user - extend the lock only if this user still owns it
+			// (guards against expiry + concurrent takeover between SELECT and UPDATE).
+			res, uerr := app.DB.Exec(
+				`UPDATE _benmore_locks SET expires_at = ?, locked_at = CURRENT_TIMESTAMP WHERE table_name = ? AND row_id = ? AND user_id = ?`,
+				expiresAt, table, id, session.UserID,
 			)
+			if uerr != nil {
+				serverErrorJSON(w, r, app, table+" lock", uerr, "failed to extend lock")
+				return
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				httpJSON(w, http.StatusConflict, withRefusalDocs(map[string]any{"error": "record is locked by another user"}, refusalRecordLocked))
+				return
+			}
 			httpJSON(w, http.StatusOK, map[string]any{
 				"status":     "locked",
 				"locked_by":  session.Email,
@@ -259,7 +268,11 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 
-	app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ?`, table, id)
+	if session.IsAdminConsole() {
+		app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ?`, table, id)
+	} else {
+		app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ? AND user_id = ?`, table, id, session.UserID)
+	}
 
 	httpJSON(w, http.StatusOK, map[string]any{"status": "unlocked"})
 }

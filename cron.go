@@ -762,7 +762,7 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 // cronShouldFire evaluates the schedule expression against `now`.
 // Supports:
 //   - "@hourly", "@daily", "@weekly", "@monthly", "@yearly"
-//   - "every Nm" / "every Nh" / "every Nd" - fixed interval since
+//   - "every Nm" / "every Nh" (Go time.ParseDuration) - fixed interval since
 //     framework start; uses lastFire to decide
 //   - Standard 5-field cron: "min hour day month weekday" with
 //     "*", "*/N", lists, and ranges
