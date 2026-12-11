@@ -2,6 +2,7 @@
   "keys": [
     "summary",
     "zero_config",
+    "auth_templates",
     "custom_domain",
     "flow_example",
     "gotchas",

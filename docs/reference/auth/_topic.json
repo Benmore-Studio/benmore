@@ -25,6 +25,7 @@
     "required_password_change",
     "profile_fields",
     "credential_links",
+    "auth_emails",
     "password_change",
     "security_update",
     "session_storage",

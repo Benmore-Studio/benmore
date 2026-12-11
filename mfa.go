@@ -209,6 +209,7 @@ func EnsureMFAColumns(db *sql.DB) {
 // RegisterMFARoutes sets up MFA setup, verification, and disable endpoints.
 func RegisterMFARoutes(mux appRouteRegistrar, app *App) {
 	EnsureMFAColumns(app.DB)
+	EnsureLoginAttemptsTable(app.DB)
 	EnsureAuditLogTable(app.DB) // factor changes audit in their own transaction
 	// Seal TOTP secrets written before at-rest encryption (or before the
 	// app had a durable key). Reads accept both forms, so a failure here
@@ -400,9 +401,16 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
+		mfaKey := mfaLockKey(userID)
+		defer lockAttempt(mfaKey)()
+		if isAccountLocked(app.DB, mfaKey) {
+			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many MFA attempts, try again in 15 minutes"})
+			return
+		}
 		verifiedAt := time.Now()
 		step, valid := matchTOTPStep(secretB32, body.Code, verifiedAt)
 		if !valid {
+			recordLoginAttempt(app.DB, mfaKey, false)
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid code"})
 			return
 		}
@@ -486,6 +494,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "mfa verify", err, "MFA verification could not be saved")
 			return
 		}
+		recordLoginAttempt(app.DB, mfaKey, true)
 		log.Printf("MFA: enabled for user %d", userID)
 		// A session held for enrollment acts again from now on.
 		invalidateRequestSession(r)

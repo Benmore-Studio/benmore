@@ -224,14 +224,14 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		if accountSettingsDisabled(w, r, app) {
 			return
 		}
-		session := getSession(app, r)
-		if session == nil {
-			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
-			return
-		}
 		mode := userDirectoryMode(app)
 		if mode == "off" {
 			http.NotFound(w, r)
+			return
+		}
+		session := getSession(app, r)
+		if session == nil {
+			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 			return
 		}
 		if !requireUserDirectoryScope(w, session) {
@@ -282,14 +282,14 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		if accountSettingsDisabled(w, r, app) {
 			return
 		}
-		session := getSession(app, r)
-		if session == nil {
-			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
-			return
-		}
 		mode := userDirectoryMode(app)
 		if mode == "off" {
 			http.NotFound(w, r)
+			return
+		}
+		session := getSession(app, r)
+		if session == nil {
+			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 			return
 		}
 		if !requireUserDirectoryScope(w, session) {
@@ -314,7 +314,15 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		// random lookup.
 		var deactivatedAt sql.NullString
 		err = app.DB.QueryRow("SELECT deactivated_at FROM _benmore_users WHERE id = ?", id).Scan(&deactivatedAt)
-		if err != nil || accountDeactivated(deactivatedAt) {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				httpJSON(w, http.StatusNotFound, map[string]any{"error": "user not found"})
+				return
+			}
+			serverErrorJSON(w, r, app, "_auth users", err, "query failed")
+			return
+		}
+		if accountDeactivated(deactivatedAt) {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "user not found"})
 			return
 		}
@@ -352,15 +360,17 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 
 		// Validate field names against actual schema (prevents SQL injection via column names)
 		validCols := make(map[string]bool)
-		colRows, _ := app.DB.Query("SELECT name FROM pragma_table_info('_benmore_users')")
-		if colRows != nil {
-			for colRows.Next() {
-				var name string
-				colRows.Scan(&name)
-				validCols[name] = true
-			}
-			colRows.Close()
+		colRows, err := app.DB.Query("SELECT name FROM pragma_table_info('_benmore_users')")
+		if err != nil {
+			serverErrorJSON(w, r, app, "profile update", err, "failed to read profile schema")
+			return
 		}
+		for colRows.Next() {
+			var name string
+			colRows.Scan(&name)
+			validCols[name] = true
+		}
+		colRows.Close()
 
 		// Only declared profile fields are self-service. Other user
 		// columns (plan, tier, credits, tenant bindings) are authorization
@@ -461,7 +471,12 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 			if !editable[field] {
 				continue
 			}
-			setClauses = append(setClauses, field+" = ?")
+			switch val.(type) {
+			case map[string]any, []any:
+				httpJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("field %q must be a scalar value", field)})
+				return
+			}
+			setClauses = append(setClauses, quoteIdent(field)+" = ?")
 			values = append(values, val)
 		}
 

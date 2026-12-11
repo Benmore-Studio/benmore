@@ -124,21 +124,31 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 
 		// Rate limit: max 10 webhooks per user
 		var count int
-		app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_webhooks WHERE user_id = ?", session.UserID).Scan(&count)
+		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_webhooks WHERE user_id = ?", session.UserID).Scan(&count); err != nil {
+			serverErrorJSON(w, r, app, "_webhooks", err, "failed to create webhook")
+			return
+		}
 		if count >= 10 {
 			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": "maximum 10 webhooks per user"})
 			return
 		}
 
-		// Parse request body
+		// Parse request body (respect form Content-Type before reading r.Body
+		// as JSON so form-encoded posts aren't drained before r.FormValue).
 		var req struct {
 			URL    string `json:"url"`
 			Secret string `json:"secret"`
 			Tables string `json:"tables"`
 			Events string `json:"events"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			// Fall back to form values
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		if strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+			req.URL = r.FormValue("url")
+			req.Secret = r.FormValue("secret")
+			req.Tables = r.FormValue("tables")
+			req.Events = r.FormValue("events")
+		} else if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			// Fall back to query/form values
 			req.URL = r.FormValue("url")
 			req.Secret = r.FormValue("secret")
 			req.Tables = r.FormValue("tables")
@@ -155,9 +165,9 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// URL scheme validation: only http:// and https:// allowed
+		// URL scheme validation: only http:// and https:// with a host allowed
 		parsed, err := url.Parse(req.URL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "url must use http:// or https:// scheme"})
 			return
 		}

@@ -716,6 +716,15 @@ func handleImportCancel(w http.ResponseWriter, r *http.Request, app *App) {
 	if !ok {
 		return
 	}
+	// Take the same per-import write lock as handleImportCommit so cancel
+	// cannot purge the staging directory underneath an in-flight chunk PUT
+	// (which holds RLock across its check-write-recheck).
+	lock := importLockFor(app, sess.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	if sess, ok = reloadImportSession(w, app, sess.ID); !ok {
+		return
+	}
 	// Refuse a cancel on ANY terminal state, not just "running" (review
 	// round 2 minor). Two failure modes without this:
 	//   1. Cancelling a "failed" session overwrote state/error to

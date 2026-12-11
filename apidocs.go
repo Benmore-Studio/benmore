@@ -14,26 +14,31 @@ import (
 	"strings"
 )
 
-// RegisterAPIDocsRoutes adds auto-generated API documentation endpoints.
-// Respects features.docs visibility: "public" (default) or "auth" (requires login).
-func RegisterAPIDocsRoutes(mux appRouteRegistrar, app *App) {
-	requireAuth := app.Design != nil && app.Design.Features != nil && app.Design.Features.DocsRequireAuth()
+// docsRequireAuth computes whether API docs endpoints require authentication.
+// Evaluated per request (not captured at route registration) so hot reloads of
+// app.yaml (`features.docs` or table `access:`) take effect immediately.
+func docsRequireAuth(app *App) bool {
+	if app.Design != nil && app.Design.Features != nil && app.Design.Features.DocsRequireAuth() {
+		return true
+	}
 	// Align the docs default with the data default. Since v2.7.11 table DATA
 	// is private-by-default; the docs (full schema: tables/columns/types +
 	// page routes) were still public-by-default, so an anon could map the
 	// entire data model of a fully-private app. If the app exposes NO
 	// anon/everyone-readable table, treat it as private and gate the docs
 	// too - unless the developer explicitly opted into public docs.
-	if !requireAuth && !docsExplicitlyPublic(app) && !appHasAnonReadableTable(app) {
-		requireAuth = true
-	}
+	return !docsExplicitlyPublic(app) && !appHasAnonReadableTable(app)
+}
 
+// RegisterAPIDocsRoutes adds auto-generated API documentation endpoints.
+// Respects features.docs visibility: "public" (default) or "auth" (requires login).
+func RegisterAPIDocsRoutes(mux appRouteRegistrar, app *App) {
 	// JSON: legacy Benmore docs shape ({endpoints,pages,features}).
 	// Every docs surface is filtered to what THIS caller may read
 	// (apidocs_audience.go), so the response varies per caller.
 	mux.HandleFunc("GET /api/_docs", func(w http.ResponseWriter, r *http.Request) {
 		session := getSession(app, r)
-		if requireAuth && session == nil {
+		if docsRequireAuth(app) && session == nil {
 			httpError(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
@@ -45,7 +50,7 @@ func RegisterAPIDocsRoutes(mux appRouteRegistrar, app *App) {
 	// JSON: real OpenAPI 3.1 contract for the app runtime CRUD surface.
 	openAPIHandler := func(w http.ResponseWriter, r *http.Request) {
 		session := getSession(app, r)
-		if requireAuth && session == nil {
+		if docsRequireAuth(app) && session == nil {
 			httpError(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
@@ -76,7 +81,7 @@ func RegisterAPIDocsRoutes(mux appRouteRegistrar, app *App) {
 	if _, hasDocsPage := app.Pages["/docs"]; !hasDocsPage {
 		mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
 			session := getSession(app, r)
-			if requireAuth && session == nil {
+			if docsRequireAuth(app) && session == nil {
 				if r.URL.Query().Get("format") == "md" {
 					http.Error(w, "authentication required", http.StatusUnauthorized)
 					return

@@ -35,10 +35,12 @@ func adminPanelApp(t *testing.T) (*App, *http.ServeMux, string, func()) {
 func TestAdminTablePaginationEscapesSearch(t *testing.T) {
 	app, mux, admin, cleanup := adminPanelApp(t)
 	defer cleanup()
-	for i := 0; i < 60; i++ {
-		mustExec(t, app.DB, `INSERT INTO docs (user_id, file_url) VALUES (1, 'x')`)
-	}
 	payload := `"><script>alert(document.cookie)</script>`
+	for i := 0; i < 60; i++ {
+		if _, err := app.DB.Exec(`INSERT INTO docs (user_id, file_url) VALUES (1, ?)`, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rec := crudScopeRequest(t, mux, http.MethodGet, "/_admin/docs?q="+url.QueryEscape(payload), admin, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin table: %d %s", rec.Code, rec.Body.String())

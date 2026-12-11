@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -91,7 +90,6 @@ func handleForgotPassword(w http.ResponseWriter, r *http.Request, app *App) {
 	// and the response stays the same so account existence isn't revealed.
 	// Resolved for every address, so this work doesn't time the lookup.
 	linkBase, linkOK := securityLinkBaseURL(app, r)
-	brand := AppEmailBrand(app, r)
 	// A new request does not retire the address's earlier unused links:
 	// anyone can ask for a link to any address, and retiring them let a
 	// stranger kill the link the owner was about to click. Every link still
@@ -102,27 +100,12 @@ func handleForgotPassword(w http.ResponseWriter, r *http.Request, app *App) {
 	token := generateToken(32)
 	if count > 0 && linkOK && storeResetLink(app.DB, email, token) {
 		resetURL := fmt.Sprintf("%s%s?token=%s", linkBase, app.Paths.ResetPassword, token)
-
-		siteName := "App"
-		if app.Design != nil {
-			if sn, ok := app.Design.SEO["site_name"]; ok && sn != "" {
-				siteName = sn
-			}
-		}
-
-		body := RenderBrandedEmail(
-			brand,
-			"Reset your password",
-			fmt.Sprintf("Click the button below to set a new password for your %s account. This link expires in 1 hour.", html.EscapeString(siteName)),
-			"Reset password",
-			resetURL,
-			"If you didn't request this, you can safely ignore this email - no changes will be made to your account.",
-		)
+		subject, body := renderAuthResetPasswordEmail(app, r, email, resetURL)
 		// Delivery (the email broker or SMTP round trip) is the slow step
 		// that only a real account takes; sending it off the request keeps
 		// the response time the same whether or not the address exists.
 		dispatchAuthEmail(func() {
-			if err := SendEmail(app.Dir, email, "Reset your password · "+siteName, body); err != nil {
+			if err := SendEmail(app.Dir, email, subject, body); err != nil {
 				log.Printf("auth: password-reset email failed (to=%s): %s", logAddressRef(email), logSendError(err, email))
 			}
 		})

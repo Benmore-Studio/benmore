@@ -122,12 +122,69 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 		stripRequestIdentityKeys(ctx)
+		inputValues := make(map[string]any, len(targetFlow.Trigger.Inputs))
+		for name := range targetFlow.Trigger.Inputs {
+			if value, present := ctx.Data[name]; present {
+				inputValues[name] = value
+			}
+		}
+		bindFlowInputDefaults(ctx, targetFlow.Trigger.Inputs, inputValues)
 		shadowStepNamedRequestKeys(ctx, targetFlow.Steps)
-		// Inject session context
+		// Inject full session context matching flows.go so admin tools using
+		// :user_id, ${{ user.email }}, ctx.Session (read audit, broadcast,
+		// session revocation, CRUD steps), or inputs: work identically to
+		// direct HTTP calls.
 		if session != nil {
+			for key := range ctx.Data {
+				if strings.HasPrefix(key, "user.") {
+					delete(ctx.Data, key)
+					delete(ctx.Params, key)
+					delete(ctx.RequestKeys, key)
+					delete(ctx.NullParams, key)
+				}
+			}
+			ctx.Session = session
 			ctx.Data["user_id"] = session.UserID
 			ctx.Data["user_email"] = session.Email
-			ctx.Data["user_role"] = getUserRole(app.DB, session.UserID)
+			ctx.Data["user_role"] = session.Role
+			if userRow := LoadUserFields(app.DB, session.UserID); userRow != nil {
+				ctx.Data["user"] = userRow
+			} else {
+				ctx.Data["user"] = map[string]any{
+					"id":    session.UserID,
+					"email": session.Email,
+					"role":  session.Role,
+				}
+			}
+			for _, key := range flowIdentityKeys {
+				delete(ctx.Params, key)
+				delete(ctx.NullParams, key)
+				delete(ctx.RequestKeys, key)
+			}
+			delete(ctx.Data, "user_group_id")
+			if gid := session.EffectiveGroupID(); gid != "" {
+				ctx.Data["user_group_id"] = gid
+				ctx.Params["user_group_id"] = gid
+			}
+			ctx.Params["user_id"] = fmt.Sprint(session.UserID)
+			ctx.Params["user_email"] = session.Email
+			ctx.Params["user_role"] = session.Role
+			ctx.Data["_group_id"] = ""
+			ctx.Data["_group_key"] = ""
+			ctx.Params["_group_id"] = ""
+			ctx.Params["_group_key"] = ""
+			if group := app.groupConfig(); group != nil && group.Key != "" && session.EffectiveHasGroup() && !session.IsAdminBypass() {
+				gid := session.EffectiveGroupID()
+				ctx.Params["_group_id"] = gid
+				ctx.Data["_group_id"] = gid
+				ctx.Data["_group_key"] = group.Key
+				ctx.Params["_group_key"] = group.Key
+			}
+		}
+		markFlowUserProfileInput(ctx)
+		if err := validateFlowInputValues(targetFlow.Trigger.Inputs, inputValues); err != nil {
+			http.Redirect(w, r, "/_admin/tools?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			return
 		}
 		// Execute steps
 		if targetFlow.Transaction {
@@ -420,7 +477,7 @@ func adminShell(content, title, activeTable string, app *App, session *Session) 
 				return "hsl(var(--accent))"
 			}
 			return ""
-		}(), displayName, count))
+		}(), html.EscapeString(displayName), count))
 	}
 	sb.WriteString(`</nav>`)
 
@@ -472,7 +529,7 @@ func adminShell(content, title, activeTable string, app *App, session *Session) 
 
 	backLink := "/"
 	if app.Design != nil && app.Design.Auth != nil {
-		if r := app.Design.Auth["redirect"]; r != "" {
+		if r := app.Design.Auth["redirect"]; r != "" && !dangerousURL(r) {
 			backLink = r
 		}
 	}
@@ -481,7 +538,7 @@ func adminShell(content, title, activeTable string, app *App, session *Session) 
 			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
 			Back to App
 		</a>
-	</div>`, backLink))
+	</div>`, html.EscapeString(backLink)))
 
 	sb.WriteString(`</aside>`)
 
@@ -976,6 +1033,10 @@ func serveAdminTable(w http.ResponseWriter, r *http.Request, app *App, table str
 
 	page := queryParamInt(r, "page", 1)
 	perPage := 50
+	maxInt := int(^uint(0) >> 1)
+	if maxOffsetPage := maxInt / perPage; page-1 > maxOffsetPage {
+		page = maxOffsetPage + 1
+	}
 	offset := (page - 1) * perPage
 	search := r.URL.Query().Get("q")
 
@@ -1016,8 +1077,8 @@ func serveAdminTable(w http.ResponseWriter, r *http.Request, app *App, table str
 		}
 	}
 	var total int64
-	if hiddenRows != "" {
-		app.DB.QueryRow("SELECT COUNT(*) FROM "+quoteIdent(table)+" WHERE "+hiddenRows, hiddenArgs...).Scan(&total)
+	if len(where) > 0 {
+		app.DB.QueryRow("SELECT COUNT(*) FROM "+quoteIdent(table)+" WHERE "+strings.Join(where, " AND "), args...).Scan(&total)
 	} else {
 		app.DB.QueryRow("SELECT COUNT(*) FROM " + quoteIdent(table)).Scan(&total)
 	}
@@ -1070,16 +1131,17 @@ func serveAdminTable(w http.ResponseWriter, r *http.Request, app *App, table str
 			}
 			sb.WriteString(fmt.Sprintf(`<td style="padding:8px 12px;color:hsl(var(--foreground));white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis;">%s</td>`, html.EscapeString(val)))
 		}
+		urlID := html.EscapeString(url.PathEscape(id))
 		if readOnly != "" {
 			sb.WriteString(fmt.Sprintf(`<td style="padding:8px 12px;text-align:right;white-space:nowrap;">
 			<a href="/_admin/%s/%s" style="font-size:12px;color:hsl(var(--primary));text-decoration:none;">View</a>
-		</td></tr>`, table, id))
+		</td></tr>`, table, urlID))
 			continue
 		}
 		sb.WriteString(fmt.Sprintf(`<td style="padding:8px 12px;text-align:right;white-space:nowrap;">
 			<a href="/_admin/%s/%s" style="font-size:12px;color:hsl(var(--primary));text-decoration:none;margin-right:12px;">Edit</a>
 			<button style="font-size:12px;color:hsl(var(--destructive));background:none;border:none;cursor:pointer;" hx-post="/_admin/api/%s/delete/%s" hx-target="closest tr" hx-swap="outerHTML swap:0.2s" hx-confirm="Delete this record?" hx-vals='{"_csrf":"%s"}'>Delete</button>
-		</td>`, table, id, table, id, csrf))
+		</td>`, table, urlID, table, urlID, csrf))
 		sb.WriteString(`</tr>`)
 	}
 
@@ -1209,10 +1271,12 @@ func serveAdminDetail(w http.ResponseWriter, r *http.Request, app *App, table, i
 	var sb strings.Builder
 
 	// Header
+	escapedID := html.EscapeString(id)
+	urlID := html.EscapeString(url.PathEscape(id))
 	sb.WriteString(fmt.Sprintf(`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
 		<div style="font-size:1.25rem;font-weight:700;color:hsl(var(--foreground));">%s #%s</div>
 		<a href="/_admin/%s" style="padding:8px 16px;font-size:13px;border:1px solid hsl(var(--border));border-radius:6px;text-decoration:none;color:hsl(var(--foreground));background:hsl(var(--card));">Back to list</a>
-	</div>`, strings.Title(table), id, table))
+	</div>`, strings.Title(table), escapedID, table))
 
 	// Edit form (a read-only table shows the same fields with no form to post)
 	readOnly := adminPanelReadOnlyKind(app, table)
@@ -1240,7 +1304,7 @@ func serveAdminDetail(w http.ResponseWriter, r *http.Request, app *App, table, i
 	} else {
 		sb.WriteString(fmt.Sprintf(`<div style="background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:8px;padding:24px;">
 		<form method="POST" action="/_admin/api/%s/update/%s">
-		<input type="hidden" name="_csrf" value="%s">`, table, id, csrf))
+		<input type="hidden" name="_csrf" value="%s">`, table, urlID, csrf))
 	}
 
 	for _, col := range cols {

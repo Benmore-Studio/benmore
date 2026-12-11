@@ -19,8 +19,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"html"
-	htmltemplate "html/template"
 	"log"
 	"net/http"
 	"strconv"
@@ -96,8 +94,12 @@ func ensureEmailChangesTable(db *sql.DB) {
 
 // emailTakenByOther reports whether another account already uses email.
 func emailTakenByOther(db *sql.DB, email string, userID int64) bool {
+	return emailTakenByOtherWith(db, email, userID)
+}
+
+func emailTakenByOtherWith(q rowQuerier, email string, userID int64) bool {
 	var otherID int64
-	return db.QueryRow("SELECT id FROM _benmore_users WHERE lower(email) = lower(?) AND id != ?", email, userID).Scan(&otherID) == nil
+	return q.QueryRow("SELECT id FROM _benmore_users WHERE lower(email) = lower(?) AND id != ?", email, userID).Scan(&otherID) == nil
 }
 
 // requestEmailChange records a pending change and mails a confirmation link
@@ -136,15 +138,8 @@ func requestEmailChange(app *App, r *http.Request, userID int64, newEmail string
 		return &emailChangeFailure{"could not start the email change", err}
 	}
 	link := fmt.Sprintf("%s/settings/confirm-email?token=%s", linkBase, token)
-	siteName := "your account"
-	if app.Design != nil && app.Design.SEO != nil && app.Design.SEO["site_name"] != "" {
-		siteName = app.Design.SEO["site_name"]
-	}
-	body := fmt.Sprintf(`<h2>Confirm your new email</h2>
-<p>Someone asked to change the email on %s to this address. If that was you, confirm within one hour:</p>
-<p><a href="%s">Confirm email change</a></p>
-<p>If you didn't ask for this, ignore this message; nothing changes.</p>`, html.EscapeString(siteName), link)
-	if err := SendEmail(app.Dir, newEmail, "Confirm your new email", body); err != nil {
+	subject, body := renderAuthConfirmEmailChangeEmail(app, r, newEmail, link)
+	if err := SendEmail(app.Dir, newEmail, subject, body); err != nil {
 		app.DB.Exec("DELETE FROM _benmore_email_changes WHERE user_id = ?", userID)
 		return &emailChangeFailure{"could not send the confirmation email, so the email was not changed", err}
 	}
@@ -237,6 +232,12 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 		return 0, "", "", errors.New("could not update the email")
 	}
 	defer tx.Rollback()
+	// Re-check uniqueness inside the write transaction before spending the
+	// token so a concurrent sign-up taking the address leaves the link usable
+	// and never creates case-variant duplicate accounts.
+	if emailTakenByOtherWith(tx, newEmail, userID) {
+		return 0, "", "", errEmailInUse
+	}
 	// Single use: the link is spent with the change, by exactly one caller.
 	spent, err := tx.Exec("DELETE FROM _benmore_email_changes WHERE token_hash = ?", hashResetToken(token))
 	if err != nil {
@@ -255,8 +256,12 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 	if err != nil {
 		return 0, "", "", errors.New("could not update the email")
 	}
-	if _, err := tx.Exec("UPDATE _benmore_users SET email = ?"+setVerified+" WHERE id = ?", newEmail, userID); err != nil {
+	res, err := tx.Exec("UPDATE _benmore_users SET email = ?"+setVerified+" WHERE id = ? AND "+accountActiveSQL(""), newEmail, userID)
+	if err != nil {
 		return 0, "", "", errors.New("could not update the email")
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return 0, "", "", errors.New("this account is deactivated")
 	}
 	if err := auditAccountEvent(tx, app, accountAuditEmailChanged, strconv.FormatInt(userID, 10), actor,
 		map[string]any{"email": actor.Email}, map[string]any{"email": newEmail}); err != nil {
@@ -351,8 +356,10 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 		}
 		invalidateRequestSession(r) // the account's sessions are gone
 		if oldEmail != "" && !strings.EqualFold(oldEmail, newEmail) {
-			go SendEmail(app.Dir, oldEmail, "Your email was changed",
-				fmt.Sprintf("Your account email was changed to %s. If this wasn't you, contact support immediately.", html.EscapeString(newEmail)))
+			subject, body := renderAuthEmailChangedNotice(app, r, oldEmail, newEmail)
+			app.startWorker("auth.email-changed", func(<-chan struct{}) {
+				SendEmail(app.Dir, oldEmail, subject, body)
+			})
 		}
 		authRedirect(w, r, loginPath(), "Email confirmed. Sign in with your new address.")
 	})
@@ -389,20 +396,11 @@ func pendingEmailChange(app *App, token string) (int64, string, bool) {
 }
 
 func renderEmailChangeConfirm(w http.ResponseWriter, r *http.Request, app *App, token, newEmail, message string, status int, askPassword bool) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	// The token is in this page's URL and form: no other origin gets a
-	// Referer. Not no-referrer, which makes the browser send Origin: null on
-	// the page's own form POST.
-	w.Header().Set("Referrer-Policy", "same-origin")
-	denyFraming(w)
-	w.WriteHeader(status)
 	siteName := "your account"
 	if app.Design != nil && app.Design.SEO != nil && app.Design.SEO["site_name"] != "" {
 		siteName = app.Design.SEO["site_name"]
 	}
-	page := htmltemplate.Must(htmltemplate.New("confirm-email").Parse(emailChangeConfirmHTML))
-	_ = page.Execute(w, map[string]any{
+	writeAuthConfirmPage(w, app, status, emailChangeConfirmPage, "Confirm your new email", map[string]any{
 		"Error":       message,
 		"Email":       newEmail,
 		"Site":        siteName,
@@ -412,13 +410,11 @@ func renderEmailChangeConfirm(w http.ResponseWriter, r *http.Request, app *App, 
 	})
 }
 
-const emailChangeConfirmHTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm your new email</title>
-<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:8vh auto;padding:1.5rem;color:#172033;background:#f8fafc}h1{font-size:1.8rem}label{display:block;margin:1rem 0}input[type=password]{display:block;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.4rem;border:1px solid #94a3b8;border-radius:.35rem;font:inherit}button{padding:.7rem 1rem;font:inherit;cursor:pointer}p{line-height:1.5}[role=alert]{color:#a11225}</style></head>
-<body><main><h1>Confirm your new email</h1><p>Make <strong>{{.Email}}</strong> the email for {{.Site}}? You will be signed out everywhere and sign in again with this address.</p>
-{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="/settings/confirm-email"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
-{{if .AskPassword}}<p>You are not signed in to that account in this browser. To confirm, enter the password of the account that asked for this change.</p>
-<label>Account password<input type="password" name="password" autocomplete="current-password" maxlength="128" required autofocus></label>{{end}}
-<button type="submit">Confirm email change</button></form>
-<p>If you didn't ask for this, close this page; nothing changes. Don't confirm because a message asked you to: only the account that requested the change can.</p></main></body></html>`
+var emailChangeConfirmPage = authConfirmPageSet(`<div class="card"><h1>Confirm your new email</h1>
+<p class="lead">Make <strong>{{.Data.Email}}</strong> the email for {{.Data.Site}}? You will be signed out everywhere and sign in again with this address.</p>
+{{if .Data.Error}}<p class="note bad" role="alert">{{.Data.Error}}</p>{{end}}
+<form method="post" action="/settings/confirm-email"><input type="hidden" name="_csrf" value="{{.Data.CSRF}}"><input type="hidden" name="token" value="{{.Data.Token}}">
+{{if .Data.AskPassword}}<p class="small muted">You are not signed in to that account in this browser. To confirm, enter the password of the account that asked for this change.</p>
+<label class="field">Account password<input type="password" name="password" autocomplete="current-password" maxlength="128" required autofocus></label>{{end}}
+<div class="actions"><button class="btn btn-primary" type="submit">Confirm email change</button></div></form>
+<p class="auth-links">If you didn't ask for this, close this page; nothing changes. Don't confirm because a message asked you to: only the account that requested the change can.</p></div>`)

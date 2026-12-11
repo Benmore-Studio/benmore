@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -424,19 +423,16 @@ func sendLoginOTP(w http.ResponseWriter, r *http.Request, app *App, id int64, em
 			}
 		}
 	} else {
-		// Send via email (default) - branded shell + logo via the
-		// shared template helper so OTP emails match every other
-		// transactional email from this app.
+		// Send via email (default) - custom emails/auth-otp.html if present,
+		// else branded shell + logo via the shared template helper.
 		brand := AppEmailBrand(app, r)
-		siteName := brand.SiteName
-		body := RenderBrandedCodeEmail(
-			brand,
+		subject, body := renderAuthOTPEmail(
+			app, r, email, code,
 			"Your verification code",
-			fmt.Sprintf("Enter this code to finish signing in to %s. It expires in 10 minutes.", html.EscapeString(siteName)),
-			code,
+			fmt.Sprintf("Enter this code to finish signing in to %s. It expires in 10 minutes.", brand.SiteName),
 			"If you didn't try to sign in, you can ignore this email - your account is safe.",
 		)
-		if err := SendEmail(app.Dir, email, "Your verification code · "+siteName, body); err != nil {
+		if err := SendEmail(app.Dir, email, subject, body); err != nil {
 			log.Printf("auth: email send failed for verification code (user=%d): %s", id, logSendError(err, email))
 		}
 	}
@@ -899,18 +895,15 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		app.DB.Exec("INSERT INTO _benmore_password_resets (token, email, expires_at, type) VALUES (?, ?, ?, 'verify')",
 			hashResetToken(token), email, expires.UTC().Format(time.RFC3339))
 
-		verifyURL := fmt.Sprintf("%s/verify-email?token=%s", linkBase, token)
+		verifyURL := fmt.Sprintf("%s%s?token=%s", linkBase, app.Paths.VerifyEmail, token)
+		brand := AppEmailBrand(app, r)
+		subject, body := renderAuthVerifyEmail(
+			app, r, email,
+			fmt.Sprintf("Thanks for signing up for %s! Click below to verify your email address.", brand.SiteName),
+			verifyURL,
+		)
 
-		siteName := "App"
-		if sn, ok := app.Design.SEO["site_name"]; ok && sn != "" {
-			siteName = sn
-		}
-
-		body := fmt.Sprintf(`<h2>Verify your email</h2>
-<p>Thanks for signing up for %s! Click below to verify your email address.</p>
-<p><a href="%s">Verify Email</a></p>`, html.EscapeString(siteName), verifyURL)
-
-		if err := sendVerificationEmail(app, email, "Verify your email - "+siteName, body); err != nil {
+		if err := sendVerificationEmail(app, email, subject, body); err != nil {
 			log.Printf("auth: signup verification email failed (user=%d): %s", id, logSendError(err, email))
 		} else {
 			linkSent = true
@@ -931,14 +924,13 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		// Signup proves the email, even when subsequent logins use a phone
 		// identifier. Keep its delivery and message distinct from sign-in.
 		brand := AppEmailBrand(app, r)
-		body := RenderBrandedCodeEmail(
-			brand,
+		subject, body := renderAuthOTPEmail(
+			app, r, email, code,
 			"Your verification code",
-			fmt.Sprintf("Enter this code to finish creating your %s account. It expires in 10 minutes.", html.EscapeString(brand.SiteName)),
-			code,
+			fmt.Sprintf("Enter this code to finish creating your %s account. It expires in 10 minutes.", brand.SiteName),
 			"If you didn't sign up, you can ignore this email.",
 		)
-		if err := SendEmail(app.Dir, email, "Your verification code · "+brand.SiteName, body); err != nil {
+		if err := SendEmail(app.Dir, email, subject, body); err != nil {
 			log.Printf("auth: signup OTP email failed (user=%d): %s", id, logSendError(err, email))
 		}
 		setFlowCookie(w, flowCookieOTP, token, !app.DevMode, 600)

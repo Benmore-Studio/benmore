@@ -560,6 +560,8 @@ func appOAuthToken(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	httpJSON(w, http.StatusOK, map[string]any{
 		"access_token": rawToken,
 		"token_type":   "Bearer",

@@ -47,21 +47,21 @@ func EnsureCustomFieldsTable(db *sql.DB) {
 	)`)
 }
 
-// customFieldAppTable reports whether table is one of the app's own model
-// tables: the set auto-CRUD serves (GetTableNames), which leaves out
+// customFieldAppTable resolves table to its canonical name among the app's own
+// model tables: the set auto-CRUD serves (GetTableNames), which leaves out
 // framework tables, version history, full-text indexes with their shadow
 // tables, and SQLite's own tables. Names compare like SQLite identifiers.
-func customFieldAppTable(app *App, table string) (bool, error) {
+func customFieldAppTable(app *App, table string) (string, bool, error) {
 	names, err := GetTableNames(app.DB)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	for _, name := range names {
 		if strings.EqualFold(name, table) {
-			return true, nil
+			return name, true, nil
 		}
 	}
-	return false, nil
+	return "", false, nil
 }
 
 // RegisterCustomFieldRoutes adds the dynamic schema API endpoints.
@@ -93,7 +93,11 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 
 		// Verify table exists
 		exists, err := tableExists(app.DB, table)
-		if err != nil || !exists {
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read table schema")
+			return
+		}
+		if !exists {
 			httpError(w, "table not found", http.StatusNotFound)
 			return
 		}
@@ -105,14 +109,17 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// Get custom fields from tracking table
+		// Get custom fields from tracking table (case-insensitive table match
+		// so both canonical and mixed-case lookups stay consistent).
 		customMap := make(map[string]map[string]any)
-		rows, err := queryMetadataRows(app.DB, "SELECT column_name, column_type, description, added_by, created_at FROM _benmore_custom_fields WHERE table_name = ?", table)
-		if err == nil {
-			for _, row := range rows {
-				if name, ok := row["column_name"].(string); ok {
-					customMap[name] = row
-				}
+		rows, err := queryMetadataRows(app.DB, "SELECT column_name, column_type, description, added_by, created_at FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE", table)
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read custom fields")
+			return
+		}
+		for _, row := range rows {
+			if name, ok := row["column_name"].(string); ok {
+				customMap[strings.ToLower(name)] = row
 			}
 		}
 
@@ -132,7 +139,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 				Name: col.Name,
 				Type: col.Type,
 			}
-			if custom, ok := customMap[col.Name]; ok {
+			if custom, ok := customMap[strings.ToLower(col.Name)]; ok {
 				f.Custom = true
 				if desc, ok := custom["description"].(string); ok {
 					f.Description = desc
@@ -174,7 +181,11 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 
 		// Verify table exists
 		exists, err := tableExists(app.DB, table)
-		if err != nil || !exists {
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read table schema")
+			return
+		}
+		if !exists {
 			httpError(w, "table not found", http.StatusNotFound)
 			return
 		}
@@ -182,7 +193,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 		// custom field. A <table>_history table took the column behind the
 		// versioning triggers; a full-text index, its shadow tables and
 		// sqlite_sequence failed inside ALTER TABLE as a 500 or were altered.
-		appTable, err := customFieldAppTable(app, table)
+		canonicalTable, appTable, err := customFieldAppTable(app, table)
 		if err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read table list")
 			return
@@ -193,6 +204,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			})
 			return
 		}
+		table = canonicalTable
 
 		// Parse request body
 		var body struct {
@@ -226,9 +238,13 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// Check max custom fields per table
+		// Check max custom fields per table (case-insensitive so varying table
+		// casing in the URL cannot bypass maxCustomFieldsPerTable).
 		var count int
-		app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ?", table).Scan(&count)
+		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE", table).Scan(&count); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to count custom fields")
+			return
+		}
 		if count >= maxCustomFieldsPerTable {
 			httpError(w, fmt.Sprintf("maximum %d custom fields per table reached", maxCustomFieldsPerTable), http.StatusBadRequest)
 			return
@@ -346,10 +362,19 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 
 		// Verify this is a tracked custom field (not a schema-defined column)
 		var trackCount int
-		app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? AND column_name = ?", table, name).Scan(&trackCount)
+		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE AND column_name = ? COLLATE NOCASE", table, name).Scan(&trackCount); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read custom fields")
+			return
+		}
 		if trackCount == 0 {
 			httpError(w, "field is not a custom field or does not exist", http.StatusNotFound)
 			return
+		}
+		if canonicalTable, ok, err := customFieldAppTable(app, table); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read table list")
+			return
+		} else if ok {
+			table = canonicalTable
 		}
 
 		// Drop the column, rebuild active versioning triggers (which reference
@@ -392,7 +417,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 		}
-		if _, err := tx.Exec("DELETE FROM _benmore_custom_fields WHERE table_name = ? AND column_name = ?", table, name); err != nil {
+		if _, err := tx.Exec("DELETE FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE AND column_name = ? COLLATE NOCASE", table, name); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to remove custom field metadata")
 			return
 		}

@@ -143,7 +143,7 @@ myapp/
 ├── hooks.yaml        # optional: after-CRUD side effects
 ├── workflows.yaml    # optional: state machines
 ├── cron.yaml         # optional: scheduled jobs
-├── emails/*.html     # optional: email templates
+├── emails/*.html     # optional: flow/hook templates + auth overrides (emails/auth-*.html)
 ├── i18n/<lang>.yaml  # optional: translations
 ├── env.yaml          # secrets (gitignored)
 └── data.db           # SQLite, auto-created on first serve
@@ -459,7 +459,9 @@ Dropped fields are listed in the `X-Stripped-Fields` response header.
 - **Auth** - `bm.auth.me()` gates the client; the `access:` block (and
   `roles:`) in `app.yaml` gates the server. Sessions are cookie-based for web
   and Bearer-token for API/native clients. MFA (TOTP), OAuth, password reset,
-  and email verification are built in.
+  and email verification are built in. Framework auth emails and confirmation
+  pages inherit `app.yaml` branding by default and auth emails can be overridden
+  with `emails/auth-*.html` (`api(at:"email.auth_templates")`).
 - **Self-service controls** - set `auth.signup: false` to refuse new password
   and OAuth accounts while allowing existing users to sign in;
   `auth.password_reset: false` closes forgot/reset links but leaves operator

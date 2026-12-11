@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,6 +58,8 @@ func parseRetentionConfig(retentionData []byte) []RetentionPolicy {
 }
 
 // parseTTLDuration parses "90d", "24h", "30m", "1y" etc.
+// Rejects trailing characters and values that would overflow time.Duration
+// (which would wrap to a short or negative duration and delete rows early).
 func parseTTLDuration(s string) time.Duration {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -66,13 +70,20 @@ func parseTTLDuration(s string) time.Duration {
 		return d
 	}
 	// Days: "90d"
-	var n int
-	if _, err := fmt.Sscanf(s, "%dd", &n); err == nil && n > 0 {
-		return time.Duration(n) * 24 * time.Hour
+	if raw, ok := strings.CutSuffix(s, "d"); ok {
+		const maxDays = math.MaxInt64 / int64(24*time.Hour)
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 && n <= maxDays {
+			return time.Duration(n) * 24 * time.Hour
+		}
+		return 0
 	}
 	// Years: "1y"
-	if _, err := fmt.Sscanf(s, "%dy", &n); err == nil && n > 0 {
-		return time.Duration(n) * 365 * 24 * time.Hour
+	if raw, ok := strings.CutSuffix(s, "y"); ok {
+		const maxYears = math.MaxInt64 / int64(365*24*time.Hour)
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 && n <= maxYears {
+			return time.Duration(n) * 365 * 24 * time.Hour
+		}
+		return 0
 	}
 	return 0
 }
