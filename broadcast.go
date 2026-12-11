@@ -44,6 +44,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -236,6 +237,21 @@ func broadcastSubscribe(w http.ResponseWriter, r *http.Request, app *App) {
 	// required. Same model bm.room follows, including its ws_rooms rules:
 	// a slug matching a declared room pattern admits members only.
 	session := getSession(app, r)
+	// Subscribing allocates a Cloudflare SFU session and increments viewer_count.
+	// Require CSRF for cookie-authenticated callers and same-origin for
+	// anonymous browser callers (matching feedbackSubmitCSRF).
+	if !isBearerAuth(r) {
+		ok := false
+		if session != nil {
+			ok = validateCSRF(r)
+		} else {
+			_, ok = csrfOriginReason(r)
+		}
+		if !ok {
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf"})
+			return
+		}
+	}
 	if session == nil && !broadcastAllowAnon(app) {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "auth required (set features.ws_anonymous: true to allow anon viewers)"})
 		return
@@ -263,6 +279,10 @@ func broadcastSubscribe(w http.ResponseWriter, r *http.Request, app *App) {
 	var publisherSessionID, publisherGroup string
 	key, _ := broadcastRowKey(app, session, slug)
 	err := app.DB.QueryRow("SELECT publisher_session_id, COALESCE(publisher_group_id, '') FROM _benmore_broadcasts WHERE slug = ?", key).Scan(&publisherSessionID, &publisherGroup)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		serverErrorJSON(w, r, app, "broadcast subscribe", err, "db error")
+		return
+	}
 	if err != nil || publisherSessionID == "" || !broadcastViewerInTenant(app, session, publisherGroup) {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "no live broadcast for slug"})
 		return
@@ -329,7 +349,14 @@ func broadcastStop(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	var ownerID int64
-	app.DB.QueryRow("SELECT COALESCE(publisher_user_id, 0) FROM _benmore_broadcasts WHERE slug = ?", key).Scan(&ownerID)
+	if err := app.DB.QueryRow("SELECT COALESCE(publisher_user_id, 0) FROM _benmore_broadcasts WHERE slug = ?", key).Scan(&ownerID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpJSON(w, http.StatusOK, map[string]any{"ok": true})
+			return
+		}
+		serverErrorJSON(w, r, app, "broadcast stop", err, "db error")
+		return
+	}
 	// Stopping someone else's stream is an admin-management action, so it
 	// needs the admin's unscoped credential (IsAdminConsole), not a scoped
 	// token an admin minted for an integration.
@@ -337,7 +364,19 @@ func broadcastStop(w http.ResponseWriter, r *http.Request, app *App) {
 		httpJSON(w, http.StatusForbidden, map[string]any{"error": "not the publisher"})
 		return
 	}
-	app.DB.Exec("DELETE FROM _benmore_broadcasts WHERE slug = ?", key)
+	var delErr error
+	if session.IsAdminConsole() {
+		_, delErr = app.DB.Exec("DELETE FROM _benmore_broadcasts WHERE slug = ?", key)
+	} else {
+		_, delErr = app.DB.Exec(
+			"DELETE FROM _benmore_broadcasts WHERE slug = ? AND (publisher_user_id = ? OR publisher_user_id IS NULL OR publisher_user_id = 0)",
+			key, session.UserID,
+		)
+	}
+	if delErr != nil {
+		serverErrorJSON(w, r, app, "broadcast stop", delErr, "db error")
+		return
+	}
 	httpJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -412,6 +451,10 @@ func broadcastStats(w http.ResponseWriter, r *http.Request, app *App) {
 	var createdAt, publisherGroup string
 	key, _ := broadcastRowKey(app, session, slug)
 	err := app.DB.QueryRow("SELECT viewer_count, created_at, COALESCE(publisher_group_id, '') FROM _benmore_broadcasts WHERE slug = ?", key).Scan(&viewers, &createdAt, &publisherGroup)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		serverErrorJSON(w, r, app, "broadcast stats", err, "db error")
+		return
+	}
 	if err != nil || !broadcastViewerInTenant(app, session, publisherGroup) {
 		httpJSON(w, http.StatusOK, notLive)
 		return

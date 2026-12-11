@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -202,7 +203,12 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 				perPage = n
 			}
 		}
-		offset := (page - 1) * perPage
+		var offset int
+		if page-1 > math.MaxInt/perPage {
+			offset = math.MaxInt
+		} else {
+			offset = (page - 1) * perPage
+		}
 		if n, err := strconv.Atoi(q.Get("offset")); err == nil && n >= 0 {
 			offset = n
 		}
@@ -242,7 +248,10 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 		}
 
 		var total int64
-		app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_notifications WHERE user_id = ?"+filter, args...).Scan(&total)
+		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_notifications WHERE user_id = ?"+filter, args...).Scan(&total); err != nil {
+			serverErrorJSON(w, r, app, "_notifications", err, "query failed")
+			return
+		}
 		var latestID int64
 		if err := app.DB.QueryRow("SELECT COALESCE(MAX(id), 0) FROM _benmore_notifications WHERE user_id = ?", session.UserID).Scan(&latestID); err != nil {
 			serverErrorJSON(w, r, app, "_notifications", err, "query failed")

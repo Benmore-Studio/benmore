@@ -1299,6 +1299,56 @@ func EnforceCRUDAccess(w http.ResponseWriter, r *http.Request, app *App, table s
 	return true
 }
 
+// enforceSingletonAccess is the pre-dispatch access and scope gate for
+// handleSingletonUpdate (PATCH /api/{table}). Because a singleton upsert
+// dispatches to handleCreate (OpWrite) or handleUpdate (OpUpdate) depending on
+// whether the caller's row exists, it admits the request whenever EITHER
+// OpWrite or OpUpdate is allowed by the table's access rules, and enforces
+// write scope before any schema or database probe. Without this gate,
+// handleSingletonUpdate returned 400 ("requires a user_id column" / "requires
+// UNIQUE(user_id)") or 401 on `all: off` and `all: admin` tables while
+// nonexistent tables answered 404 — a table-existence and schema oracle
+// (security.md 14f).
+func enforceSingletonAccess(w http.ResponseWriter, r *http.Request, app *App, table string) (*Session, bool) {
+	if actor, private := appMCPPrivateSession(app, r); private {
+		_ = actor
+		httpJSON(w, http.StatusForbidden, map[string]any{"error": "connector grant denied"})
+		return nil, false
+	}
+	if app == nil {
+		writeUnmatchedAPINotFound(w)
+		return nil, false
+	}
+	hasUID := hasColumn(app, table, "user_id")
+	hasGroupKey := app.Group != nil && app.Group.Key != "" && hasColumn(app, table, app.Group.Key)
+	writeMode := app.Access.ModeFor(table, OpWrite, hasUID, hasGroupKey)
+	updateMode := app.Access.ModeFor(table, OpUpdate, hasUID, hasGroupKey)
+	if writeMode == "off" && updateMode == "off" {
+		writeUnmatchedAPINotFound(w)
+		return nil, false
+	}
+	session := getSession(app, r)
+	if session == nil {
+		httpError(w, "authentication required", http.StatusUnauthorized)
+		return nil, false
+	}
+	canWrite := writeMode != "off" && tableModeAllowed(app, table, OpWrite, writeMode, session, 0)
+	canUpdate := updateMode != "off" && tableModeAllowed(app, table, OpUpdate, updateMode, session, 0)
+	if !canWrite && !canUpdate {
+		if crudReadGatePasses(app, table, session, hasUID, hasGroupKey) {
+			writeCRUDOpDenied(w, app, table, OpUpdate, updateMode, session, hasGroupKey)
+			return nil, false
+		}
+		writeUnmatchedAPINotFound(w)
+		return nil, false
+	}
+	if err := checkScope(session, table, "write"); err != nil {
+		writeTableRefusal(w, app, table, session, http.StatusForbidden, scopeDeniedBody(err))
+		return nil, false
+	}
+	return session, true
+}
+
 // crudReadGatePasses reports whether EnforceCRUDAccess would let session list
 // table: the read mode is not off, an anonymous caller only on an anon table,
 // and the mode admits the caller (including the empty list a tenant-less
@@ -1319,6 +1369,18 @@ func crudReadGatePasses(app *App, table string, session *Session, hasUID, hasGro
 		return true
 	}
 	return mode == "group" && session != nil && !session.EffectiveHasGroup() && !session.IsAdminBypass() && (hasUID || hasGroupKey)
+}
+
+// tableOpOff reports whether a table's effective access mode for op is "off".
+// Side routes check this before requiring a session so anonymous callers on a
+// disabled table receive the unmatched-route 404 rather than 401 (security.md 14f).
+func tableOpOff(app *App, table string, op AccessOp) bool {
+	if app == nil || !safeIdent(table) || !appHasTable(app, table) {
+		return true
+	}
+	hasUID := hasColumn(app, table, "user_id")
+	hasGroupKey := app.Group != nil && app.Group.Key != "" && hasColumn(app, table, app.Group.Key)
+	return app.Access.ModeFor(table, op, hasUID, hasGroupKey) == "off"
 }
 
 // tableReadGateFor is crudReadGatePasses for a table name that has not been

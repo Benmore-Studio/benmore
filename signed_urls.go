@@ -118,11 +118,13 @@ func RegisterSignedURLRoutes(mux appRouteRegistrar, app *App) {
 	// NOT from app.Dir (predictable) or a static string. csrfKeyBytes
 	// also lazily derives this on first call, so we're idempotent
 	// regardless of route registration order.
-	h := hmac.New(sha256.New, []byte(serverSecret))
-	h.Write([]byte("signed-url-key"))
-	signedURLKeyMu.Lock()
-	signedURLKey = h.Sum(nil)
-	signedURLKeyMu.Unlock()
+	if serverSecret != "" {
+		h := hmac.New(sha256.New, []byte(serverSecret))
+		h.Write([]byte("signed-url-key"))
+		signedURLKeyMu.Lock()
+		signedURLKey = h.Sum(nil)
+		signedURLKeyMu.Unlock()
+	}
 
 	registerSignedURLRoutes(mux, app)
 }

@@ -443,8 +443,15 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 		if session == nil {
 			return
 		}
-		rows, _ := queryMetadataRows(app.DB, `SELECT id, visitor_name, visitor_email, page_url, origin_host, body, element_selector, status, created_at
+		rows, err := queryMetadataRows(app.DB, `SELECT id, visitor_name, visitor_email, page_url, origin_host, body, element_selector, status, created_at
 			FROM _benmore_feedback ORDER BY created_at DESC`)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback", err, "query failed")
+			return
+		}
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		httpJSON(w, http.StatusOK, rows)
 	})
 
@@ -455,12 +462,23 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			return
 		}
 		id := r.PathValue("id")
-		rows, _ := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback WHERE id = ?", id)
+		rows, err := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback WHERE id = ?", id)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback", err, "query failed")
+			return
+		}
 		if len(rows) == 0 {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 			return
 		}
-		comments, _ := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback_comments WHERE feedback_id = ? ORDER BY created_at", id)
+		comments, err := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback_comments WHERE feedback_id = ? ORDER BY created_at", id)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback comments", err, "query failed")
+			return
+		}
+		if comments == nil {
+			comments = []map[string]any{}
+		}
 		result := rows[0]
 		result["comments"] = comments
 		httpJSON(w, http.StatusOK, result)
@@ -484,7 +502,15 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid status"})
 			return
 		}
-		app.DB.Exec("UPDATE _benmore_feedback SET status = ? WHERE id = ?", body.Status, r.PathValue("id"))
+		res, err := app.DB.Exec("UPDATE _benmore_feedback SET status = ? WHERE id = ?", body.Status, r.PathValue("id"))
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback", err, "update failed")
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			httpJSON(w, http.StatusNotFound, map[string]any{"error": "feedback not found"})
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"status": body.Status})
 	})
 
@@ -506,8 +532,21 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "body required"})
 			return
 		}
-		app.DB.Exec("INSERT INTO _benmore_feedback_comments (feedback_id, user_id, user_email, body) VALUES (?, ?, ?, ?)",
-			r.PathValue("id"), session.UserID, session.Email, strings.TrimSpace(body.Body))
+		id := r.PathValue("id")
+		var exists int
+		if err := app.DB.QueryRow("SELECT 1 FROM _benmore_feedback WHERE id = ?", id).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				httpJSON(w, http.StatusNotFound, map[string]any{"error": "feedback not found"})
+				return
+			}
+			serverErrorJSON(w, r, app, "_feedback", err, "query failed")
+			return
+		}
+		if _, err := app.DB.Exec("INSERT INTO _benmore_feedback_comments (feedback_id, user_id, user_email, body) VALUES (?, ?, ?, ?)",
+			id, session.UserID, session.Email, strings.TrimSpace(body.Body)); err != nil {
+			serverErrorJSON(w, r, app, "_feedback comments", err, "comment failed")
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"status": "commented"})
 	})
 
@@ -617,7 +656,14 @@ func RegisterFeedbackAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusOK, []any{})
 			return
 		}
-		rows, _ := queryMetadataRows(app.DB, `SELECT id, visitor_name, visitor_email, page_url, origin_host, body, element_selector, status, created_at FROM _benmore_feedback ORDER BY created_at DESC`)
+		rows, err := queryMetadataRows(app.DB, `SELECT id, visitor_name, visitor_email, page_url, origin_host, body, element_selector, status, created_at FROM _benmore_feedback ORDER BY created_at DESC`)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback", err, "query failed")
+			return
+		}
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		httpJSON(w, http.StatusOK, rows)
 	})
 
@@ -635,12 +681,23 @@ func RegisterFeedbackAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "admin required"})
 			return
 		}
-		rows, _ := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback WHERE id = ?", r.PathValue("id"))
+		rows, err := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback WHERE id = ?", r.PathValue("id"))
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback", err, "query failed")
+			return
+		}
 		if len(rows) == 0 {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 			return
 		}
-		comments, _ := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback_comments WHERE feedback_id = ? ORDER BY created_at", r.PathValue("id"))
+		comments, err := queryMetadataRows(app.DB, "SELECT * FROM _benmore_feedback_comments WHERE feedback_id = ? ORDER BY created_at", r.PathValue("id"))
+		if err != nil {
+			serverErrorJSON(w, r, app, "_feedback comments", err, "query failed")
+			return
+		}
+		if comments == nil {
+			comments = []map[string]any{}
+		}
 		result := rows[0]
 		result["comments"] = comments
 		httpJSON(w, http.StatusOK, result)

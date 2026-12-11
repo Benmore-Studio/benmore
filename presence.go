@@ -134,13 +134,28 @@ func RegisterPresenceRoutes(mux appRouteRegistrar, app *App) {
 			}
 			BroadcastScopedDirect(app, presenceTable, "insert", presenceTenant(app, session), 0)
 		case "heartbeat":
-			_, err := app.DB.Exec(
+			res, err := app.DB.Exec(
 				`UPDATE _benmore_presence SET last_seen_at = CURRENT_TIMESTAMP WHERE slug = ? AND user_id = ?`,
 				key, session.UserID,
 			)
 			if err != nil {
 				serverErrorJSON(w, r, app, "presence", err, "db error")
 				return
+			}
+			// If the sweeper evicted this user's row while their tab slept or
+			// briefly disconnected, re-insert so active heartbeating clients
+			// never remain permanently invisible in the room.
+			if n, _ := res.RowsAffected(); n == 0 {
+				if _, err := app.DB.Exec(
+					`INSERT INTO _benmore_presence (slug, user_id, joined_at, last_seen_at)
+					 VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+					 ON CONFLICT(slug, user_id) DO UPDATE SET last_seen_at = CURRENT_TIMESTAMP`,
+					key, session.UserID,
+				); err != nil {
+					serverErrorJSON(w, r, app, "presence", err, "db error")
+					return
+				}
+				BroadcastScopedDirect(app, presenceTable, "insert", presenceTenant(app, session), 0)
 			}
 		case "leave":
 			res, err := app.DB.Exec(`DELETE FROM _benmore_presence WHERE slug = ? AND user_id = ?`, key, session.UserID)

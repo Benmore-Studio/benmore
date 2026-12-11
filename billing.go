@@ -36,8 +36,10 @@ package main
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -122,12 +124,15 @@ func registerBillingRoutes(mux appRouteRegistrar, app *App) {
 			CancelAtPeriodEnd bool    `json:"cancel_at_period_end"`
 		}
 		err := row.Scan(&sub.ID, &sub.SubscriptionID, &sub.Status, &sub.Plan, &sub.CurrentPeriodEnd, &sub.CancelAtPeriodEnd)
-		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
-			json.NewEncoder(w).Encode(map[string]any{"status": "none"})
+			if errors.Is(err, sql.ErrNoRows) {
+				httpJSON(w, http.StatusOK, map[string]any{"status": "none"})
+				return
+			}
+			serverErrorJSON(w, r, app, "billing", err, "query failed")
 			return
 		}
-		json.NewEncoder(w).Encode(sub)
+		httpJSON(w, http.StatusOK, sub)
 	})
 	mux.HandleFunc("POST /api/_billing/portal", func(w http.ResponseWriter, r *http.Request) {
 		if !isBearerAuth(r) && !validateCSRF(r) {
@@ -149,7 +154,10 @@ func registerBillingRoutes(mux appRouteRegistrar, app *App) {
 		}
 		// Look up Stripe customer id for this user.
 		var customerID string
-		app.DB.QueryRow("SELECT stripe_customer_id FROM _benmore_subscriptions WHERE user_id = ? LIMIT 1", session.UserID).Scan(&customerID)
+		if err := app.DB.QueryRow("SELECT stripe_customer_id FROM _benmore_subscriptions WHERE user_id = ? LIMIT 1", session.UserID).Scan(&customerID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverErrorJSON(w, r, app, "billing portal", err, "query failed")
+			return
+		}
 		if customerID == "" {
 			httpError(w, "no Stripe customer found for this user - complete a checkout first", http.StatusNotFound)
 			return

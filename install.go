@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode"
 
@@ -297,10 +298,11 @@ func RegisterInstallQRRoute(mux appRouteRegistrar) {
 			http.Error(w, "url param required", 400)
 			return
 		}
-		// Only accept https URLs on our own domain to prevent using this
-		// endpoint as an arbitrary QR generator.
-		if !strings.HasPrefix(target, "https://") {
-			http.Error(w, "only https URLs allowed", 400)
+		// Only accept bounded https URLs on this host (or a subdomain of it,
+		// so the platform builder modal can generate QR codes for hosted apps)
+		// to prevent using this endpoint as an arbitrary-domain QR generator.
+		if !installQRTargetAllowed(target, r.Host) {
+			http.Error(w, "only https URLs on this domain are allowed", http.StatusBadRequest)
 			return
 		}
 		png, err := qrcode.Encode(target, qrcode.Medium, 400)
@@ -312,6 +314,30 @@ func RegisterInstallQRRoute(mux appRouteRegistrar) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		w.Write(png)
 	})
+}
+
+const installQRMaxURLLen = 512
+
+// installQRTargetAllowed reports whether target is a bounded https URL on
+// reqHost or a subdomain of reqHost (no userinfo, backslashes, or control
+// characters).
+func installQRTargetAllowed(target, reqHost string) bool {
+	if target == "" || len(target) > installQRMaxURLLen || reqHost == "" {
+		return false
+	}
+	if strings.ContainsAny(target, "\\") || strings.ContainsFunc(target, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
+		return false
+	}
+	u, err := url.Parse(target)
+	if err != nil || strings.ToLower(u.Scheme) != "https" || u.User != nil || u.Opaque != "" || u.Host == "" {
+		return false
+	}
+	want := billingHostKey(reqHost)
+	got := billingHostKey(u.Host)
+	if want == "" || got == "" {
+		return false
+	}
+	return got == want || strings.HasSuffix(got, "."+want)
 }
 
 // Defensive import - if html gets unused after edits above, keep it

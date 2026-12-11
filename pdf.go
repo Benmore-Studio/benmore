@@ -175,9 +175,10 @@ func handlePDFRender(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 	}
 
-	// Role check
+	// Role check - role="public" means anyone can view/export, matching
+	// RoleMiddleware and servePage.
 	requiredRole := pageRole(page)
-	if requiredRole != "" {
+	if requiredRole != "" && requiredRole != "public" {
 		if session == nil {
 			http.Error(w, "Authentication required", http.StatusUnauthorized)
 			return

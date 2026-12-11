@@ -31,10 +31,16 @@ func EnsureUsageTable(db *sql.DB) {
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_usage_lookup ON _benmore_usage(scope, period)")
 }
 
+type usageKey struct {
+	scope  string
+	metric string
+	period string
+}
+
 // usageBuffer batches increments in memory and flushes to DB periodically.
 type usageBuffer struct {
 	mu      sync.Mutex
-	pending map[string]int64 // "scope|metric|period" → count
+	pending map[usageKey]int64
 	db      *sql.DB
 }
 
@@ -43,7 +49,7 @@ func InitMetering(app *App) {
 	EnsureUsageTable(app.DB)
 	app.mu.Lock()
 	if app.usage == nil {
-		app.usage = &usageBuffer{pending: make(map[string]int64), db: app.DB}
+		app.usage = &usageBuffer{pending: make(map[usageKey]int64), db: app.DB}
 	}
 	buffer := app.usage
 	app.mu.Unlock()
@@ -87,7 +93,7 @@ func IncrementN(app *App, scope, metric string, n int64) {
 		return
 	}
 	period := time.Now().UTC().Format("2006-01")
-	key := scope + "|" + metric + "|" + period
+	key := usageKey{scope: scope, metric: metric, period: period}
 	buffer.mu.Lock()
 	buffer.pending[key] += n
 	buffer.mu.Unlock()
@@ -96,19 +102,15 @@ func IncrementN(app *App, scope, metric string, n int64) {
 func (ub *usageBuffer) flush() {
 	ub.mu.Lock()
 	pending := ub.pending
-	ub.pending = make(map[string]int64)
+	ub.pending = make(map[usageKey]int64)
 	ub.mu.Unlock()
 
 	for key, count := range pending {
-		parts := strings.SplitN(key, "|", 3)
-		if len(parts) != 3 {
-			continue
-		}
 		_, err := ub.db.Exec(`
 			INSERT INTO _benmore_usage (scope, metric, count, period)
 			VALUES (?, ?, ?, ?)
 			ON CONFLICT(scope, metric, period) DO UPDATE SET count = count + ?`,
-			parts[0], parts[1], count, parts[2], count)
+			key.scope, key.metric, count, key.period, count)
 		if err != nil {
 			log.Printf("METERING flush error: %s", err)
 		}
@@ -122,10 +124,10 @@ func FlushUsage(app *App) {
 	}
 }
 
-// meterScope returns the scope key for a session: group ID if available, else user ID.
+// meterScope returns the scope key for a session: effective group ID if available, else user ID.
 func meterScope(session *Session) string {
-	if session.HasGroup() {
-		return fmt.Sprintf("group:%s", session.GroupID)
+	if session.EffectiveHasGroup() {
+		return fmt.Sprintf("group:%s", session.EffectiveGroupID())
 	}
 	return fmt.Sprintf("user:%d", session.UserID)
 }
@@ -210,6 +212,9 @@ func RegisterUsageAPI(mux appRouteRegistrar, app *App) {
 		if err != nil {
 			serverErrorJSON(w, r, app, "_usage", err, "query failed")
 			return
+		}
+		if rows == nil {
+			rows = []map[string]any{}
 		}
 		httpJSON(w, http.StatusOK, rows)
 	})

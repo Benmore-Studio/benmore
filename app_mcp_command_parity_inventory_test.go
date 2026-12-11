@@ -60,6 +60,7 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"Broadcast":                      {[]string{"appMCPCommandBroadcasts", "appMCPBroadcastCommitted"}, "realtime events after a confirmed commit only"},
 	"broadcastHookRefreshes":         {[]string{"canonicalHookRefreshScopes"}, "hook-written tables refresh after a confirmed commit"},
 	"EnforceCRUDAccess":              {[]string{"appMCPCommandScopes"}, "the declared write permissions must be held by the grant and the actor's current role"},
+	"enforceSingletonAccess":         {[]string{"appMCPCommandScopes"}, "the declared write permissions must be held by the grant and the actor's current role"},
 	"checkScope":                     {[]string{"appMCPCommandScopes"}, "the declared write permissions must be held by the grant and the actor's current role"},
 	"fireBeforeHooksWith":            {[]string{"fireBeforeHooksRows"}, "before-hooks run on each probed row inside the command transaction"},
 	"fireBeforeHooksRows":            {[]string{"fireBeforeHooksRows"}, "before-hooks run on each probed row inside the command transaction"},

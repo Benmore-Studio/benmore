@@ -685,8 +685,9 @@ func pagePubliclyListable(page *Page) bool {
 	if page == nil {
 		return false
 	}
+	role := pageRole(page)
 	if page.Auth == "required" || page.Type != "" || page.Require != "" ||
-		pageRole(page) != "" || page.Redirect != "" {
+		(role != "" && role != "public") || page.Redirect != "" {
 		return false
 	}
 	// A route with path parameters (/event/:id) is a pattern, not a URL:
@@ -702,10 +703,16 @@ func GenerateSitemap(app *App, baseURL string) string {
 	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
 	sb.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
 
+	routes := make([]string, 0, len(app.Pages))
 	for route, page := range app.Pages {
-		if !pagePubliclyListable(page) {
-			continue
+		if pagePubliclyListable(page) {
+			routes = append(routes, route)
 		}
+	}
+	sort.Strings(routes)
+
+	escapedBase := html.EscapeString(baseURL)
+	for _, route := range routes {
 		priority := "0.5"
 		changefreq := "weekly"
 		if route == "/" {
@@ -715,7 +722,7 @@ func GenerateSitemap(app *App, baseURL string) string {
 			priority = "0.8"
 		}
 		sb.WriteString(`<url>`)
-		sb.WriteString(fmt.Sprintf(`<loc>%s%s</loc>`, baseURL, route))
+		sb.WriteString(fmt.Sprintf(`<loc>%s%s</loc>`, escapedBase, html.EscapeString(route)))
 		sb.WriteString(fmt.Sprintf(`<changefreq>%s</changefreq>`, changefreq))
 		sb.WriteString(fmt.Sprintf(`<priority>%s</priority>`, priority))
 		sb.WriteString(`</url>`)
@@ -789,12 +796,17 @@ func GenerateLLMsTxt(app *App, baseURL string) string {
 		sb.WriteString(fmt.Sprintf("> %s\n\n", siteDesc))
 	}
 
-	// List truly public pages only - same filter as sitemap
+	// List truly public pages only - same filter as sitemap, deterministic order
 	sb.WriteString("## Pages\n\n")
+	routes := make([]string, 0, len(app.Pages))
 	for route, page := range app.Pages {
-		if !pagePubliclyListable(page) {
-			continue
+		if pagePubliclyListable(page) {
+			routes = append(routes, route)
 		}
+	}
+	sort.Strings(routes)
+	for _, route := range routes {
+		page := app.Pages[route]
 		title := page.Title
 		if title == "" {
 			title = strings.TrimPrefix(route, "/")

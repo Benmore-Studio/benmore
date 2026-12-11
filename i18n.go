@@ -248,44 +248,42 @@ func (in *I18n) T(key, lang string) string {
 	return key
 }
 
-// TranslateTemplate replaces {{t "key"}} patterns with translations.
+// TranslateTemplate replaces {{t "key"}} and {{t 'key'}} patterns with
+// translations in a single forward pass. Translated values are never re-scanned,
+// so a translation containing {{t "..."}} cannot trigger an infinite loop.
 func (in *I18n) TranslateTemplate(content, lang string) string {
-	if in == nil {
+	if in == nil || !strings.Contains(content, "{{t ") {
 		return content
 	}
-
-	// Find all {{t "key"}} patterns
-	result := content
-	for {
-		idx := strings.Index(result, `{{t "`)
-		if idx < 0 {
+	var sb strings.Builder
+	sb.Grow(len(content))
+	i := 0
+	for i < len(content) {
+		rel := strings.Index(content[i:], "{{t ")
+		if rel < 0 {
+			sb.WriteString(content[i:])
 			break
 		}
-		end := strings.Index(result[idx+5:], `"}}`)
-		if end < 0 {
+		start := i + rel
+		sb.WriteString(content[i:start])
+		qPos := start + len("{{t ")
+		if qPos >= len(content) || (content[qPos] != '"' && content[qPos] != '\'') {
+			sb.WriteString("{{t ")
+			i = qPos
+			continue
+		}
+		closeSeq := string(content[qPos]) + "}}"
+		keyStart := qPos + 1
+		endRel := strings.Index(content[keyStart:], closeSeq)
+		if endRel < 0 {
+			sb.WriteString(content[start:])
 			break
 		}
-		key := result[idx+5 : idx+5+end]
-		translation := in.T(key, lang)
-		result = result[:idx] + translation + result[idx+5+end+3:]
+		key := content[keyStart : keyStart+endRel]
+		sb.WriteString(in.T(key, lang))
+		i = keyStart + endRel + len(closeSeq)
 	}
-
-	// Also support {{t 'key'}} with single quotes
-	for {
-		idx := strings.Index(result, `{{t '`)
-		if idx < 0 {
-			break
-		}
-		end := strings.Index(result[idx+5:], `'}}`)
-		if end < 0 {
-			break
-		}
-		key := result[idx+5 : idx+5+end]
-		translation := in.T(key, lang)
-		result = result[:idx] + translation + result[idx+5+end+3:]
-	}
-
-	return result
+	return sb.String()
 }
 
 // GetLangFromRequest extracts language preference from request.

@@ -430,14 +430,16 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		}
 		delete(updates, "email")
 
-		// Filter out protected fields, sensitive columns by name, AND
-		// validate the field exists on the table. Track dropped fields
-		// so the response surfaces them - pre-2.7.31 we silently
-		// dropped any unknown column (an earlier app build: PATCH avatar_url
-		// returned 200 OK with no indication the field had been
-		// dropped because `_benmore_users` didn't have an avatar_url
-		// column). Agents writing UI now see exactly which fields the
-		// schema doesn't accept and can add them to schema.prisma.
+		// Filter out protected fields, sensitive columns by name, non-editable
+		// columns (which passed profileFieldsRefused only because they echoed
+		// the stored value for round-trip convenience - never write them back,
+		// preventing NULL->"" corruption and TOCTOU overwrites), AND validate
+		// the field exists on the table. Track dropped fields so the response
+		// surfaces them - pre-2.7.31 we silently dropped any unknown column.
+		editable := make(map[string]bool)
+		for _, f := range profileEditableFieldList(app) {
+			editable[f] = true
+		}
 		var setClauses []string
 		var values []any
 		var droppedProtected []string
@@ -454,6 +456,9 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 			}
 			if !validCols[field] {
 				droppedUnknown = append(droppedUnknown, field)
+				continue
+			}
+			if !editable[field] {
 				continue
 			}
 			setClauses = append(setClauses, field+" = ?")

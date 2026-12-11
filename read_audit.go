@@ -475,6 +475,9 @@ func RegisterReadAuditAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 			return
 		}
+		if !requireAccountManagement(w, session) {
+			return
+		}
 
 		limit := readAuditDefaultLimit
 		if raw := r.URL.Query().Get("limit"); raw != "" {

@@ -55,8 +55,12 @@ func requireAPIAuthForOp(w http.ResponseWriter, r *http.Request, app *App, table
 	if app.Access != nil {
 		hasUID := hasColumn(app, table, "user_id")
 		hasGroupKey := app.Group != nil && app.Group.Key != "" && hasColumn(app, table, app.Group.Key)
-		if app.Access.AllowsAnon(app.Access.ModeFor(table, op, hasUID, hasGroupKey)) {
-			return false // declarative access: anon - let the request through
+		mode := app.Access.ModeFor(table, op, hasUID, hasGroupKey)
+		if mode == "off" || app.Access.AllowsAnon(mode) {
+			// `off` disables the route itself; let EnforceCRUDAccess /
+			// enforceSingletonAccess return the unmatched-route 404 instead of
+			// answering 401 and leaking that the disabled table exists.
+			return false
 		}
 	}
 	session := getSession(app, r)

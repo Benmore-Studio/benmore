@@ -126,7 +126,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			CreatedAt   any    `json:"created_at,omitempty"`
 		}
 
-		var fields []fieldInfo
+		fields := make([]fieldInfo, 0, len(liveCols))
 		for _, col := range liveCols {
 			f := fieldInfo{
 				Name: col.Name,
@@ -352,14 +352,54 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// Execute ALTER TABLE DROP COLUMN
-		if err := DropColumn(app.DB, table, name); err != nil {
+		// Drop the column, rebuild active versioning triggers (which reference
+		// OLD.<col> and would otherwise cause ALTER TABLE DROP COLUMN to fail),
+		// and remove the tracking row atomically in one transaction.
+		key := cryptoKeyForQuerier(app.DB)
+		tx, err := app.DB.Begin()
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to begin schema change")
+			return
+		}
+		defer tx.Rollback()
+		historyExists, err := versionHistoryExists(tx, table+"_history")
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to validate history")
+			return
+		}
+		var activeHistory int
+		if historyExists {
+			if err := tx.QueryRow(`SELECT count(*) FROM main.sqlite_schema WHERE type='trigger' AND tbl_name=? COLLATE NOCASE AND (name=? COLLATE NOCASE OR name=? COLLATE NOCASE)`, table, "_benmore_ver_"+table+"_update", "_benmore_ver_"+table+"_delete").Scan(&activeHistory); err != nil {
+				serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read history policy")
+				return
+			}
+		}
+		if activeHistory > 0 {
+			for _, trig := range []string{"_benmore_ver_" + table + "_update", "_benmore_ver_" + table + "_delete"} {
+				if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + quoteIdent(trig)); err != nil {
+					serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to prepare history triggers")
+					return
+				}
+			}
+		}
+		if _, err := tx.Exec(fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", quoteIdent(table), quoteIdent(name))); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to remove column")
 			return
 		}
-
-		// Remove from tracking table
-		app.DB.Exec("DELETE FROM _benmore_custom_fields WHERE table_name = ? AND column_name = ?", table, name)
+		if activeHistory > 0 {
+			if err := installVersioningForTableTx(tx, table, app.Encrypted, app.computedConfig(), key); err != nil {
+				serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to update history")
+				return
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM _benmore_custom_fields WHERE table_name = ? AND column_name = ?", table, name); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to remove custom field metadata")
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to commit custom field removal")
+			return
+		}
 
 		// Audit log
 		LogAudit(app, "remove_field", table, name, session, map[string]any{

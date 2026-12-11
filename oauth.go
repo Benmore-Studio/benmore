@@ -358,7 +358,11 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		serverErrorStatus(w, r, app, http.StatusInternalServerError, "oauth "+name, fmt.Errorf("OAuth blocked: provider %s TokenURL is private/internal", provider.Name), "OAuth provider misconfigured")
 		return
 	}
-	req, _ := http.NewRequest("POST", provider.TokenURL, strings.NewReader(tokenData.Encode()))
+	req, err := http.NewRequest("POST", provider.TokenURL, strings.NewReader(tokenData.Encode()))
+	if err != nil {
+		serverErrorStatus(w, r, app, http.StatusInternalServerError, "oauth "+name, fmt.Errorf("OAuth invalid TokenURL for %s: %w", provider.Name, err), "OAuth provider misconfigured")
+		return
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
@@ -370,7 +374,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var tokenResp map[string]any
 	json.Unmarshal(body, &tokenResp)
 
@@ -410,7 +414,11 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		serverErrorStatus(w, r, app, http.StatusInternalServerError, "oauth "+name, fmt.Errorf("OAuth blocked: provider %s UserInfoURL is private/internal", provider.Name), "OAuth provider misconfigured")
 		return
 	}
-	req, _ = http.NewRequest("GET", provider.UserInfoURL, nil)
+	req, err = http.NewRequest("GET", provider.UserInfoURL, nil)
+	if err != nil {
+		serverErrorStatus(w, r, app, http.StatusInternalServerError, "oauth "+name, fmt.Errorf("OAuth invalid UserInfoURL for %s: %w", provider.Name, err), "OAuth provider misconfigured")
+		return
+	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
@@ -421,7 +429,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	}
 	defer resp.Body.Close()
 
-	body, _ = io.ReadAll(resp.Body)
+	body, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var userInfo map[string]any
 	json.Unmarshal(body, &userInfo)
 
@@ -550,6 +558,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		serverError(w, r, app, "oauth", errors.New("the sign-in session could not be created"), "authentication failed")
 		return
 	}
+	AttachSessionContext(app.DB, sessionID, r)
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
 	// CLI auth flow (platform only): mint a hosted-platform CLI api_token and
@@ -739,7 +748,10 @@ func fetchOAuthEmail(accessToken, endpoint string, primaryOnly bool) string {
 	if isPrivateURL(endpoint) {
 		return ""
 	}
-	req, _ := http.NewRequest("GET", endpoint, nil)
+	req, err := http.NewRequest("GET", endpoint, nil)
+	if err != nil {
+		return ""
+	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 

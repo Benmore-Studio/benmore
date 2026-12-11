@@ -421,10 +421,14 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 		if app.Roles != nil {
 			for _, name := range app.Roles.KnownRoles() {
 				def := app.Roles.Roles[name]
+				inherits := def.Inherits
+				if inherits == nil {
+					inherits = []string{}
+				}
 				out = append(out, map[string]any{
 					"name":             name,
 					"scopes":           def.Scopes,
-					"inherits":         def.Inherits,
+					"inherits":         inherits,
 					"effective_scopes": app.Roles.ResolveRoleScopes(name),
 				})
 			}

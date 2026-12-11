@@ -105,14 +105,9 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 		validTables[t] = true
 	}
 	for i, op := range operations {
-		// An unknown table answers the unmatched-route 404, as a refused
-		// table does (EnforceCRUDAccess, security.md 14f). It used to get
-		// 400 "unknown table 'x'" while a forbidden one got the 404, which
-		// told a caller which names were real tables.
-		if !validTables[op.Table] {
-			writeUnmatchedAPINotFound(w)
-			return
-		}
+		// Validate pure request syntax before checking whether op.Table exists,
+		// so a malformed action or ref_op answers 400 identically for unknown
+		// and forbidden tables instead of leaking table existence (security.md 14f).
 		if op.Action != "insert" && op.Action != "update" && op.Action != "delete" {
 			httpJSON(w, http.StatusBadRequest, map[string]any{
 				"error": fmt.Sprintf("operation %d: invalid action '%s' (must be insert, update, or delete)", i, op.Action),
@@ -123,6 +118,14 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 			httpJSON(w, http.StatusBadRequest, map[string]any{
 				"error": fmt.Sprintf("operation %d: ref_op must reference a prior operation (0-%d)", i, i-1),
 			})
+			return
+		}
+		// An unknown table answers the unmatched-route 404, as a refused
+		// table does (EnforceCRUDAccess, security.md 14f). It used to get
+		// 400 "unknown table 'x'" while a forbidden one got the 404, which
+		// told a caller which names were real tables.
+		if !validTables[op.Table] {
+			writeUnmatchedAPINotFound(w)
 			return
 		}
 		// Scope check per operation

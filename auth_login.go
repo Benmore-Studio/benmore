@@ -98,11 +98,37 @@ func handleSwitchGroup(w http.ResponseWriter, r *http.Request, app *App) {
 		httpJSON(w, http.StatusOK, map[string]any{"status": "switched", "group_id": newGroupID})
 		return
 	}
-	referer := r.Header.Get("Referer")
-	if referer == "" {
-		referer = "/"
+	http.Redirect(w, r, safeSameOriginReferer(r), http.StatusSeeOther)
+}
+
+// safeSameOriginReferer extracts a safe same-origin redirect path from the
+// request's Referer header, falling back to "/" for empty, off-origin,
+// protocol-relative, or malformed values so POST /api/_switch_group cannot be
+// used as an open redirect.
+func safeSameOriginReferer(r *http.Request) string {
+	ref := strings.TrimSpace(r.Header.Get("Referer"))
+	if ref == "" {
+		return "/"
 	}
-	http.Redirect(w, r, referer, http.StatusSeeOther)
+	if isSafeNext(ref) {
+		return ref
+	}
+	u, err := url.Parse(ref)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" || r.Host == "" {
+		return "/"
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "/"
+	}
+	if billingHostKey(u.Host) != billingHostKey(r.Host) {
+		return "/"
+	}
+	target := u.RequestURI()
+	if !isSafeNext(target) {
+		return "/"
+	}
+	return target
 }
 
 // authIdentifier returns the configured login field: "email" (default), "username", or "phone".

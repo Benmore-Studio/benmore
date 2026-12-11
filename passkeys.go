@@ -544,7 +544,8 @@ func passkeyList(app *App) http.HandlerFunc {
 		}
 		rows, err := queryMetadataRows(app.DB, `SELECT id, name, created_at, last_used_at FROM _benmore_passkeys WHERE user_id = ? ORDER BY id`, sess.UserID)
 		if err != nil {
-			rows = []map[string]any{}
+			passkeyServerError(w, r, app, err, "could not load passkeys")
+			return
 		}
 		httpJSON(w, http.StatusOK, map[string]any{"passkeys": rows})
 	}
