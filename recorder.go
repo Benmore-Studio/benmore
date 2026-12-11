@@ -438,7 +438,7 @@ func RegisterRecordingRoutes(mux appRouteRegistrar, app *App) {
 		store.mu.RLock()
 		defer store.mu.RUnlock()
 
-		var sessions []*RecordingSession
+		sessions := make([]*RecordingSession, 0, len(store.sessions))
 		for _, s := range store.sessions {
 			sessions = append(sessions, s)
 		}
@@ -454,8 +454,8 @@ func RegisterRecordingRoutes(mux appRouteRegistrar, app *App) {
 		id := r.URL.Path[len("/_internal/recording/"):]
 		store := app.recordingStore()
 		store.mu.RLock()
+		defer store.mu.RUnlock()
 		session, ok := store.sessions[id]
-		store.mu.RUnlock()
 		if !ok {
 			w.WriteHeader(404)
 			return

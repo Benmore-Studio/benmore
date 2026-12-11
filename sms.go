@@ -253,7 +253,8 @@ func sendSMSTwilio(appDir, to, body, from string) error {
 		return fmt.Errorf("SMS_ACCOUNT_SID and SMS_AUTH_TOKEN required for Twilio")
 	}
 
-	apiURL := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", sid)
+	sid = strings.TrimSpace(sid)
+	apiURL := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", url.PathEscape(sid))
 	data := url.Values{}
 	data.Set("To", to)
 	data.Set("Body", body)
@@ -261,7 +262,10 @@ func sendSMSTwilio(appDir, to, body, from string) error {
 		data.Set("From", from)
 	}
 
-	req, _ := http.NewRequest("POST", apiURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequest("POST", apiURL, strings.NewReader(data.Encode()))
+	if err != nil {
+		return fmt.Errorf("invalid twilio request: %w", err)
+	}
 	req.SetBasicAuth(sid, token)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 

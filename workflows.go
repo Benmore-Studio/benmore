@@ -85,26 +85,28 @@ func registerWorkflows(mux appRouteRegistrar, app *App) {
 
 // handleTransition executes a state machine transition.
 func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Workflow) {
-	// 1. Require auth
+	// 1. A transition is an update of the state column, so it obeys the
+	// table's declarative update mode (admin/off/role:…) exactly like
+	// PATCH does; checked first so `all: off` and unreadable tables answer
+	// the unmatched-route 404 before any 401 or 403 scope refusal naming
+	// the table (security.md 14f).
+	if !EnforceCRUDAccess(w, r, app, wf.Table, OpUpdate, 0) {
+		return
+	}
+
+	// 2. Require auth (even on update: anon tables, transitions need a session).
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 		return
 	}
 
-	// 2. The table-level gates, decided by the predicate the available-moves
+	// 3. The table-level gates, decided by the predicate the available-moves
 	// list answers from (workflowTransitionDenialFor), so the list never
 	// offers a move this route refuses.
 	denial := workflowTransitionDenialFor(app, wf, session)
 	if denial == transitionScopeDenied {
 		httpJSON(w, http.StatusForbidden, scopeDeniedBody(checkScope(session, wf.Table, "write")))
-		return
-	}
-	// A transition is an update of the state column, so it obeys the
-	// table's declarative update mode (admin/off/role:…) exactly like
-	// PATCH does; row scope alone let any user move rows on tables whose
-	// implicit mode is admin. EnforceCRUDAccess writes that rule's answer.
-	if !EnforceCRUDAccess(w, r, app, wf.Table, OpUpdate, 0) {
 		return
 	}
 	if denial == transitionAccessDenied {
@@ -158,7 +160,11 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 	readSQL, readArgs := workflowRowQuery(app, wf, session, id, "edit")
 
 	rows, err := queryNativeRowsWith(app.DB, app, wf.Table, readSQL, readArgs...)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		serverErrorJSON(w, r, app, wf.Table+" transition", err, "transition query failed")
+		return
+	}
+	if len(rows) == 0 {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}
@@ -182,10 +188,11 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 	transition, validTarget := targets[body.To]
 	if !validTarget {
 		// Build list of valid targets for the error response
-		var valid []string
+		valid := make([]string, 0, len(targets))
 		for to := range targets {
 			valid = append(valid, to)
 		}
+		slices.Sort(valid)
 		httpJSON(w, http.StatusConflict, map[string]any{
 			"error": "invalid transition",
 			"from":  currentState,
@@ -241,7 +248,11 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 	}
 	defer tx.Rollback()
 	freshRows, err := queryNativeRowsWith(tx, app, wf.Table, readSQL, readArgs...)
-	if err != nil || len(freshRows) != 1 {
+	if err != nil {
+		serverErrorJSON(w, r, app, wf.Table+" transition", err, "transition read failed")
+		return
+	}
+	if len(freshRows) != 1 {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}
@@ -326,6 +337,12 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 
 // handleAvailableTransitions returns valid next states for the current user.
 func handleAvailableTransitions(w http.ResponseWriter, r *http.Request, app *App, wf *Workflow) {
+	// Enforce the table's read gate before auth/scope checks so `all: off`
+	// and unreadable tables answer the unmatched-route 404 rather than 401
+	// or 403 insufficient_scope naming the table (security.md 14f).
+	if !EnforceCRUDAccess(w, r, app, wf.Table, OpRead, 0) {
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -335,10 +352,6 @@ func handleAvailableTransitions(w http.ResponseWriter, r *http.Request, app *App
 	// on the table, as a GET /api/<table>/{id} would.
 	if err := checkScope(session, wf.Table, "read"); err != nil {
 		httpJSON(w, http.StatusForbidden, scopeDeniedBody(err))
-		return
-	}
-
-	if !EnforceCRUDAccess(w, r, app, wf.Table, OpRead, 0) {
 		return
 	}
 
@@ -356,7 +369,11 @@ func handleAvailableTransitions(w http.ResponseWriter, r *http.Request, app *App
 	readSQL, readArgs := workflowRowQuery(app, wf, session, id, "view")
 
 	rows, err := queryNativeRowsWith(app.DB, app, wf.Table, readSQL, readArgs...)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		serverErrorJSON(w, r, app, wf.Table+" transitions", err, "transition query failed")
+		return
+	}
+	if len(rows) == 0 {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}

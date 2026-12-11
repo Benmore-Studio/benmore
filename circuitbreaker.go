@@ -155,9 +155,10 @@ func (b *circuitBreaker) pruneLocked(now time.Time) {
 		}
 	}
 	for len(b.circuits) >= cbMaxCircuits {
-		oldest, at := "", now
+		var oldest string
+		var at time.Time
 		for host, c := range b.circuits {
-			if c.lastFailure.Before(at) {
+			if oldest == "" || c.lastFailure.Before(at) {
 				oldest, at = host, c.lastFailure
 			}
 		}

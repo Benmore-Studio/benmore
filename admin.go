@@ -34,7 +34,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			session := getSession(app, r)
 			if session == nil {
-				http.Redirect(w, r, app.Paths.Login+"?redirect="+r.URL.Path, http.StatusSeeOther)
+				http.Redirect(w, r, app.Paths.Login+"?redirect="+url.QueryEscape(r.URL.Path), http.StatusSeeOther)
 				return
 			}
 			// The canonical gate for admin-only management surfaces: an admin
@@ -132,7 +132,9 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		// Execute steps
 		if targetFlow.Transaction {
 			tx, err := app.DB.Begin()
-			if err == nil {
+			if err != nil {
+				ctx.Error = err
+			} else {
 				ctx.Tx = tx
 				// See flows.go: a panic in executeSteps would otherwise leak this
 				// write-tx (recoverMiddleware swallows it), holding the WAL write
@@ -227,6 +229,8 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			id := strings.TrimPrefix(action, "update/")
 			r.URL.Path = fmt.Sprintf("/api/%s/%s", table, id)
 			handleUpdate(w, r, app, table)
+		default:
+			httpError(w, "Unknown action", http.StatusNotFound)
 		}
 	}))
 
@@ -242,10 +246,13 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		if adminRefuseTableWrite(w, r, app, adminUsersTable) {
 			return
 		}
-		userID := r.FormValue("user_id")
+		userID := strings.TrimSpace(r.FormValue("user_id"))
 		role := r.FormValue("role")
-		var uid int64
-		fmt.Sscanf(userID, "%d", &uid)
+		uid, err := strconv.ParseInt(userID, 10, 64)
+		if err != nil || uid <= 0 {
+			httpError(w, "Invalid user_id", http.StatusBadRequest)
+			return
+		}
 		session := getSession(app, r)
 		newRole := strings.TrimSpace(strings.ToLower(role))
 		// The primary role is GLOBAL, so it follows the grant API's rule:
@@ -266,7 +273,14 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		}
 		defer tx.Rollback()
 		var stored sql.NullString
-		tx.QueryRow("SELECT role FROM _benmore_users WHERE id = ?", uid).Scan(&stored)
+		if err := tx.QueryRow("SELECT role FROM _benmore_users WHERE id = ?", uid).Scan(&stored); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				httpError(w, "User not found", http.StatusNotFound)
+				return
+			}
+			serverError(w, r, app, "set role", err, "Role change failed")
+			return
+		}
 		oldRole := stored.String
 		if oldRole == "" {
 			oldRole = "user"

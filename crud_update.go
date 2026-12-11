@@ -375,17 +375,15 @@ func tableHasUniqueUserID(db *sql.DB, table string) bool {
 // Requires the table to have a UNIQUE(user_id) constraint - otherwise the
 // route is meaningless and we return a helpful 400 telling the developer how
 // to enable it.
-// handleSingletonUpdate has no EnforceCRUDAccess call of its own ON
-// PURPOSE: it dispatches to handleUpdate (existing row) or handleCreate
-// (first write), and each runs the gate for its actual op (OpUpdate vs
-// OpWrite). Gating OpUpdate here would wrongly reject the create branch
-// on tables whose update mode is stricter than write. The only ungated
-// work before dispatch is a row-existence lookup whose result is never
-// returned to the caller.
+// handleSingletonUpdate runs enforceSingletonAccess before any schema or
+// row-existence probe (admitting callers allowed either OpWrite or OpUpdate so
+// tables whose update mode is stricter than write still reach handleCreate,
+// while hiding `off` / forbidden tables behind the unmatched-route 404), then
+// dispatches to handleUpdate (existing row) or handleCreate (first write) so
+// each runs the full gate for its actual op (OpUpdate vs OpWrite).
 func handleSingletonUpdate(w http.ResponseWriter, r *http.Request, app *App, table string) {
-	session := getSession(app, r)
-	if session == nil {
-		httpError(w, "authentication required", http.StatusUnauthorized)
+	session, ok := enforceSingletonAccess(w, r, app, table)
+	if !ok {
 		return
 	}
 

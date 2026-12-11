@@ -389,7 +389,7 @@ func RegisterAggregateRoutes(mux appRouteRegistrar, app *App) {
 		}
 
 		configs := app.aggregateConfig()
-		var refreshed []string
+		refreshed := []string{}
 		failed := []string{}
 		for _, c := range configs {
 			if err := refreshAggregateTracked(app, c); err != nil {

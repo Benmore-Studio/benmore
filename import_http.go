@@ -677,6 +677,9 @@ func handleImportStatus(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	chunks, _ := receivedChunks(app, sess.ID)
+	if chunks == nil {
+		chunks = []int{}
+	}
 	rows := sess.RowsLoaded
 	// A running load reports from memory: its transaction has not
 	// committed, so the persisted row count is still zero.

@@ -337,7 +337,9 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 
 		// Look up target user
 		var email, role string
-		err := app.DB.QueryRow("SELECT COALESCE(email, ''), COALESCE(role, 'user') FROM _benmore_users WHERE id = ?", body.UserID).Scan(&email, &role)
+		var deactivatedAt sql.NullString
+		var passwordChangeRequired int
+		err := app.DB.QueryRow("SELECT COALESCE(email, ''), COALESCE(role, 'user'), deactivated_at, COALESCE(password_change_required, 0) FROM _benmore_users WHERE id = ?", body.UserID).Scan(&email, &role, &deactivatedAt, &passwordChangeRequired)
 		if err != nil {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "user not found"})
 			return
@@ -349,6 +351,18 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 		// applies.
 		if role == "admin" || UserHasGlobalAdminGrant(app.DB, body.UserID) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "administrators cannot be impersonated"})
+			return
+		}
+		// Deactivated accounts and accounts held at a mandatory password change
+		// never resolve in GetSessionFromDB; minting an impersonation session
+		// for them would hand out a dead credential and overwrite the admin's
+		// browser cookie with an unusable session.
+		if accountDeactivated(deactivatedAt) {
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": "deactivated accounts cannot be impersonated"})
+			return
+		}
+		if passwordChangeRequired != 0 {
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": "accounts awaiting a password change cannot be impersonated"})
 			return
 		}
 

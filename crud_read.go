@@ -422,6 +422,12 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 		cols, _ := crudTableColumns(r, app, table)
 		colAllowlist := listColumnAllowlist(app, table, cols)
+		if !colAllowlist["id"] {
+			httpJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "cursor pagination requires an id column on this table; use offset pagination (?page=...) instead",
+			})
+			return
+		}
 		// A cursor page is always ordered by id, so any sort parameter is
 		// unapplied.
 		setIgnoredListParamsHeader(w, r, colAllowlist, append(listSortParamsPresent(r), ignoredIncludeEntries(app, table, include)...)...)
@@ -437,7 +443,7 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 			limit = listPageMax
 			w.Header().Set(listLimitCappedHeader, strconv.Itoa(listPageMax))
 		}
-		if strings.Contains(cursorSQL, " WHERE ") {
+		if sqlHasWhereKeyword(cursorSQL) {
 			cursorSQL += " AND id > ?"
 		} else {
 			cursorSQL += " WHERE id > ?"

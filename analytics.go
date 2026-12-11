@@ -478,7 +478,7 @@ func registerAnalyticsRoutes(mux appRouteRegistrar, app *App) {
 		}
 		defer rows.Close()
 
-		var funnels []map[string]any
+		funnels := make([]map[string]any, 0)
 		for rows.Next() {
 			var id int64
 			var name, stepsJSON string
@@ -509,8 +509,20 @@ func registerAnalyticsRoutes(mux appRouteRegistrar, app *App) {
 		if !requireCSRF(w, r) {
 			return
 		}
-		id := r.URL.Query().Get("id")
-		app.DB.Exec("DELETE FROM _benmore_funnels WHERE id = ?", id)
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if id == "" {
+			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "id is required"})
+			return
+		}
+		res, err := app.DB.Exec("DELETE FROM _benmore_funnels WHERE id = ?", id)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_analytics funnel", err, "delete failed")
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			httpJSON(w, http.StatusNotFound, map[string]any{"error": "funnel not found"})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	})

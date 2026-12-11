@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1648,7 +1649,8 @@ func expandTransitionTags(content string, app *App, ctx *RenderContext) string {
 			}
 		}
 		if wf == nil {
-			return fmt.Sprintf(`<!-- transitions: no workflow for table %s -->`, table)
+			safeTable := html.EscapeString(strings.ReplaceAll(table, "--", ""))
+			return fmt.Sprintf(`<!-- transitions: no workflow for table %s -->`, safeTable)
 		}
 
 		// Fetch the current state through the same gates as
@@ -1683,12 +1685,19 @@ func expandTransitionTags(content string, app *App, ctx *RenderContext) string {
 
 		var sb strings.Builder
 		sb.WriteString(`<div class="flex flex-wrap gap-2" data-transitions>`)
+		escapedTable := url.PathEscape(table)
+		escapedID := url.PathEscape(id)
 		for _, move := range availableWorkflowMoves(app, wf, session, row[0]) {
 			to := move.To
 			label := strings.Title(strings.ReplaceAll(to, "_", " "))
+			valsJSON, _ := json.Marshal(map[string]string{"to": to})
+			// Single-quoted attribute: json.Marshal already escapes <, >, &, ", \
+			// and replacing ' with \u0027 keeps valid JSON that cannot break out of '...'.
+			escapedVals := strings.ReplaceAll(string(valsJSON), "'", `\u0027`)
+			escapedLabel := html.EscapeString(label)
 			// Use HTMX to POST the transition
-			sb.WriteString(fmt.Sprintf(`<button hx-post="/api/%s/%s/transition" hx-vals='{"to":"%s"}' hx-swap="outerHTML" hx-target="closest [data-transitions]" hx-confirm="Transition to %s?" class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-md border border-border bg-secondary text-secondary-foreground hover:bg-accent transition-colors">%s</button>`,
-				table, id, to, label, label))
+			sb.WriteString(fmt.Sprintf(`<button hx-post="/api/%s/%s/transition" hx-vals='%s' hx-swap="outerHTML" hx-target="closest [data-transitions]" hx-confirm="Transition to %s?" class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-md border border-border bg-secondary text-secondary-foreground hover:bg-accent transition-colors">%s</button>`,
+				escapedTable, escapedID, escapedVals, escapedLabel, escapedLabel))
 		}
 		sb.WriteString(`</div>`)
 		return sb.String()

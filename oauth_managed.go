@@ -376,6 +376,7 @@ func registerManagedOAuthRoutes(mux appRouteRegistrar, app *App, byoConfigured m
 			serverError(w, r, app, "managed oauth", errors.New("the sign-in session could not be created"), "authentication failed")
 			return
 		}
+		AttachSessionContext(app.DB, sessionID, r)
 		http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
 		redirectTo := "/"

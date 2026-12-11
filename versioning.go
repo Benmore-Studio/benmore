@@ -138,6 +138,10 @@ func RegisterVersioningAPI(mux appRouteRegistrar, app *App, config *VersionedCon
 }
 
 func handleListVersions(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -188,6 +192,10 @@ func handleListVersions(w http.ResponseWriter, r *http.Request, app *App, table 
 }
 
 func handleGetVersion(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -228,7 +236,11 @@ func handleGetVersion(w http.ResponseWriter, r *http.Request, app *App, table st
 		fmt.Sprintf("SELECT %s FROM %s WHERE id = ? AND _version = ?%s", strings.Join(colNames, ", "), historyFrom(table), scope),
 		append([]any{id, version}, scopeArgs...)...,
 	)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		serverErrorJSON(w, r, app, table+" versions", err, "version query failed")
+		return
+	}
+	if len(rows) == 0 {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "version not found"})
 		return
 	}
@@ -254,9 +266,22 @@ func handleGetVersion(w http.ResponseWriter, r *http.Request, app *App, table st
 }
 
 func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) || tableOpOff(app, table, OpUpdate) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
+		return
+	}
+
+	// A table the caller may not read answers the unmatched-route 404 before
+	// any CSRF, scope or row message (security.md 14f); revert used to answer
+	// {"error":"not found"} or a 403 naming the table without the table gate,
+	// so it told real tables from names that match nothing.
+	if !tableReadGateFor(app, table, session) {
+		writeUnmatchedAPINotFound(w)
 		return
 	}
 
@@ -266,15 +291,6 @@ func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string
 	}
 
 	id := r.PathValue("id")
-
-	// A table the caller may not read answers the unmatched-route 404 before
-	// any scope or row message (security.md 14f); revert used to answer
-	// {"error":"not found"} or a 403 naming the table without the table gate,
-	// so it told real tables from names that match nothing.
-	if !tableReadGateFor(app, table, session) {
-		writeUnmatchedAPINotFound(w)
-		return
-	}
 
 	if err := checkScope(session, table, "write"); err != nil {
 		httpJSON(w, http.StatusForbidden, scopeDeniedBody(err))
@@ -310,7 +326,11 @@ func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string
 		fmt.Sprintf("SELECT %s FROM %s WHERE id = ? AND _version = ?%s", selectCols, historyFrom(table), scope),
 		append([]any{id, version}, scopeArgs...)...,
 	)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		serverErrorJSON(w, r, app, table+" revert", err, "version query failed")
+		return
+	}
+	if len(rows) == 0 {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "version not found"})
 		return
 	}
@@ -353,6 +373,12 @@ func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string
 		map[string]any{"_reverted_to_version": version}, nil)
 	appendHXTrigger(w, "benmore:changed")
 
+	if skippedOwned == nil {
+		skippedOwned = []string{}
+	}
+	if kept == nil {
+		kept = []revertKept{}
+	}
 	httpJSON(w, http.StatusOK, map[string]any{
 		"status":              "reverted",
 		"id":                  id,

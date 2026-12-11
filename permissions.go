@@ -5,6 +5,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -185,6 +186,10 @@ func registerPermissionTables(mux appRouteRegistrar, app *App, tables []string) 
 // unmatched-route 404 (security.md 14f), not a 403 that confirmed the table
 // exists; a caller who may read it keeps the 403 naming what was refused.
 func handleShare(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -197,7 +202,7 @@ func handleShare(w http.ResponseWriter, r *http.Request, app *App, table string)
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
 		return
 	}
 
@@ -215,6 +220,21 @@ func handleShare(w http.ResponseWriter, r *http.Request, app *App, table string)
 
 	if !canShareResource(app, table, id, session) {
 		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "only the owner or an admin can share this resource"})
+		return
+	}
+	// Admins bypass canAccessRowScoped in canShareResource, so verify the target
+	// row actually exists and is not soft-deleted before minting a grant.
+	existsSQL := "SELECT 1 FROM " + quoteIdent(table) + " WHERE id = ?"
+	if hasColumn(app, table, "deleted_at") {
+		existsSQL += " AND deleted_at IS NULL"
+	}
+	var rowExists int
+	if err := app.DB.QueryRowContext(r.Context(), existsSQL, id).Scan(&rowExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpJSON(w, http.StatusNotFound, map[string]any{"error": "record not found"})
+			return
+		}
+		serverErrorJSON(w, r, app, table+" permissions", err, "share failed")
 		return
 	}
 
@@ -312,6 +332,10 @@ func resolveShareRecipient(db *sql.DB, email string) (recipient string, ambiguou
 }
 
 func handleListPermissions(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -342,6 +366,9 @@ func handleListPermissions(w http.ResponseWriter, r *http.Request, app *App, tab
 		serverErrorJSON(w, r, app, table+" permissions", err, "query failed")
 		return
 	}
+	if rows == nil {
+		rows = []map[string]any{}
+	}
 
 	out := map[string]any{
 		"resource_type": table,
@@ -360,6 +387,10 @@ func handleListPermissions(w http.ResponseWriter, r *http.Request, app *App, tab
 }
 
 func handleRevokePermission(w http.ResponseWriter, r *http.Request, app *App, table string) {
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -371,7 +402,7 @@ func handleRevokePermission(w http.ResponseWriter, r *http.Request, app *App, ta
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
 		return
 	}
 

@@ -417,7 +417,15 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 				return
 			}
 		}
-		app.DB.Exec("DELETE FROM _benmore_saved_views WHERE id = ? AND user_id = ?", r.PathValue("id"), session.UserID)
+		res, err := app.DB.Exec("DELETE FROM _benmore_saved_views WHERE id = ? AND user_id = ?", r.PathValue("id"), session.UserID)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_query saved views", err, "delete failed")
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			httpJSON(w, http.StatusNotFound, map[string]any{"error": "saved view not found"})
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
 	})
 }

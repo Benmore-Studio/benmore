@@ -224,6 +224,9 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 			return
 		}
+		if !requireAccountManagement(w, session) {
+			return
+		}
 
 		var rows []map[string]any
 		var err error
@@ -262,6 +265,9 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			row["secret"] = webhookSecretHint(secret)
 		}
 
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"webhooks": rows})
 	})
 
@@ -270,6 +276,9 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 		session := getSession(app, r)
 		if session == nil {
 			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
+			return
+		}
+		if !requireAccountManagement(w, session) {
 			return
 		}
 

@@ -96,15 +96,28 @@ func handleLockAcquire(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 
-	// CSRF check (skip for Bearer auth)
-	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
 		return
 	}
 
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
+		return
+	}
+
+	// Table read gate before CSRF and scope checks so an unreadable table
+	// answers the unmatched-route 404 rather than confirming table existence
+	// with 403 invalid CSRF token or 403 insufficient_scope (security.md 14f).
+	if !tableReadGateFor(app, table, session) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
+
+	// CSRF check (skip for Bearer auth)
+	if !isBearerAuth(r) && !validateCSRF(r) {
+		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
 		return
 	}
 
@@ -227,15 +240,27 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 
-	// CSRF check (skip for Bearer auth)
-	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
 		return
 	}
 
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
+		return
+	}
+
+	// Table read gate before CSRF so an unreadable table answers the
+	// unmatched-route 404 rather than 403 invalid CSRF token (security.md 14f).
+	if !tableReadGateFor(app, table, session) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
+
+	// CSRF check (skip for Bearer auth)
+	if !isBearerAuth(r) && !validateCSRF(r) {
+		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
 		return
 	}
 
@@ -246,16 +271,26 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 	if !lockRowReadable(w, app, table, id, session) {
 		return
 	}
+	// Releasing a lock mutates edit state for this table, so a read-only
+	// scoped credential cannot unlock a record even if the same user holds it.
+	if err := checkScope(session, table, "write"); err != nil {
+		httpJSON(w, http.StatusForbidden, scopeDeniedBody(err))
+		return
+	}
 
-	// Check if lock exists
+	// Check if an active (non-expired) lock exists
 	var lockUserID int64
 	err := app.DB.QueryRow(
-		`SELECT user_id FROM _benmore_locks WHERE table_name = ? AND row_id = ?`,
+		`SELECT user_id FROM _benmore_locks WHERE table_name = ? AND row_id = ? AND datetime(expires_at) >= datetime('now')`,
 		table, id,
 	).Scan(&lockUserID)
 
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "no active lock on this record"})
+		return
+	}
+	if err != nil {
+		serverErrorJSON(w, r, app, table+" lock", err, "failed to read lock")
 		return
 	}
 
@@ -268,10 +303,15 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 
+	var delErr error
 	if session.IsAdminConsole() {
-		app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ?`, table, id)
+		_, delErr = app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ?`, table, id)
 	} else {
-		app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ? AND user_id = ?`, table, id, session.UserID)
+		_, delErr = app.DB.Exec(`DELETE FROM _benmore_locks WHERE table_name = ? AND row_id = ? AND user_id = ?`, table, id, session.UserID)
+	}
+	if delErr != nil {
+		serverErrorJSON(w, r, app, table+" lock", delErr, "failed to release lock")
+		return
 	}
 
 	httpJSON(w, http.StatusOK, map[string]any{"status": "unlocked"})
@@ -296,6 +336,10 @@ func handleLockStatus(w http.ResponseWriter, r *http.Request, app *App, table st
 	// anonymous visitor, while the CRUD 409 hides the holder outside dev mode
 	// (lockErrorResponse). Only a caller who may edit the row itself - the
 	// one who needs to know whom to ask - is told who holds it.
+	if tableOpOff(app, table, OpRead) {
+		writeUnmatchedAPINotFound(w)
+		return
+	}
 	session := getSession(app, r)
 	if session == nil {
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -314,8 +358,12 @@ func handleLockStatus(w http.ResponseWriter, r *http.Request, app *App, table st
 		table, id,
 	).Scan(&userEmail, &lockedAt, &expiresAt)
 
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpJSON(w, http.StatusOK, map[string]any{"locked": false})
+		return
+	}
+	if err != nil {
+		serverErrorJSON(w, r, app, table+" lock", err, "failed to read lock")
 		return
 	}
 

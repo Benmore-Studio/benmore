@@ -1608,11 +1608,14 @@ func registerDeviceRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		app.DB.Exec(
+		if _, err := app.DB.Exec(
 			"INSERT INTO _benmore_devices (user_id, token, platform, app_version) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, token) DO UPDATE SET platform=?, app_version=?, updated_at=datetime('now')",
 			session.UserID, body.Token, body.Platform, body.AppVersion,
 			body.Platform, body.AppVersion,
-		)
+		); err != nil {
+			serverErrorJSON(w, r, app, "_devices", err, "register failed")
+			return
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"registered"}`))
@@ -1642,11 +1645,16 @@ func registerDeviceRoutes(mux appRouteRegistrar, app *App) {
 			Token string `json:"token"`
 		}
 		json.NewDecoder(r.Body).Decode(&body)
+		var delErr error
 		if body.Token != "" {
-			app.DB.Exec("DELETE FROM _benmore_devices WHERE user_id = ? AND token = ?", session.UserID, body.Token)
+			_, delErr = app.DB.Exec("DELETE FROM _benmore_devices WHERE user_id = ? AND token = ?", session.UserID, body.Token)
 		} else {
 			// Remove all devices for this user
-			app.DB.Exec("DELETE FROM _benmore_devices WHERE user_id = ?", session.UserID)
+			_, delErr = app.DB.Exec("DELETE FROM _benmore_devices WHERE user_id = ?", session.UserID)
+		}
+		if delErr != nil {
+			serverErrorJSON(w, r, app, "_devices", delErr, "delete failed")
+			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")

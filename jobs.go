@@ -1702,10 +1702,7 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 		}
 
 		status := r.URL.Query().Get("status") // optional filter: pending, running, completed, failed
-		limit := r.URL.Query().Get("limit")
-		if limit == "" {
-			limit = "50"
-		}
+		limit := min(max(queryInt(r, "limit", 50), 1), 500)
 
 		query := "SELECT id, job_type, flow_name, status, attempts, max_attempts, error, run_at, started_at, completed_at, created_at FROM _benmore_jobs"
 		var args []any
@@ -1725,6 +1722,9 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 			redactJobErrorColumn(app, row)
 		}
 
+		if rows == nil {
+			rows = []map[string]any{}
+		}
 		stats := JobStats(app.DB)
 		httpJSON(w, http.StatusOK, map[string]any{"jobs": rows, "stats": stats})
 	})
