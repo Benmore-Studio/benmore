@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	stdhtml "html"
 	"io"
 	"log"
 	"mime"
@@ -114,6 +115,11 @@ func appMailSenderFor(appDir string) func(EmailOpts) error {
 func SendEmailOpts(appDir string, opts EmailOpts) error {
 	if err := validateEmailHeaders(opts.From, opts.To, opts.CC, opts.BCC, opts.ReplyTo, opts.Subject, opts.UnsubscribeURL, opts.ConfigurationSet); err != nil {
 		return err
+	}
+	for _, a := range opts.Attachments {
+		if _, err := validatedEmailAttachmentType(a); err != nil {
+			return err
+		}
 	}
 	if opts.UnsubscribeOneClick && emailOneClickURLProblem(opts.UnsubscribeURL) != "" {
 		return fmt.Errorf("one-click unsubscribe requires a valid https unsubscribe_url")
@@ -269,11 +275,13 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 		}
 	}
 
+	bodyHTML := stripEmailFrontmatter(opts.BodyHTML)
+
 	// Attachments require a multipart/mixed envelope, which the shared raw-MIME
 	// builder assembles (headers included) — bypass the simple-body branches.
 	if len(opts.Attachments) > 0 {
 		raw, berr := buildRawMIMEMessage(from, opts.To, opts.CC, opts.Subject, opts.ReplyTo,
-			opts.UnsubscribeURL, opts.UnsubscribeOneClick, opts.ConfigurationSet, opts.BodyHTML, opts.BodyText, opts.Attachments)
+			opts.UnsubscribeURL, opts.UnsubscribeOneClick, opts.ConfigurationSet, bodyHTML, opts.BodyText, opts.Attachments)
 		if berr != nil {
 			return fmt.Errorf("build attachment message: %w", berr)
 		}
@@ -287,7 +295,7 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 	}
 
 	var body string
-	if opts.BodyText != "" && opts.BodyHTML == "" {
+	if opts.BodyText != "" && bodyHTML == "" {
 		// Text-only send: plain text/plain, no empty HTML part.
 		headers = append(headers, "Content-Type: text/plain; charset=UTF-8")
 		body = "\r\n" + opts.BodyText
@@ -305,14 +313,14 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 			"--" + boundary,
 			"Content-Type: text/html; charset=UTF-8",
 			"",
-			opts.BodyHTML,
+			bodyHTML,
 			"",
 			"--" + boundary + "--",
 			"",
 		}, "\r\n")
 	} else {
 		headers = append(headers, "Content-Type: text/html; charset=UTF-8")
-		body = "\r\n" + opts.BodyHTML
+		body = "\r\n" + bodyHTML
 	}
 	msg := strings.Join(headers, "\r\n") + "\r\n" + body
 
@@ -328,17 +336,37 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 	return nil
 }
 
+// validatedEmailAttachmentType returns a clean MIME media type for a,
+// refusing control characters or unparseable Content-Type values that could
+// inject additional MIME headers into a multipart part.
+func validatedEmailAttachmentType(a EmailAttachment) (string, error) {
+	if strings.ContainsAny(a.ContentType, "\r\n\x00") {
+		return "", fmt.Errorf("attachment %q: invalid content_type", a.Filename)
+	}
+	if ct := strings.TrimSpace(a.ContentType); ct != "" {
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || mediaType == "" {
+			return "", fmt.Errorf("attachment %q: invalid content_type", a.Filename)
+		}
+		return mediaType, nil
+	}
+	if ct := mime.TypeByExtension(filepath.Ext(a.Filename)); ct != "" {
+		if mediaType, _, err := mime.ParseMediaType(ct); err == nil && mediaType != "" {
+			return mediaType, nil
+		}
+	}
+	return "application/octet-stream", nil
+}
+
 // emailAttachmentType returns the attachment's declared content type,
 // inferring from the filename extension and finally defaulting to
 // application/octet-stream.
 func emailAttachmentType(a EmailAttachment) string {
-	if a.ContentType != "" {
-		return a.ContentType
+	mt, err := validatedEmailAttachmentType(a)
+	if err != nil {
+		return "application/octet-stream"
 	}
-	if ct := mime.TypeByExtension(filepath.Ext(a.Filename)); ct != "" {
-		return ct
-	}
-	return "application/octet-stream"
+	return mt
 }
 
 // buildRawMIMEMessage assembles a complete RFC 5322 message with a
@@ -383,18 +411,22 @@ func buildRawMIMEMessage(from, to, cc, subject, replyTo, unsubscribeURL string, 
 	}
 
 	for _, a := range attachments {
+		mediaType, err := validatedEmailAttachmentType(a)
+		if err != nil {
+			return nil, err
+		}
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Content))
 		if err != nil {
 			return nil, fmt.Errorf("attachment %q: invalid base64 content: %w", a.Filename, err)
 		}
 		// The name is written inside a quoted MIME parameter: a quote or
 		// backslash in it would end the parameter and add others.
-		fn := strings.NewReplacer(`"`, "'", `\`, "_").Replace(clean(a.Filename))
+		fn := strings.NewReplacer(`"`, "'", `\`, "_", "\x00", "").Replace(clean(a.Filename))
 		if fn == "" {
 			fn = "attachment"
 		}
 		pw, err := mixed.CreatePart(textproto.MIMEHeader{
-			"Content-Type":              {emailAttachmentType(a) + "; name=\"" + fn + "\""},
+			"Content-Type":              {mediaType + "; name=\"" + fn + "\""},
 			"Content-Transfer-Encoding": {"base64"},
 			"Content-Disposition":       {"attachment; filename=\"" + fn + "\""},
 		})
@@ -518,18 +550,20 @@ func RenderBrandedEmail(brand EmailBrand, headline, intro, ctaText, ctaURL, outr
 		border    = "rgba(0,0,0,0.08)"
 	)
 
-	siteName := brand.SiteName
+	siteName := stdhtml.EscapeString(brand.SiteName)
 	if siteName == "" {
 		siteName = "App"
 	}
-	brandColor := brand.BrandColor
-	if brandColor == "" {
-		brandColor = "#3a6cf0"
+	brandColor := "#3a6cf0"
+	if c, ok := parsePageColor(brand.BrandColor); ok {
+		brandColor = c.hex()
 	}
 	siteURL := brand.SiteURL
 	if siteURL == "" {
 		siteURL = "#"
 	}
+	safeSiteURL := stdhtml.EscapeString(siteURL)
+	safeCTAURL := stdhtml.EscapeString(ctaURL)
 
 	cta := ""
 	if ctaText != "" && ctaURL != "" {
@@ -537,7 +571,7 @@ func RenderBrandedEmail(brand EmailBrand, headline, intro, ctaText, ctaURL, outr
   <a href="%s" style="display:inline-block;padding:12px 28px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,sans-serif;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:9999px;">%s</a>
 </td></tr></table>
 <p style="margin:0 0 18px;font-size:12px;color:%s;line-height:1.5;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,sans-serif;">Or paste this URL into your browser:<br><a href="%s" style="color:%s;word-break:break-all;">%s</a></p>`,
-			brandColor, ctaURL, ctaText, fgSubtle, ctaURL, brandColor, ctaURL)
+			brandColor, safeCTAURL, ctaText, fgSubtle, safeCTAURL, brandColor, safeCTAURL)
 	}
 
 	outroBlock := ""
@@ -545,7 +579,7 @@ func RenderBrandedEmail(brand EmailBrand, headline, intro, ctaText, ctaURL, outr
 		outroBlock = fmt.Sprintf(`<p style="margin:0;font-size:14px;color:%s;line-height:1.6;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,sans-serif;">%s</p>`, fgMuted, outro)
 	}
 
-	footer := brand.Footer
+	footer := stdhtml.EscapeString(brand.Footer)
 	if footer == "" {
 		footer = siteName
 	}
@@ -581,13 +615,13 @@ func RenderBrandedEmail(brand EmailBrand, headline, intro, ctaText, ctaURL, outr
 </body></html>`,
 		bgPage, fgText,
 		bgPage,
-		siteURL, brandDark, brandMark(brand, brandColor), siteName, // wordmark (logo + sitename)
+		safeSiteURL, brandDark, brandMark(brand, brandColor), siteName, // wordmark (logo + sitename)
 		bgCard, border, fgText, headline,
 		fgMuted, intro,
 		cta,
 		outroBlock,
 		fgSubtle,
-		footer, siteURL, brandColor, strings.TrimPrefix(strings.TrimPrefix(siteURL, "https://"), "http://"),
+		footer, safeSiteURL, brandColor, stdhtml.EscapeString(strings.TrimPrefix(strings.TrimPrefix(siteURL, "https://"), "http://")),
 	)
 }
 
@@ -601,7 +635,7 @@ func brandMark(brand EmailBrand, brandColor string) string {
 	if brand.LogoURL != "" {
 		return fmt.Sprintf(
 			`<img src="%s" alt="" width="22" height="22" style="display:inline-block;width:22px;height:22px;border-radius:5px;vertical-align:middle;border:0;">`,
-			brand.LogoURL,
+			stdhtml.EscapeString(brand.LogoURL),
 		)
 	}
 	return fmt.Sprintf(
@@ -630,30 +664,31 @@ func RenderBrandedCodeEmail(brand EmailBrand, headline, intro, code, outro strin
 		codeBorder = "rgba(0,0,0,0.12)"
 	)
 
-	siteName := brand.SiteName
+	siteName := stdhtml.EscapeString(brand.SiteName)
 	if siteName == "" {
 		siteName = "App"
 	}
-	brandColor := brand.BrandColor
-	if brandColor == "" {
-		brandColor = "#3a6cf0"
+	brandColor := "#3a6cf0"
+	if c, ok := parsePageColor(brand.BrandColor); ok {
+		brandColor = c.hex()
 	}
 	siteURL := brand.SiteURL
 	if siteURL == "" {
 		siteURL = "#"
 	}
+	safeSiteURL := stdhtml.EscapeString(siteURL)
 
 	codeBlock := fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 22px;"><tr><td align="center" style="background:%s;border:1px solid %s;border-radius:12px;padding:22px;">
   <div style="font-family:'SF Mono','Menlo','Consolas',monospace;font-size:30px;font-weight:700;letter-spacing:0.18em;color:%s;">%s</div>
 </td></tr></table>`,
-		codeBg, codeBorder, fgText, code)
+		codeBg, codeBorder, fgText, stdhtml.EscapeString(code))
 
 	outroBlock := ""
 	if outro != "" {
 		outroBlock = fmt.Sprintf(`<p style="margin:0;font-size:14px;color:%s;line-height:1.6;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,sans-serif;">%s</p>`, fgMuted, outro)
 	}
 
-	footer := brand.Footer
+	footer := stdhtml.EscapeString(brand.Footer)
 	if footer == "" {
 		footer = siteName
 	}
@@ -689,13 +724,13 @@ func RenderBrandedCodeEmail(brand EmailBrand, headline, intro, code, outro strin
 </body></html>`,
 		bgPage, fgText,
 		bgPage,
-		siteURL, brandDark, brandMark(brand, brandColor), siteName,
+		safeSiteURL, brandDark, brandMark(brand, brandColor), siteName,
 		bgCard, border, fgText, headline,
 		fgMuted, intro,
 		codeBlock,
 		outroBlock,
 		fgSubtle,
-		footer, siteURL, brandColor, strings.TrimPrefix(strings.TrimPrefix(siteURL, "https://"), "http://"),
+		footer, safeSiteURL, brandColor, stdhtml.EscapeString(strings.TrimPrefix(strings.TrimPrefix(siteURL, "https://"), "http://")),
 	)
 }
 
@@ -708,8 +743,13 @@ func AppEmailBrand(app *App, r *http.Request) EmailBrand {
 		if v, ok := app.Design.SEO["site_name"]; ok && v != "" {
 			b.SiteName = v
 		}
-		if v, ok := app.Design.Colors["_brand"]; ok && v != "" {
-			b.BrandColor = v
+		for _, k := range []string{"_brand", "primary", "brand"} {
+			if v, ok := app.Design.Colors[k]; ok && v != "" {
+				if c, valid := parsePageColor(v); valid {
+					b.BrandColor = c.hex()
+					break
+				}
+			}
 		}
 		if v, ok := app.Design.SEO["footer"]; ok && v != "" {
 			b.Footer = v

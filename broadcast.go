@@ -175,6 +175,10 @@ func broadcastPublish(w http.ResponseWriter, r *http.Request, app *App) {
 	var stale bool
 	err := app.DB.QueryRow(`SELECT COALESCE(publisher_user_id, 0), last_seen_at < datetime('now', ?) FROM _benmore_broadcasts WHERE slug = ?`,
 		broadcastStaleModifier, key).Scan(&ownerID, &stale)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		serverErrorJSON(w, r, app, "broadcast publish", err, "db error")
+		return
+	}
 	if err == nil && !stale && ownerID != session.UserID {
 		httpJSON(w, http.StatusConflict, map[string]any{"error": "slug already live"})
 		return

@@ -137,7 +137,7 @@ func wrapLayoutFor(content, title string, app *App, session *Session, page *Page
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>`, lang))
-	sb.WriteString(title)
+	sb.WriteString(html.EscapeString(title))
 	sb.WriteString(`</title>`)
 
 	// SEO meta tags
@@ -318,7 +318,7 @@ func wrapHTMLShell(content, title string, app *App, session *Session, page *Page
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>`, lang))
-	sb.WriteString(title)
+	sb.WriteString(html.EscapeString(title))
 	sb.WriteString(`</title>`)
 
 	seo := buildSEOTags(app, page, title)

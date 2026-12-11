@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,10 @@ var smsRateLimit = struct {
 }{sends: make(map[string][]time.Time)}
 
 func checkSMSRateLimit(phone string) error {
+	return checkSMSRateLimitForApp("", phone)
+}
+
+func checkSMSRateLimitForApp(appDir, phone string) error {
 	smsRateLimit.mu.Lock()
 	defer smsRateLimit.mu.Unlock()
 
@@ -85,20 +90,29 @@ func checkSMSRateLimit(phone string) error {
 	maxSends := 5
 	cutoff := time.Now().Add(-window)
 
+	// Scope by app so one tenant cannot exhaust another app's per-recipient
+	// quota in host mode, and strip optional '+' so "+14155551234" and
+	// "14155551234" share one bucket.
+	scope := ""
+	if appDir != "" {
+		scope = filepath.Clean(appDir)
+	}
+	key := scope + "\x00" + strings.TrimPrefix(phone, "+")
+
 	// Prune old entries
 	var recent []time.Time
-	for _, t := range smsRateLimit.sends[phone] {
+	for _, t := range smsRateLimit.sends[key] {
 		if t.After(cutoff) {
 			recent = append(recent, t)
 		}
 	}
-	smsRateLimit.sends[phone] = recent
+	smsRateLimit.sends[key] = recent
 
 	if len(recent) >= maxSends {
 		return fmt.Errorf("SMS rate limit exceeded for %s (max %d per %s)", phone, maxSends, window)
 	}
 
-	smsRateLimit.sends[phone] = append(recent, time.Now())
+	smsRateLimit.sends[key] = append(recent, time.Now())
 	// A number's entry is otherwise pruned only when that number is used
 	// again, so a caller naming a new number each time grows the map for
 	// the life of the process. Past the bound, drop every expired entry.
@@ -180,8 +194,8 @@ func SendSMS(appDir, to, body string) error {
 	if !smsValidE164(to) {
 		return fmt.Errorf("invalid recipient phone number (expected E.164, e.g. +14155551234)")
 	}
-	// Rate limit: max 5 SMS per phone per 10 minutes
-	if err := checkSMSRateLimit(to); err != nil {
+	// Rate limit: max 5 SMS per phone per 10 minutes (per app)
+	if err := checkSMSRateLimitForApp(appDir, to); err != nil {
 		log.Printf("SMS BLOCKED: %s", logSendError(err, to))
 		return err
 	}

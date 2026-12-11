@@ -195,8 +195,8 @@ func RegisterPresenceRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		slug := strings.TrimSpace(r.URL.Query().Get("slug"))
-		if slug == "" || !presenceSlugUsable(slug) {
-			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "slug query param required (no NUL)"})
+		if slug == "" || len(slug) > 200 || !presenceSlugUsable(slug) {
+			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "slug query param required (1-200 chars, no NUL)"})
 			return
 		}
 		if err := roomScopeError(app, session, slug, "read"); err != nil {
@@ -207,7 +207,11 @@ func RegisterPresenceRoutes(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "not a member of this room"})
 			return
 		}
-		members := presenceMembers(app.DB, presenceKey(app, session, slug))
+		members, err := presenceMembers(app.DB, presenceKey(app, session, slug))
+		if err != nil {
+			serverErrorJSON(w, r, app, "presence", err, "db error")
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{
 			"slug":    slug,
 			"count":   len(members),
@@ -223,7 +227,7 @@ func RegisterPresenceRoutes(mux appRouteRegistrar, app *App) {
 // appear in a validated slug (presenceSlugUsable). No-op for
 // non-multi-tenant apps.
 func presenceKey(app *App, session *Session, slug string) string {
-	if app.Group != nil && app.Group.Key != "" && session != nil && session.EffectiveGroupID() != "" {
+	if app.Group != nil && app.Group.Key != "" && session != nil && session.EffectiveHasGroup() {
 		return session.EffectiveGroupID() + "\x00" + slug
 	}
 	return slug
@@ -258,7 +262,7 @@ func presenceMemberCount(db *sql.DB, slug string) int {
 }
 
 // presenceMembers lists the live participants for a slug.
-func presenceMembers(db *sql.DB, slug string) []map[string]any {
+func presenceMembers(db *sql.DB, slug string) ([]map[string]any, error) {
 	rows, err := db.Query(
 		`SELECT user_id, joined_at, last_seen_at FROM _benmore_presence
 		 WHERE slug = ? AND last_seen_at > datetime('now', ?)
@@ -266,10 +270,10 @@ func presenceMembers(db *sql.DB, slug string) []map[string]any {
 		slug, fmt.Sprintf("-%d seconds", int(presenceExpiryWindow.Seconds())),
 	)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
-	var out []map[string]any
+	out := []map[string]any{}
 	for rows.Next() {
 		var uid int64
 		var joined, lastSeen string
@@ -282,10 +286,10 @@ func presenceMembers(db *sql.DB, slug string) []map[string]any {
 			"last_seen_at": lastSeen,
 		})
 	}
-	if out == nil {
-		out = []map[string]any{}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return out
+	return out, nil
 }
 
 // StartPresenceSweeper runs the cron-equivalent goroutine that DELETEs

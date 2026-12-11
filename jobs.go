@@ -1750,7 +1750,11 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 			id,
 		).Scan(&jobID, &flowName, &status, &errMsg, &storedToken, &startedAt, &completedAt, &runAt, &createdAt, &attempts, &maxAttempts)
 		if err != nil {
-			httpJSON(w, http.StatusNotFound, map[string]any{"error": "job not found"})
+			if errors.Is(err, sql.ErrNoRows) {
+				httpJSON(w, http.StatusNotFound, map[string]any{"error": "job not found"})
+				return
+			}
+			serverErrorJSON(w, r, app, "_jobs status", err, "query failed")
 			return
 		}
 		// Authorize: admin session, or a constant-time match on the capability
@@ -1799,7 +1803,11 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 
 		id := r.PathValue("id")
 		rows, err := queryMetadataRows(app.DB, "SELECT * FROM _benmore_jobs WHERE id = ?", id)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
+			serverErrorJSON(w, r, app, "_jobs get", err, "query failed")
+			return
+		}
+		if len(rows) == 0 {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "job not found"})
 			return
 		}
@@ -1826,7 +1834,10 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 		// delivery outcome) is never re-run: a replay could deliver twice
 		// (appMCPEffectGate). The UPDATE repeats the guard.
 		var effect int
-		app.DB.QueryRow("SELECT "+jobRetryIsEffectSQL+" FROM _benmore_jobs WHERE id = ? AND status = 'failed'", id).Scan(&effect)
+		if err := app.DB.QueryRow("SELECT "+jobRetryIsEffectSQL+" FROM _benmore_jobs WHERE id = ? AND status = 'failed'", id).Scan(&effect); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverErrorJSON(w, r, app, "_jobs retry", err, "retry failed")
+			return
+		}
 		if effect == 1 {
 			httpJSON(w, http.StatusConflict, map[string]any{"error": "a connector command effect is never re-run; it was not retried"})
 			return

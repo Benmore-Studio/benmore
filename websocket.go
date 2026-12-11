@@ -596,7 +596,8 @@ func wsReadLoop(client *wsClient, app *App) {
 				// actually reach each other - the v2.7.10 fix).
 				if scoped := scopedRoomID(client, msg.Room); scoped != "" {
 					client.subMu.Lock()
-					full := !client.rooms[scoped] && len(client.rooms) >= wsMaxRoomsPerConn
+					alreadyJoined := client.rooms[scoped]
+					full := !alreadyJoined && len(client.rooms) >= wsMaxRoomsPerConn
 					if !full {
 						client.rooms[scoped] = true
 					}
@@ -609,17 +610,22 @@ func wsReadLoop(client *wsClient, app *App) {
 						}
 						break
 					}
-					// Notify others in the room. Lightweight; the
-					// payload is just the joining user_id so clients
-					// can update presence lists.
-					broadcastToRoom(client, msg.Room, "presence", json.RawMessage([]byte(`{"join":true}`)))
+					// Notify others in the room only when this connection newly
+					// joined. Lightweight; the payload is just the joining
+					// user_id so clients can update presence lists.
+					if !alreadyJoined {
+						broadcastToRoom(client, msg.Room, "presence", json.RawMessage([]byte(`{"join":true}`)))
+					}
 				}
 			case "leave":
 				if scoped := scopedRoomID(client, msg.Room); scoped != "" {
 					client.subMu.Lock()
+					wasJoined := client.rooms[scoped]
 					delete(client.rooms, scoped)
 					client.subMu.Unlock()
-					broadcastToRoom(client, msg.Room, "presence", json.RawMessage([]byte(`{"leave":true}`)))
+					if wasJoined {
+						broadcastToRoom(client, msg.Room, "presence", json.RawMessage([]byte(`{"leave":true}`)))
+					}
 				}
 			case "broadcast":
 				// Relay a payload to every other member of the room.

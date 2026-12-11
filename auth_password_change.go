@@ -5,7 +5,6 @@ package main
 import (
 	"database/sql"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strings"
 
@@ -418,25 +417,20 @@ func cancelPendingRecovery(x interface {
 }
 
 func renderPasswordChange(w http.ResponseWriter, r *http.Request, app *App, message string, status int) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	// Not no-referrer: that makes the browser send Origin: null on this
-	// page's own form POST.
-	w.Header().Set("Referrer-Policy", "same-origin")
-	denyFraming(w)
-	w.WriteHeader(status)
-	page := template.Must(template.New("password-change").Parse(passwordChangeHTML))
-	_ = page.Execute(w, map[string]string{"Error": message, "CSRF": authMintCSRFToken(authRawSessionID(r)), "Action": passwordChangeAPIPath, "Logout": app.Paths.Logout})
+	writeAuthConfirmPage(w, app, status, passwordChangePage, "Choose your password", map[string]string{
+		"Error":  message,
+		"CSRF":   authMintCSRFToken(authRawSessionID(r)),
+		"Action": passwordChangeAPIPath,
+		"Logout": app.Paths.Logout,
+	})
 }
 
-const passwordChangeHTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose your password</title>
-<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:8vh auto;padding:1.5rem;color:#172033;background:#f8fafc}h1{font-size:1.8rem}label{display:block;margin:1rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.4rem;border:1px solid #94a3b8;border-radius:.35rem;font:inherit}button{padding:.7rem 1rem;font:inherit;cursor:pointer}p{line-height:1.5}[role=alert]{color:#a11225}</style></head>
-<body><main><h1>Choose your password</h1><p>Replace your temporary password to continue. Use at least 8 characters, including an uppercase letter and a special character.</p>
-{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="{{.Action}}"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-<label>Current password<input type="password" name="current_password" autocomplete="current-password" maxlength="72" required autofocus></label>
-<label>New password<input type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
-<label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
-<button type="submit">Save password and sign in</button></form>
-<form method="post" action="{{.Logout}}"><input type="hidden" name="_csrf" value="{{.CSRF}}"><p><button type="submit">Sign out</button></p></form></main></body></html>`
+var passwordChangePage = authConfirmPageSet(`<div class="card"><h1>Choose your password</h1>
+<p class="lead">Replace your temporary password to continue. Use at least 8 characters, including an uppercase letter and a special character.</p>
+{{if .Data.Error}}<p class="note bad" role="alert">{{.Data.Error}}</p>{{end}}
+<form method="post" action="{{.Data.Action}}"><input type="hidden" name="_csrf" value="{{.Data.CSRF}}">
+<label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" maxlength="72" required autofocus></label>
+<label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+<label class="field">Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+<div class="actions"><button class="btn btn-primary" type="submit">Save password and sign in</button></div></form>
+<form class="auth-signout" method="post" action="{{.Data.Logout}}"><input type="hidden" name="_csrf" value="{{.Data.CSRF}}"><button class="btn-link" type="submit">Sign out</button></form></div>`)

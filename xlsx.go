@@ -246,6 +246,7 @@ func isNumeric(s string) bool {
 		return false
 	}
 	dotSeen := false
+	hasDigit := false
 	for i, c := range s {
 		if c == '-' && i == 0 {
 			continue
@@ -257,8 +258,9 @@ func isNumeric(s string) bool {
 		if c < '0' || c > '9' {
 			return false
 		}
+		hasDigit = true
 	}
-	return true
+	return hasDigit
 }
 
 func xmlEscape(s string) string {

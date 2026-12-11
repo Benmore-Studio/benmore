@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // query.go - declarative cross-cut READ layer. POST /api/_query takes a
@@ -130,6 +131,17 @@ func queryAggregateAlias(a queryAgg) string {
 		return "count"
 	}
 	return a.Fn + "_" + a.Col
+}
+
+const queryMaxInItems = 1000
+
+func isQueryScalar(v any) bool {
+	switch v.(type) {
+	case string, bool, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, json.Number, time.Time:
+		return true
+	default:
+		return false
+	}
 }
 
 func safeAlias(s string) bool {
@@ -592,6 +604,14 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 					if !ok || len(list) == 0 {
 						return "", nil, fmt.Errorf("'in' on %s needs a non-empty array", col)
 					}
+					if len(list) > queryMaxInItems {
+						return "", nil, fmt.Errorf("'in' on %s exceeds maximum of %d items", col, queryMaxInItems)
+					}
+					for _, item := range list {
+						if !isQueryScalar(item) {
+							return "", nil, fmt.Errorf("'in' on %s requires scalar values", col)
+						}
+					}
 					if instantCols[col] {
 						if cond, instantArgs, ok := instantQueryIn(qcol(col), list); ok {
 							conds = append(conds, cond)
@@ -631,6 +651,9 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 					conds = append(conds, qcol(col)+nullOp)
 					continue
 				}
+				if !isQueryScalar(val) {
+					return "", nil, fmt.Errorf("'%s' on %s requires a scalar value", op, col)
+				}
 				if op == "like" {
 					// A substring match with the value's own % and _ left as
 					// wildcards (see queryTextMatchOps for literal matches).
@@ -651,6 +674,9 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 		} else if raw == nil {
 			conds = append(conds, qcol(col)+" IS NULL")
 		} else {
+			if !isQueryScalar(raw) {
+				return "", nil, fmt.Errorf("where value for %s must be a scalar or operator object", col)
+			}
 			if err := rejectEncryptedValue(col); err != nil {
 				return "", nil, err
 			}

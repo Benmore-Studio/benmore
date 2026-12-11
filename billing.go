@@ -357,9 +357,14 @@ func handleStripeWebhook(w http.ResponseWriter, r *http.Request, app *App, cfg *
 		return
 	}
 
-	payload, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	const maxBillingWebhookBytes = 1 << 20
+	payload, err := io.ReadAll(io.LimitReader(r.Body, maxBillingWebhookBytes+1))
 	if err != nil {
 		httpError(w, "read body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(payload) > maxBillingWebhookBytes {
+		httpError(w, "webhook payload too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	sig := r.Header.Get("Stripe-Signature")
@@ -390,11 +395,12 @@ func handleStripeWebhook(w http.ResponseWriter, r *http.Request, app *App, cfg *
 		return
 	}
 
+	var applyErr error
 	switch evt.Type {
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
-		upsertSubscription(app, evt.Data.Object, evt.Created)
+		applyErr = upsertSubscription(app, evt.Data.Object, evt.Created)
 	case "invoice.payment_succeeded", "invoice.payment_failed", "invoice.finalized":
-		upsertInvoice(app, evt.Data.Object, evt.Created)
+		applyErr = upsertInvoice(app, evt.Data.Object, evt.Created)
 	case "checkout.session.completed":
 		// On first checkout the customer was just created; pull the
 		// customer.metadata.user_id we set during checkout init.
@@ -409,11 +415,16 @@ func handleStripeWebhook(w http.ResponseWriter, r *http.Request, app *App, cfg *
 		// (and Stripe customer, which the portal endpoint then opens) to
 		// whoever checked out next.
 		if userIDStr != "" && customerID != "" && subscriptionID != "" {
-			uid, _ := strconv.ParseInt(userIDStr, 10, 64)
-			app.DB.Exec(`INSERT INTO _benmore_subscriptions (user_id, stripe_customer_id, stripe_subscription_id, status, plan)
+			if uid, perr := strconv.ParseInt(userIDStr, 10, 64); perr == nil && uid > 0 {
+				_, applyErr = app.DB.Exec(`INSERT INTO _benmore_subscriptions (user_id, stripe_customer_id, stripe_subscription_id, status, plan)
 VALUES (?, ?, ?, ?, ?) ON CONFLICT(stripe_subscription_id) DO UPDATE SET user_id = excluded.user_id`,
-				uid, customerID, subscriptionID, "active", "")
+					uid, customerID, subscriptionID, "active", "")
+			}
 		}
+	}
+	if applyErr != nil {
+		serverErrorJSON(w, r, app, "billing webhook", applyErr, "billing update failed")
+		return
 	}
 	recordBillingEvent(app, evt.ID, evt.Type)
 	w.Header().Set("Content-Type", "application/json")
@@ -425,8 +436,11 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT(stripe_subscription_id) DO UPDATE SET user_id
 // subscription has ended: Stripe never reactivates a canceled or
 // incomplete_expired subscription, so an update from the same second as the
 // cancellation can't revive it either.
-func upsertSubscription(app *App, obj map[string]any, eventCreated int64) {
+func upsertSubscription(app *App, obj map[string]any, eventCreated int64) error {
 	id, _ := obj["id"].(string)
+	if id == "" {
+		return nil
+	}
 	customerID, _ := obj["customer"].(string)
 	status, _ := obj["status"].(string)
 	cancel, _ := obj["cancel_at_period_end"].(bool)
@@ -453,7 +467,7 @@ func upsertSubscription(app *App, obj map[string]any, eventCreated int64) {
 	if cancel {
 		cancelInt = 1
 	}
-	app.DB.Exec(`INSERT INTO _benmore_subscriptions (stripe_customer_id, stripe_subscription_id, status, plan, current_period_end, cancel_at_period_end, stripe_event_created)
+	_, err := app.DB.Exec(`INSERT INTO _benmore_subscriptions (stripe_customer_id, stripe_subscription_id, status, plan, current_period_end, cancel_at_period_end, stripe_event_created)
 VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(stripe_subscription_id) DO UPDATE SET
 	status = excluded.status,
@@ -465,12 +479,16 @@ ON CONFLICT(stripe_subscription_id) DO UPDATE SET
 WHERE excluded.stripe_event_created >= _benmore_subscriptions.stripe_event_created
   AND COALESCE(_benmore_subscriptions.status, '') NOT IN ('canceled', 'incomplete_expired')`,
 		customerID, id, status, plan, periodEnd, cancelInt, eventCreated)
+	return err
 }
 
 // upsertInvoice applies an invoice event unless the row already holds a newer
 // one, so a late invoice.finalized can't turn a paid invoice back to open.
-func upsertInvoice(app *App, obj map[string]any, eventCreated int64) {
+func upsertInvoice(app *App, obj map[string]any, eventCreated int64) error {
 	id, _ := obj["id"].(string)
+	if id == "" {
+		return nil
+	}
 	customerID, _ := obj["customer"].(string)
 	subID, _ := obj["subscription"].(string)
 	status, _ := obj["status"].(string)
@@ -483,7 +501,7 @@ func upsertInvoice(app *App, obj map[string]any, eventCreated int64) {
 		t := time.Now().UTC()
 		paidAt = &t
 	}
-	app.DB.Exec(`INSERT INTO _benmore_invoices (stripe_customer_id, stripe_invoice_id, stripe_subscription_id, status, amount_cents, currency, hosted_invoice_url, pdf_url, paid_at, stripe_event_created)
+	_, err := app.DB.Exec(`INSERT INTO _benmore_invoices (stripe_customer_id, stripe_invoice_id, stripe_subscription_id, status, amount_cents, currency, hosted_invoice_url, pdf_url, paid_at, stripe_event_created)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(stripe_invoice_id) DO UPDATE SET
 	status = excluded.status, amount_cents = excluded.amount_cents,
@@ -491,6 +509,7 @@ ON CONFLICT(stripe_invoice_id) DO UPDATE SET
 	paid_at = excluded.paid_at, stripe_event_created = excluded.stripe_event_created
 WHERE excluded.stripe_event_created >= _benmore_invoices.stripe_event_created`,
 		customerID, id, subID, status, int64(amount), currency, hostedURL, pdfURL, paidAt, eventCreated)
+	return err
 }
 
 // verifyStripeSignatureBytes implements Stripe's webhook signature
@@ -523,7 +542,8 @@ func verifyStripeSignatureBytes(payload []byte, sigHeader, secret string) bool {
 	if err != nil {
 		return false
 	}
-	if time.Since(time.Unix(tsInt, 0)) > 5*time.Minute {
+	age := time.Since(time.Unix(tsInt, 0))
+	if age > 5*time.Minute || age < -5*time.Minute {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))

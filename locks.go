@@ -372,7 +372,7 @@ func handleLockStatus(w http.ResponseWriter, r *http.Request, app *App, table st
 		"locked_at":  lockedAt,
 		"expires_at": expiresAt,
 	}
-	if SessionCanAccessTable(app, table, OpUpdate, session) && canAccessRowScoped(app, table, id, session, "edit") {
+	if SessionCanAccessTable(app, table, OpUpdate, session) && canAccessRowScoped(app, table, id, session, "edit") && !membershipRowControlDenied(app, table, id, session) {
 		resp["locked_by"] = userEmail
 	}
 	httpJSON(w, http.StatusOK, resp)

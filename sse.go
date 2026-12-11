@@ -65,12 +65,10 @@ var sseHub = &SSEHub{clients: make(map[*sseClient]bool)}
 
 // RegisterSSERoutes sets up the SSE endpoint.
 func RegisterSSERoutes(mux appRouteRegistrar, app *App) {
-	needsAuth := NeedsAuth(app)
-
 	mux.HandleFunc("GET /sse/events", func(w http.ResponseWriter, r *http.Request) {
-		// Same `features.ws_anonymous: true` flag controls SSE too.
-		// Re-read per request so SIGHUP reloads pick up the toggle
-		// without a full unit restart.
+		// Re-read NeedsAuth and `features.ws_anonymous` per request so
+		// SIGHUP reloads pick up auth/toggle changes without a unit restart.
+		needsAuth := NeedsAuth(app)
 		wsAnonymous := app.Design != nil && app.Design.Features != nil &&
 			app.Design.Features.WSAnonymous != nil && *app.Design.Features.WSAnonymous
 		if !isSameOriginRequest(r) {

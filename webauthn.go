@@ -265,7 +265,7 @@ func parseCOSEKey(raw []byte) (*webauthnPublicKey, error) {
 		for _, c := range e {
 			exp = exp<<8 | int(c)
 		}
-		if exp < 3 || exp%2 == 0 {
+		if exp < 3 || exp%2 == 0 || exp > 1<<31-1 {
 			return nil, webauthnFail("invalid RSA exponent")
 		}
 		return &webauthnPublicKey{alg: alg, key: &rsa.PublicKey{N: modulus, E: exp}}, nil

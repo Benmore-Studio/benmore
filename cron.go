@@ -768,8 +768,9 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 //     "*", "*/N", lists, and ranges
 func cronShouldFire(expr string, now, lastFire time.Time) bool {
 	expr = strings.TrimSpace(expr)
-	// Don't fire twice in the same minute.
-	if !lastFire.IsZero() && now.Sub(lastFire) < 55*time.Second {
+	// Don't fire twice in the same minute (including :55..:59 after a
+	// minute-truncated persisted lastFire).
+	if !lastFire.IsZero() && (now.Sub(lastFire) < 55*time.Second || now.UTC().Truncate(time.Minute).Equal(lastFire.UTC().Truncate(time.Minute))) {
 		return false
 	}
 

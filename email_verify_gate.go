@@ -15,7 +15,6 @@ package main
 
 import (
 	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"time"
@@ -76,17 +75,10 @@ func sendEmailVerificationLink(app *App, r *http.Request, email, intro string) e
 		hashResetToken(token), email, expires.UTC().Format(time.RFC3339)); err != nil {
 		return fmt.Errorf("store verification link: %w", err)
 	}
-	siteName := "App"
-	if app.Design != nil {
-		if sn, ok := app.Design.SEO["site_name"]; ok && sn != "" {
-			siteName = sn
-		}
-	}
+	brand := AppEmailBrand(app, r)
 	verifyURL := fmt.Sprintf("%s%s?token=%s", base, app.Paths.VerifyEmail, token)
-	body := fmt.Sprintf(`<h2>Verify your email</h2>
-<p>%s</p>
-<p><a href="%s">Verify Email</a></p>`, fmt.Sprintf(intro, html.EscapeString(siteName)), verifyURL)
-	return sendVerificationEmail(app, email, "Verify your email - "+siteName, body)
+	subject, body := renderAuthVerifyEmail(app, r, email, fmt.Sprintf(intro, brand.SiteName), verifyURL)
+	return sendVerificationEmail(app, email, subject, body)
 }
 
 // grandfatheredSignInNeedsProof reports whether this password sign-in must

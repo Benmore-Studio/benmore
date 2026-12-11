@@ -27,7 +27,6 @@ package main
 
 import (
 	"fmt"
-	"html/template"
 	"log"
 	"net/http"
 	"net/url"
@@ -238,16 +237,7 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 }
 
 func renderVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App, token, email, message string, status int) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	// The token is in this page's URL and form: no other origin gets a
-	// Referer. Not no-referrer, which makes the browser send Origin: null on
-	// the page's own form POST.
-	w.Header().Set("Referrer-Policy", "same-origin")
-	denyFraming(w)
-	w.WriteHeader(status)
-	page := template.Must(template.New("verify-email").Parse(verifyEmailConfirmHTML))
-	_ = page.Execute(w, map[string]string{
+	writeAuthConfirmPage(w, app, status, verifyEmailConfirmPage, "Confirm your email", map[string]string{
 		"Error":  message,
 		"Email":  strings.TrimSpace(email),
 		"Token":  token,
@@ -257,12 +247,10 @@ func renderVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App, 
 	})
 }
 
-const verifyEmailConfirmHTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm your email</title>
-<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:8vh auto;padding:1.5rem;color:#172033;background:#f8fafc}h1{font-size:1.8rem}label{display:block;margin:1rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.4rem;border:1px solid #94a3b8;border-radius:.35rem;font:inherit}button{padding:.7rem 1rem;font:inherit;cursor:pointer}p{line-height:1.5}[role=alert]{color:#a11225}</style></head>
-<body><main><h1>Confirm your email</h1><p>Enter the password for <strong>{{.Email}}</strong> to finish verifying this address.</p>
-{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="{{.Action}}"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
-<label>Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required autofocus></label>
-<button type="submit">Verify email</button></form>
-<p>Didn't create this account, or don't know its password? <a href="{{.Forgot}}">Reset the password</a> first, then open the link again.</p></main></body></html>`
+var verifyEmailConfirmPage = authConfirmPageSet(`<div class="card"><h1>Confirm your email</h1>
+<p class="lead">Enter the password for <strong>{{.Data.Email}}</strong> to finish verifying this address.</p>
+{{if .Data.Error}}<p class="note bad" role="alert">{{.Data.Error}}</p>{{end}}
+<form method="post" action="{{.Data.Action}}"><input type="hidden" name="_csrf" value="{{.Data.CSRF}}"><input type="hidden" name="token" value="{{.Data.Token}}">
+<label class="field">Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required autofocus></label>
+<div class="actions"><button class="btn btn-primary" type="submit">Verify email</button></div></form>
+<p class="auth-links">Didn't create this account, or don't know its password? <a href="{{.Data.Forgot}}">Reset the password</a> first, then open the link again.</p></div>`)

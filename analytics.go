@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -206,6 +207,12 @@ func registerAnalyticsRoutes(mux appRouteRegistrar, app *App) {
 			})
 		}
 
+		if ev.Duration < 0 {
+			ev.Duration = 0
+		} else if ev.Duration > 86400000 {
+			ev.Duration = 86400000
+		}
+
 		// Final beacon: update the duration of the most recent matching row
 		// and bail. Does NOT insert a new row (that would double-count the
 		// pageview). Does NOT bump visitor pageview_count or re-run
@@ -242,10 +249,10 @@ func registerAnalyticsRoutes(mux appRouteRegistrar, app *App) {
 				refDomain = u.Hostname()
 				// Strip self-referrals (same host as the request)
 				reqHost := r.Host
-				if idx := strings.Index(reqHost, ":"); idx >= 0 {
-					reqHost = reqHost[:idx]
+				if h, _, err := net.SplitHostPort(reqHost); err == nil {
+					reqHost = h
 				}
-				if refDomain == reqHost {
+				if strings.EqualFold(refDomain, reqHost) {
 					refDomain = ""
 					ev.Referrer = ""
 				}

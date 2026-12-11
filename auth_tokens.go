@@ -326,6 +326,7 @@ func handleCreateAPIToken(w http.ResponseWriter, r *http.Request, app *App) {
 		httpJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
 		return
 	}
+	body.Name = strings.TrimSpace(body.Name)
 	if body.Name == "" {
 		httpJSON(w, http.StatusBadRequest, map[string]any{"error": "name required"})
 		return
@@ -538,17 +539,17 @@ func handleRevokeAPIToken(w http.ResponseWriter, r *http.Request, app *App) {
 // parseTokenExpiry parses "30d", "90d", "1y" into a time.Duration.
 func parseTokenExpiry(s string) time.Duration {
 	s = strings.TrimSpace(strings.ToLower(s))
-	if strings.HasSuffix(s, "d") {
-		var days int
-		if _, err := fmt.Sscanf(s, "%dd", &days); err == nil && days > 0 && days <= 365 {
+	if raw, ok := strings.CutSuffix(s, "d"); ok {
+		if days, err := strconv.Atoi(raw); err == nil && days > 0 && days <= 365 {
 			return time.Duration(days) * 24 * time.Hour
 		}
+		return 0
 	}
-	if strings.HasSuffix(s, "y") {
-		var years int
-		if _, err := fmt.Sscanf(s, "%dy", &years); err == nil && years > 0 && years <= 5 {
+	if raw, ok := strings.CutSuffix(s, "y"); ok {
+		if years, err := strconv.Atoi(raw); err == nil && years > 0 && years <= 5 {
 			return time.Duration(years) * 365 * 24 * time.Hour
 		}
+		return 0
 	}
 	return 0
 }

@@ -179,6 +179,12 @@ func appMCPPageThemeCSS(app *App) template.CSS {
 			theme = t
 		}
 		brand = app.Design.Colors["_brand"]
+		if brand == "" {
+			brand = app.Design.Colors["primary"]
+		}
+		if brand == "" {
+			brand = app.Design.Colors["brand"]
+		}
 	}
 	var light, dark [2]pageRGB // primary, text on primary
 	for i, scheme := range []string{"light", "dark"} {
