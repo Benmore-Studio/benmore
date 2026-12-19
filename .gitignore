@@ -1,0 +1,14 @@
+/benmore
+/benmore-*
+/dist/
+*.db
+*.db-wal
+*.db-shm
+**/uploads/
+**/env.yaml
+**/.benmore/
+/.benmore-public-export
+.DS_Store
+# The reference names a directory after each topic (uploads, ...); the rules
+# above must not hide one from the public repository.
+!/docs/reference/*/

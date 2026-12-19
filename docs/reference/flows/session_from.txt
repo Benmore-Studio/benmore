@@ -1,0 +1,10 @@
+A custom sign-in can deliver a session to the browser without returning a credential to page scripts. Finish a public, synchronous HTTPS POST flow with a top-level `run: api`, `run: compute` or `run: sql` step named `sign_in` followed immediately by this final step.
+
+    - run: respond
+      with: { session_from: sign_in }
+
+Use your own preceding step ID. That step must finish successfully and return an object (exactly one row for SQL) with a top-level `token` containing a valid, unscoped Benmore session for this app created less than 60 seconds ago. An API response must be 2xx. Use only a trusted sign-in source. For email or SMS codes, use api(at:"flows.sign_in_code") to create the session without writing any session table. Never echo a request field into `token`. An email address, a user ID, a provider token or an SMS code cannot create a session here. Normal sign-in and any required second factor must already be complete.
+
+Use `session_from` alone. Leave both steps unconditional. With `on.request.transaction: true` the cookie reaches the browser only after commit. A refused rotation rolls back the database writes. Outside calls already made cannot be rolled back. Omit `verify` and the response step's `on_error`. Send the same-origin POST with `X-CSRF-Token` from the page and no Authorization header. A missing or different HTTPS Origin, cross-site browser request or invalid CSRF token gives 403 before the flow runs.
+
+Success gives 200 with `{"ok":true}` and an HttpOnly, Secure, SameSite=Lax `__Host-benmore_session` cookie. The original token stops working and the session keeps its original expiry and sign-in privileges. An expired, replayed, delegated, act-as, scoped or otherwise ineligible session gives 401. A storage failure gives 503. If the response is lost, start sign-in again. Reload the page on success to refresh account state and the CSRF token.

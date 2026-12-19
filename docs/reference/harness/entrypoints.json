@@ -1,0 +1,9 @@
+[
+  "benmore version --json",
+  "benmore new --list",
+  "benmore docs tasks.private_contacts",
+  "benmore docs harness",
+  "benmore docs --search \"cron expression\"",
+  "benmore docs cron.contract",
+  "benmore docs build"
+]

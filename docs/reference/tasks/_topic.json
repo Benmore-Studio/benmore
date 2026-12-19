@@ -1,0 +1,12 @@
+{
+  "keys": [
+    "summary",
+    "private_contacts",
+    "multi_tenant",
+    "owner_records",
+    "public_form",
+    "inbound_webhook",
+    "scheduled_sync",
+    "status_workflow"
+  ]
+}

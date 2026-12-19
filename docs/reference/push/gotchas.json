@@ -1,0 +1,8 @@
+[
+  "Call bm.push.subscribe() from a click or tap. Called on page load, browsers either ignore the permission request or count it against the site.",
+  "A person who chose Block must change it in the browser's site settings; subscribe() then throws err.code push_permission_denied and cannot ask again.",
+  "With `auth.idle_timeout` set (always under `compliance: hipaa`, where it is at most 15 minutes), a device gets the notification's title, body and link only while its session is inside the timeout. After the idle timeout a device gets a message with no content (the app's name and \"You have a new notification\", opening the start page) until the person signs in again, and nothing once the session has been idle for 30 days. So a person who is away still learns that something is waiting, and what it is stays behind the sign-in.",
+  "The app's signing key lives in the app's database (dev and prod instances each have their own, and a device subscribes to one instance), encrypted with the app's ENCRYPTION_KEY when the app has one that outlasts a restart. Restoring a database keeps the current key and devices, and rotating the encryption key keeps it. If the key is ever lost or cannot be opened, the app makes a new one and devices subscribe again by themselves on their next visit.",
+  "Nothing is pushed for a row written straight into _benmore_notifications with SQL: use hooks.yaml notify: or a flow's run: notify.",
+  "There is no way to push without storing a notification, and no broadcast to every user in one step: loop over the recipients in a flow."
+]

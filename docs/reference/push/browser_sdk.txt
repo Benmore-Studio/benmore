@@ -1,0 +1,14 @@
+import bm from "/static/bm.js"  // or window.bm
+
+// Call from a click or tap: browsers only show the permission prompt then.
+button.addEventListener("click", async () => {
+  if (!bm.push.supported()) return showInstallHint();   // iPhone/iPad: add to Home Screen first
+  try {
+    await bm.push.subscribe();                          // permission prompt, then this device is bound
+  } catch (err) {
+    // err.code: push_unsupported | push_not_enabled | push_permission_denied | push_permission_default
+  }
+});
+
+const s = await bm.push.status();   // { supported, enabled, permission, subscribed }
+await bm.push.unsubscribe();        // this device only

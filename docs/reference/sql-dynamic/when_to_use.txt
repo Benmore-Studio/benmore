@@ -1,0 +1,1 @@
+Use only for a query whose structure depends on trusted configuration, such as a fixed sort direction. Bind values separately in a parameterized query.

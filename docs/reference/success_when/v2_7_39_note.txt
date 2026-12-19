@@ -1,0 +1,1 @@
+On the left-hand side of the condition, `${{ steps.<id>.outputs.<path> }}` resolves the same way it does in `respond:` body fields and `run: sql` params.

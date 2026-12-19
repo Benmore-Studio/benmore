@@ -1,0 +1,7 @@
+[
+  "Skills are optional. Ordinary commands, including login, signup, new and test, leave your skills and editor hooks untouched.",
+  "benmore skill install --agent codex installs or refreshes the user bundle at ~/.agents/skills/benmore-cli. Use --agent all for both agents. The default is Claude.",
+  "benmore skill uninstall --agent all removes the bundled files from both user profiles. Workspace copies, unrelated files and hooks remain. To reinstall a user copy, run skill install for that agent.",
+  "benmore bootstrap signs you in, installs both user and workspace skill bundles, configures Claude hooks and attempts to restore deployed apps. Incomplete headless credentials fail before setup writes. Use --no-login for offline setup.",
+  "Codex reads an app's AGENTS.md and pushes edits explicitly. Claude imports the same instructions through CLAUDE.md; only installed Edit/Write hooks push automatically."
+]

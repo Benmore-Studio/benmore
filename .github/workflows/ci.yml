@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Framework tests ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Third-party code in this workflow is pinned to full commit SHAs (the
+      # comment names the release), so a moved tag cannot change what runs.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+      # Provision `tsc` so the generated bm.d.ts compile fixture actually runs
+      # in CI instead of skipping. CI=true (set by GitHub Actions) makes the
+      # fixture fail hard if tsc is somehow missing, so drift can't land green.
+      - name: Install TypeScript
+        run: npm install -g --ignore-scripts typescript@5.9.3
+      - name: Verify release provenance controls
+        if: matrix.shard == 0
+        run: |
+          python3 -B scripts/test-release-provenance.py
+          python3 -B scripts/test-release-archives.py
+      - name: Vet
+        if: matrix.shard == 0
+        run: go vet -tags sqlite_fts5 ./...
+      - name: Build
+        if: matrix.shard == 0
+        run: go build -tags sqlite_fts5 -o benmore .
+      - name: Test
+        run: python3 -B scripts/ci_test_shard.py ${{ matrix.shard }} ${{ strategy.job-total }}
+
+  # Keep the branch protection check and require every partition.
+  build-test:
+    if: always()
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require a complete framework suite
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: test "$RESULT" = success
+
+  # The release operator waits for this main run, including all test partitions.
+  # No PR, rerun, signing credential or shared cache supplies release archives.
+  prepare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/goreleaser/goreleaser-cross:v1.26.3@sha256:7fa2f6adefc63b9d51daa5678c1f37349583e55bfa0ebead1665443014d346d0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: build
+        env:
+          GOMODCACHE: ${{ runner.temp }}/modules
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/prepare-release.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.build.outputs.prepared == 'true'
+        with:
+          name: framework-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

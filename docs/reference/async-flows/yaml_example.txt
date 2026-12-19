@@ -1,0 +1,18 @@
+on:
+  request:
+    method: POST
+    path: /api/sync/run
+    mode: async       # ← the only change vs a sync flow
+    # max_attempts: 3 # optional: re-run the WHOLE flow after a transient failure (see retries)
+idempotent: true      # optional: requeue after a worker crash; only if every side effect is safe to replay
+
+jobs:
+  run:
+    steps:
+      - id: fan_out
+        run: parallel
+        steps:
+          - { id: orders, run: api, with: { url: "{{ env.ORDERS_API_URL }}/orders", sign: { recipe: bearer_token, token: "{{ env.ORDERS_API_TOKEN }}" } } }
+          - { id: supplier, run: api, with: { url: "{{ env.SUPPLIER_API_URL }}/orders", sign: { recipe: oauth_client_credentials, token_url: "{{ env.SUPPLIER_OAUTH_URL }}/token" } } }
+          - { id: partner, run: api, with: { url: "{{ env.PARTNER_URL }}/orders", sign: { recipe: hmac_sha256_body, secret: "{{ env.PARTNER_SECRET }}" } } }
+      # …upsert steps follow. respond:/redirect: silently no-op in async - the HTTP response was already sent.

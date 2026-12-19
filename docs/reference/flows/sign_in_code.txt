@@ -1,0 +1,58 @@
+A passwordless browser sign-in uses one route for both sending a code and verifying it. Declaring this route lets someone who controls the destination sign in without a password. Enable it only for apps that intend that policy. OAuth-only apps and apps that require a code in addition to a password (`auth.otp: true`) refuse this flow.
+
+    on:
+      request:
+        method: POST
+        path: /api/code-login
+        strict_json: true
+        transaction: true
+    jobs:
+      finish:
+        steps:
+          - run: respond
+            with: { sign_in_code: login }
+
+Use HTTPS on the page's own origin. Send JSON with the current page's `X-CSRF-Token` header, no Authorization header and no query string. Use a separate route per purpose. A login or signup starts signed out. The identifier is an email address, or a canonical full phone number starting with + when `auth.identifier: phone`. Only enable phone sign-in where the stored phone is a trusted account identifier. Email sign-in requires a verified account.
+
+    async function submitCode(path, fields) {
+      const csrf = document.querySelector('meta[name="csrf-token"]').content
+      const response = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+        body: JSON.stringify(fields)
+      })
+      if (!response.ok) throw new Error('Sign-in failed (' + response.status + ')')
+      return response.json()
+    }
+
+    const path = '/api/code-login'
+    const {challenge} = await submitCode(path, {action: 'send', identifier})
+    // On the user's next submit, keep the six digits as a string.
+    await submitCode(path, {action: 'verify', identifier, challenge, code})
+    location.reload()
+
+Send returns 202 with an opaque `challenge`. A matching account receives a six-digit code by email or SMS. Use the latest code within 10 minutes on that route. Provide `mfa_code` for an enrolled authenticator or backup code. Omit it otherwise. An account that needs MFA enrollment or a password change must complete that requirement through the regular sign-in path. The defaults allow 30 sends per client address per 10 minutes and three per destination per 15 minutes. Five failed guesses lock the destination for 15 minutes. Invalid input returns 400, a refused proof 401, policy or origin refusal 403, throttling 429 and a delivery or storage failure can return 503.
+
+Success returns 200 with `{"ok":true}`. The browser receives a Secure, HttpOnly, SameSite=Lax `__Host-benmore_session` cookie. Let the browser store it. Reload for the signed-in account and a fresh CSRF token. If the answer is lost, check the account before starting again. A committed code cannot be reused.
+
+For signup, declare `sign_in_code: signup` at a separate path. Use the same request format. The framework creates a passwordless account with a generated username for an unused identifier. Email signup verifies the address. SMS never verifies an email address. `auth.signup: false` blocks signup. The only optional steps are unconditional `run: sql` steps before the final response. They execute on successful proof inside the signup transaction. Bind the new account as `:signup_user_id`. For example, when your app has a `consents` table, require the affirmative choice in the verify request and check that one row was written.
+
+    on:
+      request:
+        method: POST
+        path: /api/code-signup
+        strict_json: true
+        transaction: true
+    jobs:
+      finish:
+        steps:
+          - run: sql
+            query: INSERT INTO consents(user_id, policy) SELECT :signup_user_id, 'terms-v1' WHERE :accept_terms = 'yes'
+            expect_rows: 1
+          - run: respond
+            with: { sign_in_code: signup }
+
+A failed write or commit leaves no new account, consent or cookie. Only the successful commit consumes the proof. For reauthentication use `sign_in_code: reauth` and add `auth: required` under `on.request`. Send and verify in the same signed-in browser for its own identifier. Success rotates that session, preserves its expiry and counts as recent sign-in for passkey registration. See api(at:"auth.passkeys").
+
+Use one synchronous job per file. Leave out webhook verification, custom response fields, conditions, retry and error handlers. For native apps see api(at:"oauth.native_sign_in"). For a trusted service that already supplies a fresh session see api(at:"flows.session_from").
