@@ -1,0 +1,21 @@
+# flows/contract-pdf.yaml: the worker converts the uploaded DOCX and keeps the PDF's path
+on:
+  request: { method: POST, path: /api/contracts/:id/pdf, auth: required, mode: async }
+jobs:
+  convert:
+    steps:
+      - id: contract
+        run: sql
+        query: SELECT id, docx_url FROM contracts WHERE id = :id AND user_id = :user_id
+        expect_rows: 1
+      - id: pdf
+        run: convert_to_pdf
+        with:
+          source_path: "${{ steps.contract.outputs.first.docx_url }}"
+          record: { table: contracts, id: "${{ steps.contract.outputs.first.id }}" }
+      - run: sql
+        query: UPDATE contracts SET pdf_path = :p, pdf_pages = :n WHERE id = :id
+        params:
+          p: "${{ steps.pdf.outputs.path }}"
+          n: "${{ steps.pdf.outputs.page_count }}"
+          id: "${{ steps.contract.outputs.first.id }}"

@@ -1,0 +1,21 @@
+contacts_are_private:
+  as_user: "alex@example.com"
+  users: ["sam@example.com"]
+  steps:
+    - api: "POST /api/contacts"
+      json: {name: "River"}
+      save: {contact_id: "id"}
+      expect: {status: 200}
+    - get: "/api/contacts/{{contact_id}}"
+      expect: {status: 200, json: {name: "River"}}
+    - set_auth: "sam_token"
+    - get: "/api/contacts"
+      expect: {status: 200, json_length: 0}
+    - get: "/api/contacts/{{contact_id}}"
+      expect: {status: 404}
+    - api: "PATCH /api/contacts/{{contact_id}}"
+      json: {name: "Changed"}
+      expect: {status: 404}
+    - set_auth: "alex_token"
+    - get: "/api/contacts/{{contact_id}}"
+      expect: {status: 200, json: {name: "River"}}

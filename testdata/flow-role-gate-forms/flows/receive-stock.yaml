@@ -1,0 +1,14 @@
+# flows/receive-stock.yaml - a role gate that names several roles: a caller
+# who holds any of them passes, and so does a global admin.
+on:
+  request:
+    method: POST
+    path: /api/receive-stock
+    role: [warehouse, manager]
+jobs:
+  receive:
+    steps:
+      - run: sql
+        with: { query: "INSERT INTO stock_moves (sku, kind, moved_by) VALUES (:sku, 'receive', :user_id)" }
+      - run: respond
+        with: { status: 201, json: { received: true } }

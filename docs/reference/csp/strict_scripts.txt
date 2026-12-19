@@ -1,0 +1,16 @@
+Use this app.yaml setting to allow same-origin scripts and exact hashes of trusted inline scripts.
+
+csp:
+  strict_scripts: true
+
+The default is false. Use a boolean. The default module import map and the framework's fixed initialization scripts have built-in hashes. Use same-origin external modules for application code. Replace inline event attributes such as `onclick` with `addEventListener`. The script policy omits `'unsafe-inline'` and `'unsafe-eval'`. The style policy is unchanged.
+
+To allow exactly `<script>document.body.dataset.ready='yes'</script>`, add its hash in the same block.
+
+csp:
+  strict_scripts: true
+  script_src: "'sha256-fEaCm6qaTVFu1lIBxV1M7LlLu1zyOUvhUspuiT773/Y='"
+
+Hash the exact UTF-8 script body between the tags, including whitespace and line breaks. Use space-separated, single-quoted SHA-256 sources in one string (maximum 2048 bytes). Recompute the hash whenever the script changes. A custom import map needs the hash of its served contents, including versioned URLs. Prefer the default import map. Keep dynamic values out of executable code.
+
+Third-party origins, wildcards and unsafe keywords in `script_src` are refused in strict mode. A reference to a CDN in your app does not grant permission to load its scripts. This includes external map libraries, analytics tags and payment widgets. Test sign-in, form submission and affected integrations in dev before promoting. Inspect the browser console for blocked scripts. Commas, semicolons and line breaks in source lists are refused in strict mode.

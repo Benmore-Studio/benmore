@@ -1,0 +1,7 @@
+[
+  "**Every segment is billed by the carrier**, so quotas are tight. Bulk/marketing SMS is not what this service is for.",
+  "**Self-hosted apps** have no platform service - configure SMS_ACCOUNT_SID/SMS_AUTH_TOKEN (Twilio) or SMS_WEBHOOK_URL.",
+  "**Segments**: messages over 160 GSM chars split into multiple billed segments; keep OTP messages short.",
+  "**Hook keys are allowlisted at write time.** An unrecognized key (`sms_body:`, `text:` at entry root, `send_email:`) is DROPPED silently by the YAML parser - the hook would fire and do nothing. `benmore check` and write_file reject it instead; a hook that parses to no action at all also logs a loud warning at boot.",
+  "**A send needs a sending number whose carrier registration is complete.** `benmore sms <app>` shows the state. Without one a send fails with an error; it is not queued."
+]

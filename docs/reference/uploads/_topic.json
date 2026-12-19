@@ -1,0 +1,26 @@
+{
+  "keys": [
+    "cli",
+    "hipaa",
+    "file_identity",
+    "feature_gate",
+    "ownership_persistence",
+    "refused_create_files",
+    "transform_security",
+    "summary",
+    "storage_backends",
+    "storage_allowance",
+    "size_limits",
+    "private_ownership",
+    "public_vs_private",
+    "deletion_example",
+    "private_deletion",
+    "public_deletion",
+    "endpoint",
+    "sdk_upload",
+    "files_endpoint",
+    "multipart_bodies",
+    "js_snippet",
+    "gotchas"
+  ]
+}

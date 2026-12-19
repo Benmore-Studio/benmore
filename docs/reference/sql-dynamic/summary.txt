@@ -1,0 +1,1 @@
+`run: sql_dynamic` substitutes raw SQL text. Reserve it for fixed fragments from trusted configuration. Use `run: sql` with bound parameters for data.

@@ -1,0 +1,5 @@
+site_name: "Private contacts"
+auth:
+  identifier: email
+access:
+  contacts: self

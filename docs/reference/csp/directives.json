@@ -1,0 +1,9 @@
+{
+  "script_src": "JavaScript origins in default mode or exact quoted SHA-256 hashes in strict mode.",
+  "style_src": "stylesheet sources (Mapbox GL CSS, custom CDN themes)",
+  "img_src": "image sources, including map tiles (OSM: https://*.tile.openstreetmap.org)",
+  "font_src": "@font-face sources",
+  "connect_src": "XHR / fetch / WebSocket destinations (Mapbox tile API: https://api.mapbox.com; a WebSocket feed: wss://stream.example.com)",
+  "frame_src": "iframe sources (Google Maps embed: https://www.google.com, Stripe checkout: https://js.stripe.com)",
+  "strict_scripts": "Boolean, default false. Restrict scripts to this origin and approved hashes (see strict_scripts)."
+}

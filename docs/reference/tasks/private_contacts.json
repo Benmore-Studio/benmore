@@ -1,0 +1,29 @@
+[
+  "Build your first app with private contacts. Each user can see and edit only their own records. The included YAML test switches accounts to check that rule.",
+  {
+    "file": "app.yaml",
+    "content": "site_name: \"Private contacts\"\nauth:\n  identifier: email\naccess:\n  contacts: self"
+  },
+  {
+    "file": "schema.prisma",
+    "content": "model Contact {\n  id     Int    @id @default(autoincrement())\n  name   String\n  userId Int    @map(\"user_id\")\n\n  @@map(\"contacts\")\n}"
+  },
+  {
+    "file": "tests/ownership.yaml",
+    "content": "contacts_are_private:\n  as_user: \"alex@example.com\"\n  users: [\"sam@example.com\"]\n  steps:\n    - api: \"POST /api/contacts\"\n      json: {name: \"River\"}\n      save: {contact_id: \"id\"}\n      expect: {status: 200}\n    - get: \"/api/contacts/{{contact_id}}\"\n      expect: {status: 200, json: {name: \"River\"}}\n    - set_auth: \"sam_token\"\n    - get: \"/api/contacts\"\n      expect: {status: 200, json_length: 0}\n    - get: \"/api/contacts/{{contact_id}}\"\n      expect: {status: 404}\n    - api: \"PATCH /api/contacts/{{contact_id}}\"\n      json: {name: \"Changed\"}\n      expect: {status: 404}\n    - set_auth: \"alex_token\"\n    - get: \"/api/contacts/{{contact_id}}\"\n      expect: {status: 200, json: {name: \"River\"}}"
+  },
+  {
+    "check": "Run `benmore new contacts --starter private_contacts`, then `benmore test contacts --app`. Expect one passing test, `contacts_are_private`. Alex creates and reads a contact. Sam gets an empty list and a 404 for both the direct read and the edit. Alex reads the original name again.",
+    "notes": [
+      "This is a complete API example. You can run the test without deploying or signing in. It uses a disposable copy of the app.",
+      "The model maps to `contacts`, so the endpoint is `/api/contacts`. The framework sets `user_id` from the signed-in account. The client sends only `name`.",
+      "The `self` rule applies to ordinary accounts. Administrators can see all rows. For a manager who can see everyone's records, read `tasks.owner_records`."
+    ],
+    "read_next": [
+      "schema.example",
+      "access.how",
+      "verification.test_keys",
+      "verification.test_variables"
+    ]
+  }
+]
