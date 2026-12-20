@@ -1,0 +1,46 @@
+on:
+  request:
+    method: POST
+    path: /api/flows/draft-submit
+    auth: required
+    transaction: true
+
+jobs:
+  submit:
+    steps:
+      - id: claim
+        run: sql
+        with:
+          query: |
+            UPDATE drafts
+               SET status = 'submitted'
+             WHERE id = :did AND status IN ('open', 'pending')
+          params:
+            did: "${{ draft_id | default:'' }}"
+        expect_rows: "=1"
+
+      - id: note
+        if: "${{ note | default:'' }}"
+        run: sql
+        with:
+          query: |
+            UPDATE drafts
+               SET detail = COALESCE(NULLIF(detail, '') || char(10), '') || :note
+             WHERE id = :did
+          params:
+            note: "${{ note | default:'' }}"
+            did: "${{ draft_id | default:'' }}"
+
+      - id: final
+        run: sql
+        with:
+          query: "SELECT status FROM drafts WHERE id = :did"
+          params:
+            did: "${{ draft_id | default:'' }}"
+
+      - run: respond
+        with:
+          status: 200
+          json:
+            ok: true
+            status: "${{ steps.final.outputs.status }}"

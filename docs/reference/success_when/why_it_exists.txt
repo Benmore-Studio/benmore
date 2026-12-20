@@ -1,0 +1,1 @@
+Without it, a step that returns 200 with an error envelope passes that envelope into the next upsert, and the fault shows up several steps later as bad rows in a table. `success_when:` stops the bad shape at the source.

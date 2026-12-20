@@ -1,0 +1,15 @@
+{
+  "keys": [
+    "connection_controls",
+    "provider_hardening",
+    "connector_grants",
+    "app_provider",
+    "native_sign_in",
+    "summary",
+    "config_yaml",
+    "email_verification",
+    "configuration_notes",
+    "flow",
+    "js_snippet"
+  ]
+}

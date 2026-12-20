@@ -1,0 +1,1 @@
+A concurrent double submit for the same table, row_id, requester, approver_email and title returns the stored pending request's id and notifies once. The check and insert share one SQL statement. Startup drops the old unique index so that account removal can clear an address even when this makes two existing requests look identical.

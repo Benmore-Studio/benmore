@@ -1,0 +1,1 @@
+Restrict the route to the appropriate role. A role check does not make stored data, API responses or model output safe SQL.

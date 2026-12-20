@@ -1,0 +1,26 @@
+# When `pwa.icon` is not set, the manifest lists an icon the app serves:
+# static/favicon.svg, one entry typed image/svg+xml with sizes "any". It does
+# not list /static/icon-512.png, a file this app (like every scaffolded app)
+# does not have and that would answer 404.
+manifest_lists_an_icon_the_app_has:
+  anon: true
+  steps:
+    - get: "/manifest.json"
+      expect:
+        status: 200
+        contains:
+          - '"src": "/static/favicon.svg?v='
+          - '"type": "image/svg+xml"'
+          - '"sizes": "any"'
+          - '"name": "Icon fixture"'
+        not_contains:
+          - "icon-512.png"
+          - "192x192"
+    - get: "/static/favicon.svg"
+      expect:
+        status: 200
+        contains: "<svg"
+    # The path the manifest does not name is not a file here.
+    - get: "/static/icon-512.png"
+      expect:
+        status: 404

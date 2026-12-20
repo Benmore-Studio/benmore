@@ -1,0 +1,21 @@
+{
+  "keys": [
+    "extract_text",
+    "extract_text_access",
+    "extract_text_flow",
+    "convert_to_pdf",
+    "convert_to_pdf_flow",
+    "export_docx",
+    "export_docx_flow",
+    "signature_steps",
+    "runtime_cleanup",
+    "availability",
+    "failed_renders",
+    "hosted_renderer",
+    "summary",
+    "endpoint",
+    "js_snippet",
+    "requirements",
+    "gotchas"
+  ]
+}

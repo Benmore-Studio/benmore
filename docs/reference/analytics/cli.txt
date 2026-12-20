@@ -1,0 +1,3 @@
+`benmore analytics <app> [--env dev|prod]` reads the instance's last 7 days. With no `--env` and no pin the CLI reads prod once the app has a prod instance, else dev. The dashboard and CLI include `pageviews`, `unique_visitors`, `sessions`, `bounce_rate`, `avg_duration_ms`, `pages_per_session`, `new_visitors`, `returning_visitors`, `live_visitors`, `prev_pageviews`, `prev_unique_visitors` and the lists `top_pages`, `top_referrers`, `entry_pages`, `exit_pages`, `devices`, `browsers`, `countries`, `campaigns`, `funnels` and `daily`.
+
+MCP `get_analytics` takes `days` (default 7, maximum 90) and returns pageviews, unique visitors, sessions, `bounce_rate_pct` when sessions exist, top pages, top referrers, devices, browsers and the daily trend.
