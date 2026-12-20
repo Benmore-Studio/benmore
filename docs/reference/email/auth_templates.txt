@@ -1,0 +1,22 @@
+Framework auth emails (email verification, password reset, OTP codes, email-change confirmation, and email-changed security notices) render inside the app's branded HTML email shell by default using app.yaml branding: seo.site_name, seo.logo (or seo.favicon), seo.footer, and brand (or colors.primary / colors.brand).
+
+To customize the copy, subject, or layout of any framework auth email, add the matching HTML file under emails/:
+
+- emails/auth-verify-email.html - signup and verification-resend links. Variables: {{url}}, {{email}}, {{intro}}.
+- emails/auth-reset-password.html - password reset links. Variables: {{url}}, {{email}}.
+- emails/auth-otp.html - sign-in and sign-up 6-digit OTP codes. Variables: {{code}}, {{email}}, {{expires_minutes}}, {{intro}}.
+- emails/auth-confirm-email-change.html - new-address confirmation links. Variables: {{url}}, {{email}}.
+- emails/auth-email-changed.html - security notice sent to the previous address. Variables: {{old_email}}, {{new_email}}.
+
+All five templates also receive app brand variables: {{site_name}}, {{site_url}}, {{logo_url}}, {{brand_color}}, and {{footer}}. Placeholders use standard Benmore {{var}} syntax with context-aware HTML escaping.
+
+To customize the subject line, add optional YAML frontmatter at the top of the file:
+
+---
+subject: Welcome to {{site_name}} - confirm your email
+---
+<!doctype html>...
+
+Control characters (CR/LF/NUL) are stripped from rendered subjects. If a custom template for a link or OTP email omits the required {{url}} or {{code}} (or renders empty), the runtime logs a warning and falls back to the built-in branded email so users are never locked out.
+
+Framework-owned auth confirmation pages (/verify-email, /settings/confirm-email, and /auth/change-password) automatically inherit app.yaml branding (seo.site_name, same-origin seo.logo or seo.favicon, and brand / colors.primary / theme with automatic light and dark modes) while preserving strict framing (frame-ancestors 'none', X-Frame-Options: DENY), Referrer-Policy: same-origin, Cache-Control: no-store, and scriptless CSP protections.

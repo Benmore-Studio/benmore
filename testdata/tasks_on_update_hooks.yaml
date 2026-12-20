@@ -1,0 +1,24 @@
+  tasks:
+    # A task can only be assigned to an active group member.
+    - when: assignee != '' AND assignee != old_assignee
+      sql: |
+        UPDATE tasks
+           SET assignee_id = (
+             SELECT member_user_id FROM org_memberships
+              WHERE group_id = tasks.group_id AND status = 'active'
+                AND member_email = '{{assignee}}'
+           )
+         WHERE id = {{id}}
+    - when: assignee = '' AND old_assignee != ''
+      sql: UPDATE tasks SET assignee_id = NULL WHERE id = {{id}}
+    - when: status = 'done'
+      sql: |
+        INSERT INTO activities (group_id, actor_user_id, actor_email, kind, target_id, target_label)
+        SELECT {{group_id}}, u.id, u.email, 'task_completed', {{id}}, '{{name}}'
+          FROM _benmore_users AS u
+         WHERE u.id = {{user_id}} AND '{{old_status}}' <> 'done'
+    - when: assignee_id IS NOT NULL
+      sql: |
+        INSERT INTO _benmore_notifications (user_id, title, body, type, link, read, created_at)
+        SELECT {{assignee_id}}, 'Assignment', '{{name}}', 'info', '/tasks', 0, CURRENT_TIMESTAMP
+         WHERE '{{old_assignee_id}}' <> '{{assignee_id}}' AND {{user_id}} <> {{assignee_id}}

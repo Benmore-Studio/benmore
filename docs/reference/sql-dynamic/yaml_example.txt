@@ -1,0 +1,16 @@
+# Set ORDER_SORT to status in trusted deployment configuration.
+on:
+  request:
+    method: POST
+    path: /api/ai/orders-by-status
+    auth: required
+    role: admin
+
+jobs:
+  ask:
+    steps:
+      - id: result
+        run: sql_dynamic
+        query: "SELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY ${{ env.ORDER_SORT }}"
+      - run: respond
+        with: { status: 200, json: { rows: "${{ steps.result.outputs.rows }}" } }

@@ -1,0 +1,10 @@
+[
+  "GET / → static/index.html",
+  "GET /.well-known/apple-app-site-association → static/.well-known/apple-app-site-association served as application/json. Save the JSON without a file extension. A missing file returns 404.",
+  "GET /<x> → static/<x>.html  (or static/<x>/index.html)",
+  "GET /<x>/<y> → static/<x>/<y>.html",
+  "GET /static/<name>.js → check for static/<name>.tsx → compile (or pass through if real .js)",
+  "GET /.well-known/<name> → static/.well-known/<name> when the app ships that file, or the document the framework serves under that name (security.txt, llms.txt, the OAuth metadata). Any other /.well-known name returns 404 whatever the request accepts, and that 404 is left out of the request log.",
+  "Anything else (Accept: text/html) → static/index.html  (SPA fallback). Never for a /.well-known path, a dot-prefixed path segment or a scanner-probe name: those return 404.",
+  "Asset-extension paths (.js, .css, .png, etc.) → real 404 if missing AND no .tsx counterpart"
+]

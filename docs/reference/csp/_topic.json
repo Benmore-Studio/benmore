@@ -1,0 +1,13 @@
+{
+  "keys": [
+    "summary",
+    "strict_scripts",
+    "script_cdns",
+    "directives",
+    "websockets",
+    "media_cdn",
+    "app_yaml_example",
+    "gotchas",
+    "see_also"
+  ]
+}

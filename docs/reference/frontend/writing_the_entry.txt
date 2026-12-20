@@ -1,0 +1,30 @@
+// static/app.tsx
+import bm, { type User, type Message } from 'bm';
+
+async function boot() {
+  const me: User | null = await bm.auth.me();
+  if (!me) { location.href = '/login.html'; return; }
+
+  // Live events tell you when to refetch. They do not contain the row.
+  // Return the refresh promise so reads run one at a time.
+  let active = true;
+  const stop = bm.live.scoped('messages', async () => {
+    const rows = await bm.table('messages').list({ limit: 50 });
+    if (active) render(rows);
+  });
+  window.addEventListener('pagehide', () => { active = false; stop(); }, { once: true });
+  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+}
+boot().catch(err => {
+  console.error('boot:', err);
+  const alert = document.createElement('p');
+  alert.setAttribute('role', 'alert');
+  alert.textContent = 'This page could not load. Refresh the page to try again.';
+  document.body.prepend(alert);
+});
+
+// The Notes starter shows the app name as text. In static/views/notes.tsx a
+// pending save or delete disables the note controls. A failed save preserves the
+// draft. After a write the list refreshes even without a live event. If the
+// change is unconfirmed, check the list before submitting again. A failed
+// refresh offers a retry that only reloads the list.

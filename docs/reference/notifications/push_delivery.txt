@@ -1,0 +1,1 @@
+With `push: true` in app.yaml every notification stored here is also sent to the devices the recipient subscribed with `bm.push.subscribe()`, as a system notification that opens the notification's link. Nothing changes in how a notification is created. Read api(at:"push").

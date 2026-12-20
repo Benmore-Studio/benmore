@@ -1,0 +1,9 @@
+{
+  "keys": [
+    "summary",
+    "commands",
+    "agent_setup",
+    "installer",
+    "updates"
+  ]
+}

@@ -1,0 +1,7 @@
+model Contact {
+  id     Int    @id @default(autoincrement())
+  name   String
+  userId Int    @map("user_id")
+
+  @@map("contacts")
+}

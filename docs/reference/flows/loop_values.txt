@@ -1,0 +1,3 @@
+Each `for_each` iteration starts with the named results of its body cleared. If an `if:` branch skips a step, the previous item’s output is unavailable. A repeated API call replaces its whole result, including nested fields. To carry a total across items, initialize a variable before the loop and update it with `run: set`. After the loop, the last iteration’s results remain available.
+
+Each `for_each` iteration replaces the entire loop variable, including flattened nested objects and array elements. A missing field belongs to that row: use an explicit default for optional values; without one, the step fails on the unresolved reference and the flow stops instead of reusing a previous row's value.

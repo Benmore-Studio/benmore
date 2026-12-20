@@ -1,0 +1,16 @@
+# flows.yaml - fetch data with SQL, compute with JS, persist the result.
+- id: lead
+  query: SELECT * FROM leads WHERE id = :id
+
+- id: score
+  run: compute
+  with:
+    module: scoring-model          # static/scoring-model.ts (extension optional)
+    function: scoreLead            # a named export from that module
+    args: ${{ steps.lead.outputs.first }}
+    timeout: 10s                   # optional, default 5s
+
+- run: sql
+  query: UPDATE leads SET score = :score WHERE id = :id
+  params:
+    score: ${{ steps.score.outputs }}
