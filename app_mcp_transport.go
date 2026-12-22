@@ -83,12 +83,17 @@ func serveAppMCP(w http.ResponseWriter, r *http.Request, app *App, resource stri
 	}
 	server := sdk.NewServer(&sdk.Implementation{Name: manifest.Connector.ID, Version: manifest.Connector.Version}, &sdk.ServerOptions{Capabilities: capabilities})
 	widgets := appMCPGenerationWidgets(r.Context(), generation)
-	authorized := func(ctx context.Context) bool {
+	// nil while the caller holds what it was let in with; databaseFault tells
+	// a check that could not be made from a refusal.
+	authorized := func(ctx context.Context) error {
 		if ctx.Err() != nil || !appMCPGenerationCurrent(app, generation) {
-			return false
+			return errAppMCPGrantDenied
 		}
 		current, identity, err := resolveAppMCPAccessForGeneration(ctx, app, generation, raw, resource, time.Now())
-		return err == nil && current.ID == grant.ID && appMCPAuthorityUnchanged(actor, identity)
+		if err == nil && (current.ID != grant.ID || !appMCPAuthorityUnchanged(actor, identity)) {
+			err = errAppMCPGrantDenied
+		}
+		return err
 	}
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
@@ -103,7 +108,7 @@ func serveAppMCP(w http.ResponseWriter, r *http.Request, app *App, resource stri
 			if method == "subscriptions/listen" {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Connector subscriptions are unavailable."}
 			}
-			if !authorized(ctx) {
+			if authorized(ctx) != nil {
 				record(nil, errors.New("connector authorization denied"), "denied")
 				return nil, errors.New("connector authorization denied")
 			}
@@ -135,7 +140,7 @@ func serveAppMCP(w http.ResponseWriter, r *http.Request, app *App, resource stri
 					inventory.TTLMs, inventory.CacheScope = 0, "private"
 				}
 			}
-			if !authorized(ctx) {
+			if authorized(ctx) != nil {
 				record(result, errors.New("connector authorization changed"), "unknown")
 				return nil, errors.New("connector authorization denied")
 			}
@@ -188,7 +193,13 @@ func serveAppMCP(w http.ResponseWriter, r *http.Request, app *App, resource stri
 		serverError(w, r, app, "_mcp", errors.New("connector result exceeded the response limit"), "connector result limit exceeded")
 		return
 	}
-	if !authorized(r.Context()) {
+	if err := authorized(r.Context()); databaseFault(err) {
+		// The call may have run, so no Retry-After: a client must not repeat
+		// it by itself.
+		w.Header().Set(requestIDHeader, noteServerError(r, "connector authorization", err))
+		http.Error(w, "connector temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	} else if err != nil {
 		http.Error(w, "connector authorization denied", 403)
 		return
 	}

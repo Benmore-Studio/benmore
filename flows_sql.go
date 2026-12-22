@@ -201,6 +201,9 @@ func execStepSQL(ctx *FlowContext, step *FlowStep) error {
 	if err := flowSQLUnboundParamsError(query); err != nil {
 		return err
 	}
+	if err := flowSQLNameRefError(step.SQL); err != nil {
+		return err
+	}
 	// A reference with no value, in the query or in with.params, stops the
 	// step here. A with.params value keeps the reference as the text
 	// `{{name}}` and a quoted inline one ('${{ x }}') stays in the string, so
@@ -418,6 +421,27 @@ func flowSQLUnboundParamsError(query string) error {
 	}
 	return fmt.Errorf("sql: %s and %s are not set: the request sent no fields of those names and the step's with.params does not define them",
 		strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
+}
+
+// flowSQLNameRefError refuses a reference inside a quoted name ("{{x}}",
+// [{{x}}], `{{x}}`). SQLite takes no parameter there, and reads a double-quoted
+// name it does not know as a string, so the step would run on wrong data.
+func flowSQLNameRefError(template string) error {
+	if !strings.Contains(template, "{{") {
+		return nil
+	}
+	kinds := sqlTemplateKinds(template, nil)
+	for i := 0; i < len(template); i++ {
+		n := sqlTemplateRefLen(template, i)
+		if n == 0 {
+			continue
+		}
+		if kinds[i].quoted() && kinds[i] != sqlInSingleQuote {
+			return fmt.Errorf("sql: %s is inside a quoted name, where a value cannot be bound; for a text value drop the quotes around it", template[i:i+n])
+		}
+		i += n - 1
+	}
+	return nil
 }
 
 // flowQueryWriteCount is the rows-changed count of a statement that ran

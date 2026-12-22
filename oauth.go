@@ -565,7 +565,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	// build, where OAuth just creates the session above and falls through to
 	// the normal redirect below.
 	if cliPort != "" {
-		if oauthMintCLIToken(w, r, app, email, cliPort) {
+		if oauthMintCLIToken(w, r, app, &Session{ID: sessionStorageKey(sessionID), UserID: userID, Email: email}, cliPort) {
 			return
 		}
 		// No CLI token issued (framework build or invalid port) - fall through.

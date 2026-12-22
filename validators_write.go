@@ -296,6 +296,15 @@ func writeGateVerdict(appDir, path, content string, gate, deferred bool, pending
 			add(gateYAMLLimit, fmt.Sprintf("yaml resource limit in %s: %v", path, err))
 			return newGateVerdict(issues, rules, nil, writeRejectionFooter), nil
 		}
+		// The validators below take a file of white space for an empty one,
+		// but YAML knows fewer kinds of it: a file holding one form feed does
+		// not load.
+		if strings.TrimSpace(content) == "" {
+			var probe any
+			if err := decodeConfigYAML([]byte(content), &probe); err != nil {
+				add(gateYAMLSyntax, fmt.Sprintf("yaml syntax in %s: %v", path, err))
+			}
+		}
 	}
 
 	// Hardcoded-credential gate (any file type): a committed secret leaks into

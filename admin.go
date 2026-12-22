@@ -184,6 +184,10 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			http.Redirect(w, r, "/_admin/tools?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 			return
 		}
+		// The form arrived after adminAuth's check.
+		if refuseLapsedAdmin(w, r, app, app.DB, session) {
+			return
+		}
 		// Execute steps
 		if targetFlow.Transaction {
 			tx, err := app.DB.Begin()

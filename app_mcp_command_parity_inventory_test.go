@@ -267,6 +267,7 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	// Admin panel rules on the generic handlers (admin_read_only.go, user_identifier_update.go).
 	"userAddressRefusal":         {nil, "the address rule for a _benmore_users row made through the admin panel (sign-up's validator and the auth.domain gate); command SQL cannot write framework tables, so no command stores an account's address"},
 	"adminRefusedReadOnlyColumn": {nil, "admin.yaml read-only columns constrain the admin panel's own write route only (a request it marked); /api/<table>, flows and commands are the app's writes and are not limited by a panel setting"},
+	"adminPanelWriteLapsed":      {[]string{"appMCPCommandSessionAuthority"}, "asks again whether the admin behind a panel write (a request that route marked) is still one, since the panel shows every row; a command loads its session and actor again through its own transaction"},
 }
 
 // packageCalls parses the package's non-test sources and returns, for the named

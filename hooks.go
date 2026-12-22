@@ -1032,75 +1032,63 @@ func interpolateRowSafeForApp(template string, row map[string]any, app *App) (st
 	return interpolateRowSafeValues(interpolateEnvForApp(template, app), row)
 }
 
-func interpolateRowSafeValues(result string, row map[string]any) (string, []any) {
+// interpolateRowSafeValues binds a row's values into the author's SQL. Only a
+// reference in code or in a string literal is replaced (sqlTemplateKinds); a
+// comment and a quoted name keep their text, and `:name` in a string is text.
+func interpolateRowSafeValues(template string, row map[string]any) (string, []any) {
 	var args []any
 	var output strings.Builder
-	inString := false // track if we're inside a SQL string literal
-	i := 0
-	for i < len(result) {
-		// Track SQL string literals (single quotes)
-		if result[i] == '\'' && (i == 0 || result[i-1] != '\\') {
-			// Check if this is the start of '{{key}}' pattern (entire value is a placeholder)
-			if !inString && i+3 < len(result) && result[i+1] == '{' && result[i+2] == '{' {
-				end := strings.Index(result[i+3:], "}}'")
-				if end >= 0 {
-					key := result[i+3 : i+3+end]
-					if val, ok := row[key]; ok {
-						output.WriteByte('?')
-						args = append(args, val)
-						i = i + 3 + end + 3
-						continue
-					}
-				}
+	kinds := sqlTemplateKinds(template, func(ref string) bool {
+		_, ok := row[ref]
+		return ok
+	})
+	bind := func(val any, next int) {
+		writeSQLParam(&output, template[next:])
+		args = append(args, val)
+	}
+	for i := 0; i < len(template); {
+		// '{{key}}': the whole string is the value, bound as it is stored.
+		if ref, n := sqlWholeStringRef(template, kinds, i); n > 0 {
+			if val, ok := row[ref]; ok {
+				bind(val, i+n)
+				i += n
+				continue
 			}
-			inString = !inString
 		}
-
-		// Handle {{key}} - different behavior inside vs outside string literals
-		if i+2 < len(result) && result[i] == '{' && result[i+1] == '{' {
-			end := strings.Index(result[i+2:], "}}")
-			if end >= 0 {
-				key := result[i+2 : i+2+end]
-				if val, ok := row[key]; ok {
-					if inString {
-						// Inside a SQL string literal: close string, concat param, reopen
-						// 'Deal {{title}} won' → 'Deal '||?||' won'
-						output.WriteString("'||?||'")
-						args = append(args, val) // concatenated into text - keep as string
-					} else {
-						// Outside string: direct parameter binding. Coerce
-						// numeric-looking strings so `amount > 10000` compares
-						// numerically (see coerceNumericBind for the SQLite
-						// text-affinity trap this avoids).
-						output.WriteByte('?')
-						args = append(args, coerceNumericBind(val))
-					}
-					i = i + 2 + end + 2
+		if n := sqlTemplateRefLen(template, i); n > 0 {
+			if val, ok := row[template[i+2:i+n-2]]; ok {
+				switch kinds[i] {
+				case sqlInSingleQuote:
+					// Close the string, add the value, reopen it:
+					// 'Deal {{title}} won' → 'Deal '||?||' won'
+					output.WriteString("'||?||'")
+					args = append(args, val)
+					i += n
 					continue
+				case sqlCode:
+					// Coerce numeric-looking strings so `amount > 10000`
+					// compares numerically (see coerceNumericBind for the
+					// SQLite text-affinity trap this avoids).
+					bind(coerceNumericBind(val), i+n)
+					i += n
+					continue
+				case sqlInDoubleQuote, sqlInBracket, sqlInBacktick, sqlInLineComment, sqlInBlockComment:
 				}
 			}
 		}
-
-		// Handle :name - SQL named-parameter syntax. Only outside string
-		// literals (SQLite treats `:name` inside a string as text). The
-		// key character set matches identifier rules: letter / digit /
-		// underscore, must start with letter or underscore.
-		if !inString && result[i] == ':' && i+1 < len(result) &&
-			(isLetter(result[i+1]) || result[i+1] == '_') {
+		// :name, SQL named-parameter syntax.
+		if kinds[i] == sqlCode && template[i] == ':' && i+1 < len(template) && (isLetter(template[i+1]) || template[i+1] == '_') {
 			j := i + 1
-			for j < len(result) && (isLetter(result[j]) || isDigit(result[j]) || result[j] == '_') {
+			for j < len(template) && (isLetter(template[j]) || isDigit(template[j]) || template[j] == '_') {
 				j++
 			}
-			key := result[i+1 : j]
-			if val, ok := row[key]; ok {
-				output.WriteByte('?')
-				args = append(args, coerceNumericBind(val))
+			if val, ok := row[template[i+1:j]]; ok {
+				bind(coerceNumericBind(val), j)
 				i = j
 				continue
 			}
 		}
-
-		output.WriteByte(result[i])
+		output.WriteByte(template[i])
 		i++
 	}
 	return output.String(), args

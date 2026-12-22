@@ -371,8 +371,12 @@ func sqlBindValue(s string) any {
 	return s
 }
 
-// interpolateCtxSafe replaces {{var}} with ? placeholders for SQL parameterization.
-// Processes left-to-right through the string to maintain correct arg ordering.
+// interpolateCtxSafe replaces {{var}} and :name with ? placeholders for SQL
+// parameterization, left to right so that arguments line up with them. Only a
+// reference in code becomes one (sqlTemplateKinds): in a string literal the
+// value is written escaped, `:name` there is text, and nothing in a comment is
+// touched. A reference in a quoted name stays as written, and
+// flowSQLNameRefError stops the step.
 func interpolateCtxSafe(template string, ctx *FlowContext) (string, []any) {
 	// First pass: replace :param with ? placeholders (path params are user
 	// input, must be parameterized). Scan the TEMPLATE for `:identifier`
@@ -383,6 +387,7 @@ func interpolateCtxSafe(template string, ctx *FlowContext) (string, []any) {
 	// the token boundary is the identifier's own end.
 	var paramResult strings.Builder
 	var paramArgs []any
+	var paramNames []string
 	pi := 0
 	for pi < len(template) {
 		c := template[pi]
@@ -406,6 +411,7 @@ func interpolateCtxSafe(template string, ctx *FlowContext) (string, []any) {
 		// strictly left to right, so a `:name` after a `{{ }}` ref does
 		// not bind in the ref's slot. (\x00 cannot occur in YAML SQL.)
 		fmt.Fprintf(&paramResult, "\x00%d\x00", len(paramArgs))
+		paramNames = append(paramNames, name)
 		// NullParams sidecar: a source expression that resolved to Go nil
 		// binds SQL NULL rather than the empty string.
 		if ctx.NullParams != nil && ctx.NullParams[name] {
@@ -425,67 +431,57 @@ func interpolateCtxSafe(template string, ctx *FlowContext) (string, []any) {
 	// markers from the first pass and `{{ }}` refs interleave correctly.
 	args := make([]any, 0, len(paramArgs))
 	var output strings.Builder
+	kinds := sqlTemplateKinds(result, nil)
 	i := 0
 	for i < len(result) {
 		if result[i] == 0 {
 			if end := strings.IndexByte(result[i+1:], 0); end >= 0 {
 				if n, err := strconv.Atoi(result[i+1 : i+1+end]); err == nil && n >= 0 && n < len(paramArgs) {
-					output.WriteByte('?')
-					args = append(args, paramArgs[n])
-					i = i + 1 + end + 1
-					continue
-				}
-			}
-		}
-		// Check for '{{key}}' (quoted placeholder - inline as literal, SQL-escaped)
-		if i+3 < len(result) && result[i] == '\'' && result[i+1] == '{' && result[i+2] == '{' {
-			end := strings.Index(result[i+3:], "}}'")
-			if end >= 0 {
-				expr := strings.TrimSpace(result[i+3 : i+3+end])
-				if val, ok := resolveBindExpr(expr, flatData); ok {
-					// Inline the value inside quotes (escape single quotes to prevent injection)
-					s := valueText(val)
-					s = strings.ReplaceAll(s, "'", "''")
-					output.WriteByte('\'')
-					output.WriteString(s)
-					output.WriteByte('\'')
-					i = i + 3 + end + 3
-					continue
-				}
-				// Note the unresolved ref so the step dispatcher can
-				// halt with a clear error instead of binding the literal
-				// `{{ws.id}}` string into the SQL. Without this branch
-				// the placeholder character (?) below would bind the
-				// quoted literal text as a string param, the row would
-				// land with a malformed foreign key, and the failure
-				// would surface three steps later as a UNIQUE constraint
-				// rollback with no obvious connection to the unresolved
-				// reference.
-				ctx.noteMissingRef(expr)
-			}
-		}
-		// Check for {{key}} (unquoted placeholder)
-		if i+2 < len(result) && result[i] == '{' && result[i+1] == '{' {
-			end := strings.Index(result[i+2:], "}}")
-			if end >= 0 {
-				expr := strings.TrimSpace(result[i+2 : i+2+end])
-				if val, ok := resolveSQLBindExpr(expr, flatData); ok {
-					output.WriteByte('?')
-					// Pipe results stringify by design (resolveBindExpr), so
-					// `{{ rows | length }}` arrives here as "3" - give it the
-					// same canonical-numeric treatment as :params so it
-					// compares numerically too.
-					if s, isStr := val.(string); isStr {
-						val = sqlBindValue(s)
+					next := i + 1 + end + 1
+					if kinds[i] == sqlCode {
+						writeSQLParam(&output, result[next:])
+						args = append(args, paramArgs[n])
 					} else {
-						val = sqlNativeBindValue(val)
+						output.WriteString(":" + paramNames[n])
 					}
-					args = append(args, val)
-					i = i + 2 + end + 2
+					i = next
 					continue
 				}
-				ctx.noteMissingRef(expr)
 			}
+		}
+		n := 0
+		if kinds[i] == sqlCode || kinds[i] == sqlInSingleQuote {
+			n = sqlTemplateRefLen(result, i)
+		}
+		if n > 0 {
+			expr := strings.TrimSpace(result[i+2 : i+n-2])
+			if kinds[i] == sqlInSingleQuote {
+				if val, ok := resolveBindExpr(expr, flatData); ok {
+					// The author's quotes stay; the value cannot end them.
+					output.WriteString(strings.ReplaceAll(valueText(val), "'", "''"))
+					i += n
+					continue
+				}
+			} else if val, ok := resolveSQLBindExpr(expr, flatData); ok {
+				writeSQLParam(&output, result[i+n:])
+				// Pipe results stringify by design (resolveBindExpr), so
+				// `{{ rows | length }}` arrives here as "3" - give it the
+				// same canonical-numeric treatment as :params so it
+				// compares numerically too.
+				if s, isStr := val.(string); isStr {
+					val = sqlBindValue(s)
+				} else {
+					val = sqlNativeBindValue(val)
+				}
+				args = append(args, val)
+				i += n
+				continue
+			}
+			// Note the unresolved ref so the step dispatcher can halt with a
+			// clear error instead of sending the literal `{{ws.id}}` text to
+			// the database, where the row would land with a malformed foreign
+			// key and fail three steps later with no obvious connection to it.
+			ctx.noteMissingRef(expr)
 		}
 		output.WriteByte(result[i])
 		i++

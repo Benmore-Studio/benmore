@@ -150,7 +150,7 @@ func storageLimitRemedy() string { return "Delete data or free disk space, then 
 // oauthMintCLIToken issues a hosted-platform CLI api_token after OAuth. There
 // is no platform here, so it never issues a token - OAuth just creates the
 // session and falls through to the normal redirect.
-func oauthMintCLIToken(w http.ResponseWriter, r *http.Request, app *App, email, cliPort string) bool {
+func oauthMintCLIToken(w http.ResponseWriter, r *http.Request, app *App, session *Session, cliPort string) bool {
 	return false
 }
 
