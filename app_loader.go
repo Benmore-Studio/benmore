@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -119,6 +120,9 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 	db, dbCheck, err := openDBWithPolicyLease(dir, nextEnv, policyLease)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := adoptDataKey(dir, db, nextEnv, !opts.checkOnly); err != nil {
+		return nil, errors.Join(fmt.Errorf("encryption: %w", err), db.Close())
 	}
 	app.DB = db
 	app.dbVerifiedAt, app.dbLocalSQLite = dbCheck.verifiedAt, dbCheck.local

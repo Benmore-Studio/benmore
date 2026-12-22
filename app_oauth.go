@@ -306,20 +306,21 @@ func appOAuthRegisterGrants(w http.ResponseWriter, r *http.Request, app *App, gr
 // appParseAuthorize validates an authorize request from the query (GET) or
 // the approval form (POST) against this app's registered clients.
 func appParseAuthorize(app *App, v url.Values) (oauthAuthorizeParams, int, string) {
-	return appParseAuthorizeWith(app.DB, v, false)
+	p, status, msg, _ := appParseAuthorizeWith(app.DB, v, false)
+	return p, status, msg
 }
 
-func appParseAuthorizeWith(db rowQuerier, v url.Values, strict bool) (oauthAuthorizeParams, int, string) {
+func appParseAuthorizeWith(db rowQuerier, v url.Values, strict bool) (oauthAuthorizeParams, int, string, error) {
 	p := oauthAuthorizeParams{
 		ClientID: v.Get("client_id"), RedirectURI: v.Get("redirect_uri"), State: v.Get("state"),
 		Scope: v.Get("scope"), CodeChallenge: v.Get("code_challenge"), CodeChallengeMethod: v.Get("code_challenge_method"),
 		Resource: v.Get("resource"),
 	}
 	if v.Get("response_type") != "code" {
-		return p, http.StatusBadRequest, "response_type must be 'code'"
+		return p, http.StatusBadRequest, "response_type must be 'code'", nil
 	}
 	if p.CodeChallenge == "" || p.CodeChallengeMethod != "S256" {
-		return p, http.StatusBadRequest, "PKCE required (code_challenge with S256)"
+		return p, http.StatusBadRequest, "PKCE required (code_challenge with S256)", nil
 	}
 	var name, redirectJSON, clientScopes string
 	table := "_benmore_oauth_clients"
@@ -330,9 +331,9 @@ func appParseAuthorizeWith(db rowQuerier, v url.Values, strict bool) (oauthAutho
 		`SELECT name, redirect_uris, scopes FROM `+table+` WHERE client_id = ?`, p.ClientID,
 	).Scan(&name, &redirectJSON, &clientScopes); databaseFault(err) {
 		log.Printf("oauth: read the client: %v", err)
-		return p, http.StatusServiceUnavailable, "temporarily unavailable, try again"
+		return p, http.StatusServiceUnavailable, "temporarily unavailable, try again", err
 	} else if err != nil {
-		return p, http.StatusBadRequest, "unknown client_id"
+		return p, http.StatusBadRequest, "unknown client_id", nil
 	}
 	var uris []string
 	json.Unmarshal([]byte(redirectJSON), &uris)
@@ -344,13 +345,13 @@ func appParseAuthorizeWith(db rowQuerier, v url.Values, strict bool) (oauthAutho
 		}
 	}
 	if !allowed {
-		return p, http.StatusBadRequest, "redirect_uri not registered for this client"
+		return p, http.StatusBadRequest, "redirect_uri not registered for this client", nil
 	}
 	if p.Scope == "" {
 		p.Scope = clientScopes
 	}
 	p.clientName, p.clientScopes = name, clientScopes
-	return p, 0, ""
+	return p, 0, "", nil
 }
 
 // appOAuthGrantScope is the API-token scope an authorization grants, and the

@@ -5,6 +5,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -257,7 +258,12 @@ func currentPasswordProof(app *App, userID int64, password string) (hash string,
 	if isAccountLocked(app.DB, key) {
 		return "", true
 	}
-	app.DB.QueryRow("SELECT COALESCE(password_hash, '') FROM _benmore_users WHERE id = ?", userID).Scan(&hash)
+	if err := app.DB.QueryRow("SELECT COALESCE(password_hash, '') FROM _benmore_users WHERE id = ?", userID).Scan(&hash); err != nil {
+		// Not proven, but not a wrong guess either: it does not count toward
+		// the lockout.
+		log.Printf("auth: current password of user %d could not be checked: %v", userID, err)
+		return "", false
+	}
 	if hash == "" || len(password) > maxPasswordLength || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		recordLoginAttempt(app.DB, key, false)
 		return "", false

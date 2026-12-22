@@ -1066,7 +1066,11 @@ func flowJobActorCheck(app *App, flow *Flow, saved *flowJobActorSnapshot, data m
 	if gid, ok := data["user_group_id"].(string); ok {
 		actor.GroupID = gid
 	}
-	actor.GlobalAdmin = actor.Role == "admin" || UserHasGlobalAdminGrant(app.DB, userID)
+	granted, err := userHasGlobalAdminGrantWith(app.DB, userID)
+	if err != nil && !isNoSuchTable(err) {
+		return nil, jobActorUndecided{fmt.Errorf("the roles of the account this job was queued for could not be read: %w", err)}
+	}
+	actor.GlobalAdmin = actor.Role == "admin" || granted
 	if saved.Version != 0 {
 		actor.GroupID, actor.ActingAsGroup = saved.GroupID, saved.ActingAsGroup
 		actor.Scopes, actor.CredentialScopes = saved.Scopes, saved.CredentialScopes
@@ -1105,7 +1109,10 @@ func flowJobActorCheck(app *App, flow *Flow, saved *flowJobActorSnapshot, data m
 			return nil, fmt.Errorf("the account this job was queued for is no longer a member of the job's tenant; not run")
 		}
 	}
-	actor.Roles = LoadSessionRoles(app.DB, userID, actor.Role, actor.EffectiveGroupID())
+	actor.Roles, err = loadSessionRolesWith(app.DB, userID, actor.Role, actor.EffectiveGroupID())
+	if err != nil && !isNoSuchTable(err) {
+		return nil, jobActorUndecided{fmt.Errorf("the roles of the account this job was queued for could not be read: %w", err)}
+	}
 	actor, err = applySessionRoleScopesWith(app, app.DB, actor, "")
 	if err != nil {
 		return nil, fmt.Errorf("reload queued flow actor roles: %w", err)

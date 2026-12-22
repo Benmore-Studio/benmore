@@ -208,6 +208,9 @@ func reloadAppConfig(app *App) error {
 	if err != nil {
 		return fmt.Errorf("environment: %w", err)
 	}
+	if err := adoptDataKey(app.Dir, app.DB, nextEnv, false); err != nil {
+		return fmt.Errorf("encryption: %w", err)
+	}
 	return reloadAppConfigStaged(app, config, nextEnv)
 }
 

@@ -139,7 +139,9 @@ func newAppReadFixture(t *testing.T) *appReadFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { app.DB.Close() })
+	// Ends the workers the routes start, which would otherwise go on logging
+	// into the tests after this one.
+	t.Cleanup(app.Shutdown)
 	f := &appReadFixture{app: app, mux: buildAppRouteMux(app, false, "http://localhost", true, nil), sessions: map[string]string{}, tokens: map[string]string{}}
 	// Rows are planted without the checks a request goes through.
 	if f.raw, err = sql.Open("sqlite3", filepath.Join(dir, "data.db")+"?_foreign_keys=0&_busy_timeout=5000"); err != nil {
