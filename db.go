@@ -484,6 +484,13 @@ type sqlExecutor interface {
 }
 
 // isNoSuchTable reports a SQLite "no such table" error.
+// finishRows closes a result set and reports whether it was read to its end.
+// Next also returns false when the database fails, often on the first row,
+// which is where SQLite runs the query, and Close does not repeat that error.
+func finishRows(rows *sql.Rows) error {
+	return errors.Join(rows.Err(), rows.Close())
+}
+
 func isNoSuchTable(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table")
 }

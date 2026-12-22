@@ -48,39 +48,37 @@ func StoreOAuthToken(db *sql.DB, userID int64, provider, accessToken, refreshTok
 		tokenType = "Bearer"
 	}
 
-	// Tokens are sealed at rest under a key that survives a restart (an app
-	// without a configured ENCRYPTION_KEY saves its generated one first);
-	// when there is none they are not stored at all (fieldEncryptForDB).
-	encAccess, encErr := fieldEncryptForDB(db, accessToken)
-	if encErr != nil {
-		log.Printf("OAUTH TOKEN: not stored for user %d: %v", userID, encErr)
-		return
-	}
-	// No refresh token in this response (providers send one on the first
-	// consent and usually none on later sign-ins) stores NULL, which the
-	// upsert below reads as "keep the one already stored". Encrypting the
-	// empty string instead would replace it with a token that refreshes
-	// nothing.
-	var encRefresh any
-	if refreshToken != "" {
-		enc, encErr := fieldEncryptForDB(db, refreshToken)
-		if encErr != nil {
-			log.Printf("OAUTH TOKEN: not stored for user %d: %v", userID, encErr)
-			return
+	err := inSealingTx(db, func(tx *sql.Tx) error {
+		encAccess, encRefresh, err := sealOAuthTokens(tx, accessToken, refreshToken)
+		if err != nil {
+			return err
 		}
-		encRefresh = enc
-	}
-	_, err := db.Exec(`
+		_, err = tx.Exec(`
 		INSERT INTO _benmore_oauth_tokens (user_id, provider, access_token, refresh_token, token_type, expires_at, scopes, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
 		ON CONFLICT(user_id, provider) DO UPDATE SET
 			access_token = ?, refresh_token = COALESCE(?, refresh_token),
 			token_type = ?, expires_at = ?, scopes = ?, updated_at = datetime('now')`,
-		userID, provider, encAccess, encRefresh, tokenType, expiresAt, scopes,
-		encAccess, encRefresh, tokenType, expiresAt, scopes)
+			userID, provider, encAccess, encRefresh, tokenType, expiresAt, scopes,
+			encAccess, encRefresh, tokenType, expiresAt, scopes)
+		return err
+	})
 	if err != nil {
-		log.Printf("OAUTH TOKEN: store error for user %d provider %s: %s", userID, provider, err)
+		log.Printf("OAUTH TOKEN: not stored for user %d provider %s: %v", userID, provider, err)
 	}
+}
+
+// sealOAuthTokens seals a provider's answer under a key that survives a
+// restart (an app without a configured ENCRYPTION_KEY saves its generated one
+// first); when there is none it fails and nothing is stored (fieldEncryptForDB).
+// No refresh token in the answer (providers send one on the first consent and
+// usually none later) is NULL, which the writers read as "keep the stored one".
+func sealOAuthTokens(tx *sql.Tx, access, refresh string) (encAccess string, encRefresh any, err error) {
+	if encAccess, err = fieldEncryptForDB(tx, access); err != nil || refresh == "" {
+		return encAccess, nil, err
+	}
+	sealed, err := fieldEncryptForDB(tx, refresh)
+	return encAccess, sealed, err
 }
 
 // GetOAuthToken retrieves the access token for a user+provider.
@@ -95,7 +93,7 @@ func GetOAuthToken(db *sql.DB, appDir string, userID int64, provider string) str
 	if err != nil {
 		return ""
 	}
-	storedAccess := accessToken // as stored: what a refresh replaces
+	stored := accessToken
 	// Decrypt if encrypted. A token sealed under a key the app no longer has
 	// (one generated for an earlier process) opens to nothing: say so, since
 	// the flow that wanted it only sees an empty value.
@@ -119,7 +117,7 @@ func GetOAuthToken(db *sql.DB, appDir string, userID int64, provider string) str
 				clientID := GetEnv(appDir, strings.ToUpper(provider)+"_CLIENT_ID")
 				clientSecret := GetEnv(appDir, strings.ToUpper(provider)+"_CLIENT_SECRET")
 				if refreshed, ok := oauthRefreshExchange(tokenURL, clientID, clientSecret, refreshToken); ok {
-					storeRefreshedOAuthToken(db, userID, provider, storedAccess, refreshed)
+					storeRefreshedOAuthToken(db, userID, provider, stored, accessToken, refreshed)
 					return refreshed.AccessToken
 				}
 			}
@@ -147,32 +145,39 @@ func logOAuthTokenUnreadable(provider string, userID int64) {
 // it. A row left expired would be refreshed again on every call, and a
 // provider that rotates refresh tokens accepts each one only once, so a later
 // call would send a spent one. The update applies only to the row the refresh
-// started from (same stored access token): a connection the user removed, or
-// one a sign-in replaced while the provider was answering, is left as it is.
-func storeRefreshedOAuthToken(db *sql.DB, userID int64, provider, storedAccess string, refreshed oauthRefreshResult) {
-	encAccess, err := fieldEncryptForDB(db, refreshed.AccessToken)
-	if err != nil {
-		log.Printf("OAUTH TOKEN: refreshed token not stored for user %d: %v", userID, err)
-		return
-	}
-	var encRefresh any
-	if refreshed.RefreshToken != "" {
-		enc, err := fieldEncryptForDB(db, refreshed.RefreshToken)
-		if err != nil {
-			log.Printf("OAUTH TOKEN: refreshed token not stored for user %d: %v", userID, err)
-			return
-		}
-		encRefresh = enc
-	}
+// started from: a connection the user removed, or one a sign-in replaced while
+// the provider was answering, is left as it is. A key rotation meanwhile seals
+// the same token again, so the row is recognised by the token it holds.
+func storeRefreshedOAuthToken(db *sql.DB, userID int64, provider, stored, access string, refreshed oauthRefreshResult) {
 	var expiresAt any
 	if refreshed.ExpiresIn > 0 {
 		expiresAt = time.Now().Add(time.Duration(refreshed.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
-	if _, err := db.Exec(`UPDATE _benmore_oauth_tokens
-		SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = datetime('now')
-		WHERE user_id = ? AND provider = ? AND access_token = ?`,
-		encAccess, encRefresh, expiresAt, userID, provider, storedAccess); err != nil {
-		log.Printf("OAUTH TOKEN: storing the refreshed token for user %d provider %s: %s", userID, provider, err)
+	err := inSealingTx(db, func(tx *sql.Tx) error {
+		var now string
+		err := tx.QueryRow("SELECT access_token FROM _benmore_oauth_tokens WHERE user_id = ? AND provider = ?", userID, provider).Scan(&now)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if now != stored {
+			if plain, err := fieldDecryptForDB(tx, now); err != nil || plain != access {
+				return nil
+			}
+		}
+		encAccess, encRefresh, err := sealOAuthTokens(tx, refreshed.AccessToken, refreshed.RefreshToken)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE _benmore_oauth_tokens
+			SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = datetime('now')
+			WHERE user_id = ? AND provider = ?`, encAccess, encRefresh, expiresAt, userID, provider)
+		return err
+	})
+	if err != nil {
+		log.Printf("OAUTH TOKEN: refreshed token not stored for user %d provider %s: %v", userID, provider, err)
 	}
 }
 

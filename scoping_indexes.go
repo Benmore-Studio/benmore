@@ -211,7 +211,7 @@ func indexLeadingColumns(db *sql.DB, table string) (map[string]bool, error) {
 			names = append(names, name)
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := finishRows(rows); err != nil {
 		return nil, err
 	}
 	out := map[string]bool{}
@@ -270,7 +270,7 @@ func dropFrameworkIndexesForColumn(db sqlExecQuerier, table, column string) erro
 		}
 		names = append(names, n)
 	}
-	if err := rows.Close(); err != nil {
+	if err := finishRows(rows); err != nil {
 		return err
 	}
 	for _, n := range names {

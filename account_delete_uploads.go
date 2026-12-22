@@ -229,8 +229,9 @@ func deleteAccountPrivateUploads(ctx context.Context, app *App, uid, actorID int
 		keys = append(keys, key)
 	}
 	if rows != nil {
-		if err := rows.Close(); err != nil {
+		if err := finishRows(rows); err != nil {
 			log.Printf("account delete [%s]: could not list the private files of deleted account %d: %v", name, uid, err)
+			out.Failed++ // at least one is still stored
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(derived)) {

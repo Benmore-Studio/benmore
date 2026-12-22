@@ -285,11 +285,6 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		// An app on a generated per-process key saves it first, so the
 		// enrollment is sealed under a key the next start still has.
 		prepareTOTPSealKey(app.DB)
-		sealed, err := sealTOTPSecret(app.DB, secretB32)
-		if err != nil {
-			serverErrorJSON(w, r, app, "mfa setup", err, "MFA setup could not be saved")
-			return
-		}
 
 		// Store the sealed secret + hashed backup codes (not yet enabled - user
 		// must verify first). Recheck the setup grant inside the transaction:
@@ -306,6 +301,11 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 		} else if refuseEndedCredential(w, r, app, tx, session) {
+			return
+		}
+		sealed, err := sealTOTPSecret(tx, secretB32) // here for the reason inSealingTx gives
+		if err != nil {
+			serverErrorJSON(w, r, app, "mfa setup", err, "MFA setup could not be saved")
 			return
 		}
 		res, err := tx.Exec("UPDATE _benmore_users SET totp_secret = ?, backup_codes = ? WHERE id = ? AND COALESCE(totp_secret, '') = ? AND "+accountActiveSQL(""),

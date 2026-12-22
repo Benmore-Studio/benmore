@@ -19,6 +19,7 @@ package main
 // because every app benefits from these and the cost is trivial.
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -99,30 +100,34 @@ func RegisterDSARRoute(mux appRouteRegistrar, app *App) {
 			}
 		}
 		// Profile from _benmore_users.
-		if rows, err := app.DB.Query("SELECT * FROM _benmore_users WHERE id = ?", session.UserID); err == nil {
-			recs, _ := scanRowsToMaps(rows)
-			rows.Close()
-			if len(recs) > 0 {
-				// Redact secrets even on DSAR (the user can already see
-				// their own data, but secrets aren't personal data - and
-				// a developer column like `payment_token` shouldn't ride
-				// out in a JSON export the user could share unsafely).
-				for col := range recs[0] {
-					if isSensitiveUserColumn(col) {
-						delete(recs[0], col)
-					}
+		profile, err := exportedRows(app.DB, "SELECT * FROM _benmore_users WHERE id = ?", session.UserID)
+		if err != nil {
+			serverError(w, r, app, "data export profile", err, "data export failed")
+			return
+		}
+		if len(profile) > 0 {
+			// Redact secrets even on DSAR (the user can already see
+			// their own data, but secrets aren't personal data - and
+			// a developer column like `payment_token` shouldn't ride
+			// out in a JSON export the user could share unsafely).
+			for col := range profile[0] {
+				if isSensitiveUserColumn(col) {
+					delete(profile[0], col)
 				}
-				out["profile"] = recs[0]
 			}
+			out["profile"] = profile[0]
 		}
 		// Audit log entries for the user.
 		// Export event metadata, never historical snapshots of rows whose
 		// permissions may have changed since the event was recorded.
-		if rows, err := app.DB.Query("SELECT id, table_name, row_id, action, created_at FROM _benmore_audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 1000", session.UserID); err == nil {
-			recs, _ := scanRowsToMaps(rows)
-			rows.Close()
-			visible := make([]map[string]any, 0, len(recs))
-			for _, rec := range recs {
+		audit, err := exportedRows(app.DB, "SELECT id, table_name, row_id, action, created_at FROM _benmore_audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 1000", session.UserID)
+		if err != nil {
+			serverError(w, r, app, "data export audit log", err, "data export failed")
+			return
+		}
+		if audit != nil {
+			visible := make([]map[string]any, 0, len(audit))
+			for _, rec := range audit {
 				table, _ := rec["table_name"].(string)
 				if SessionCanAccessTable(app, table, OpRead, session) && checkScope(session, table, "read") == nil {
 					visible = append(visible, rec)
@@ -137,19 +142,22 @@ func RegisterDSARRoute(mux appRouteRegistrar, app *App) {
 	})
 }
 
-// scanRowsToMaps converts a *sql.Rows iterator into []map[string]any.
-// Used by DSAR + status helpers; not exported because callers should
-// use the typed CRUD layer for everything else.
-func scanRowsToMaps(rows interface {
-	Columns() ([]string, error)
-	Next() bool
-	Scan(dest ...any) error
-}) ([]map[string]any, error) {
+// exportedRows reads the rows of a framework table for the data export: all of
+// them or an error, and nil when the app has no such table.
+func exportedRows(db *sql.DB, query string, args ...any) ([]map[string]any, error) {
+	rows, err := db.Query(query, args...)
+	if isNoSuchTable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
 	}
-	var out []map[string]any
+	out := []map[string]any{}
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -157,7 +165,7 @@ func scanRowsToMaps(rows interface {
 			ptrs[i] = &vals[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			continue
+			return nil, err
 		}
 		row := map[string]any{}
 		for i, c := range cols {
@@ -169,7 +177,7 @@ func scanRowsToMaps(rows interface {
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // ===== Status page =====

@@ -96,7 +96,7 @@ func ensureAppMCPArtifactTables(db *sql.DB) error {
 			}
 			found = found || name == column.name
 		}
-		if err := rows.Close(); err != nil {
+		if err := finishRows(rows); err != nil {
 			return err
 		}
 		if !found {
