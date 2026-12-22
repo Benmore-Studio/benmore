@@ -307,9 +307,16 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 		// ends in a full session, so minting it on the password alone would
 		// skip the OTP. handleVerifyOTP starts enrollment once the code is
 		// proven.
-		if userRequiresMFAEnrollment(app, id) && !otpLoginEnabled(app) {
-			redirectToMFAEnrollment(w, r, app, id, email, hash, proofBinding)
-			return
+		if !otpLoginEnabled(app) {
+			need, err := needsMFAEnrollmentWith(app, app.DB, id)
+			if err != nil {
+				refuseSignInStep(w, r, app, "sign-in", err)
+				return
+			}
+			if need {
+				redirectToMFAEnrollment(w, r, app, id, email, hash, proofBinding)
+				return
+			}
 		}
 	}
 
@@ -435,7 +442,9 @@ func sendLoginOTP(w http.ResponseWriter, r *http.Request, app *App, id int64, em
 	if identifier == "phone" {
 		// Look up phone number
 		var phone string
-		app.DB.QueryRow("SELECT COALESCE(phone, '') FROM _benmore_users WHERE id = ?", id).Scan(&phone)
+		if err := app.DB.QueryRow("SELECT COALESCE(phone, '') FROM _benmore_users WHERE id = ?", id).Scan(&phone); err != nil {
+			log.Printf("auth: verification code not sent, phone number unreadable (user=%d): %v", id, err)
+		}
 		if phone != "" {
 			if err := SendSMS(app.Dir, phone, fmt.Sprintf("Your verification code: %s", code)); err != nil {
 				log.Printf("auth: SMS send failed for verification code (user=%d): %s", id, logSendError(err, phone))
@@ -867,7 +876,9 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	// jobs, and one that assigns a role may run at any moment from here on.
 	// An account such a hook later moves into a listed role is held by the
 	// credential gate (mfa_enrollment_gate.go).
-	mustEnrollMFA := userRequiresMFAEnrollment(app, id)
+	// When it cannot be read, the account exists and nobody is signed in: the
+	// next sign-in decides again.
+	mustEnrollMFA, enrollErr := needsMFAEnrollmentWith(app, app.DB, id)
 
 	// Fire user hooks (on_insert: _benmore_users)
 	FireUserHooks(app, "insert", id)
@@ -950,6 +961,10 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	// instead, as /login does: the setup cookie, and verify issues the
 	// session. The password was set by this request. (With auth.otp the OTP
 	// step above makes this decision once the code is proven.)
+	if enrollErr != nil {
+		answerAuthFault(w, r, app, "sign-up", app.Paths.Login, "Your account was created, but you could not be signed in. Sign in to continue.", enrollErr)
+		return
+	}
 	if mustEnrollMFA {
 		redirectToMFAEnrollment(w, r, app, id, email, string(hash))
 		return
@@ -1204,9 +1219,13 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 		// a short-lived setup token - the SPA then drives enrollment
 		// via /api/_auth/mfa/setup + /verify, and verify mints the
 		// real session on successful enrollment.
-		if userRequiresMFAEnrollment(app, userID) {
-			var role string
-			app.DB.QueryRow("SELECT COALESCE(role, '') FROM _benmore_users WHERE id = ?", userID).Scan(&role)
+		var need bool
+		if need, err = needsMFAEnrollmentWith(app, app.DB, userID); err != nil {
+			serverErrorJSON(w, r, app, "token sign-in", err, "sign-in failed")
+			return
+		}
+		if need {
+			role := getUserRole(app.DB, userID)
 			// Bound to the generation captured before bcrypt, not only the hash,
 			// so an identical-hash reset during the check voids it too.
 			setupToken := mintMFASetupToken(app, userID, email, hash, proofBinding)

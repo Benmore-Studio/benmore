@@ -85,7 +85,11 @@ func handleForgotPassword(w http.ResponseWriter, r *http.Request, app *App) {
 	// Always show success (don't leak whether email exists)
 	// But only send email if account exists
 	var count int
-	app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE email = ? COLLATE NOCASE", email).Scan(&count)
+	if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE email = ? COLLATE NOCASE", email).Scan(&count); err != nil {
+		// The answer stays the same for every address; the log says why no
+		// link went out.
+		log.Printf("auth: password-reset link not sent, account lookup failed (to=%s): %v", logAddressRef(email), err)
+	}
 	// Build the reset URL from a configured origin, never a client-supplied
 	// Host: without one no link is sent (securityLinkBaseURL logs the fix),
 	// and the response stays the same so account existence isn't revealed.

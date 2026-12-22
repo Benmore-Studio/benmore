@@ -19,7 +19,7 @@ func cleanupAppMCPAuthorityLease(t *testing.T, lease *appMCPAuthorityLease) {
 	t.Cleanup(func() { _ = lease.Close() })
 }
 
-func TestAppMCPAuthorityBindingAbsentPreservesLegacyNoRootCoordinator(t *testing.T) {
+func TestAppMCPPolicyChangeNeedsNoAuthorityDirectory(t *testing.T) {
 	app := authorityFoundationTempDir(t)
 	t.Setenv("BENMORE_MCP_AUTHORITY_DIR", "")
 	release, lease, err := beginAppMCPPolicyChange(context.Background(), app)
@@ -34,9 +34,6 @@ func TestAppMCPAuthorityBindingAbsentPreservesLegacyNoRootCoordinator(t *testing
 	}
 	release()
 	release()
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(app), appMCPAuthorityBindingDirectory)); !os.IsNotExist(err) {
-		t.Fatalf("ordinary policy coordination created locator state: %v", err)
-	}
 }
 
 func TestAppMCPAuthorityBorrowedViewsShareOneLiveOwner(t *testing.T) {
@@ -85,9 +82,6 @@ func TestAppMCPAuthorityBorrowedViewsShareOneLiveOwner(t *testing.T) {
 	}
 	if _, err := borrowAppMCPAuthorityLease(context.Background(), viewA, appB); err == nil {
 		t.Fatal("borrow-of-borrow was accepted")
-	}
-	if _, err := pinAppMCPAuthorityBindingWithLease(context.Background(), viewA); err == nil {
-		t.Fatal("borrowed view was accepted as a locator installation owner")
 	}
 	if _, err := borrowAppMCPAuthorityLease(nil, owner, appA); err == nil {
 		t.Fatal("missing borrow context was accepted")
@@ -364,8 +358,8 @@ func TestAppMCPAuthorityReconstructedOwnerCannotUseOrReleaseNativeLease(t *testi
 	// Build fresh synchronization fields; retain only the acquired owner's identity.
 	forged := &appMCPAuthorityLease{
 		root: owner.root, file: owner.file, key: owner.key, path: owner.path,
-		requestedPath: owner.requestedPath, authorityPath: owner.authorityPath,
-		authorityID: owner.authorityID, ownerIdentity: owner.ownerIdentity, ownsResources: true,
+		authorityPath: owner.authorityPath,
+		authorityID:   owner.authorityID, ownerIdentity: owner.ownerIdentity, ownsResources: true,
 	}
 	if err := validateAppMCPAuthorityLease(forged); err == nil {
 		t.Fatal("reconstructed owner validated using another owner's native resources")
@@ -376,17 +370,11 @@ func TestAppMCPAuthorityReconstructedOwnerCannotUseOrReleaseNativeLease(t *testi
 	if _, err := borrowAppMCPAuthorityLease(context.Background(), forged, app); err == nil {
 		t.Fatal("reconstructed owner borrowed a view")
 	}
-	if _, err := pinAppMCPAuthorityBindingWithLease(context.Background(), forged); err == nil {
-		t.Fatal("reconstructed owner published a locator")
-	}
 	if err := storeAppMCPEpochWithLease(forged, state); err == nil {
 		t.Fatal("reconstructed owner stored an authority record")
 	}
 	if err := forged.Close(); err == nil {
 		t.Fatal("reconstructed owner closed the actual owner's native resources")
-	}
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(app), appMCPAuthorityBindingDirectory)); !os.IsNotExist(err) {
-		t.Fatalf("reconstructed owner pin created locator directory: %v", err)
 	}
 	stateBytesAfter, err := os.ReadFile(filepath.Join(authority, owner.key+".json"))
 	if err != nil || !bytes.Equal(stateBytesBefore, stateBytesAfter) {

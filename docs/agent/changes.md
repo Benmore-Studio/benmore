@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.3 (2026-12-22)
+
+- `GET /api/_auth/users/{id}/roles` answers 404 for an account that does not exist, and a self-hosted encryption-key rotation is refused when env.yaml cannot be written: `api(at:"rbac")`, `api(at:"encryption")`.
+
 ## 2.16.2 (2026-12-22)
 
 - A single-record read, and the lock, versions and permissions of a record, answer 500 with a request id when the database cannot be read. A 404 always means that the caller has no such record. See `api(at:"errors.server_errors")`.

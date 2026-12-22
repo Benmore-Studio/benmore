@@ -63,7 +63,6 @@ type appMCPAuthorityLease struct {
 	file          *os.File
 	key           string
 	path          string // checked canonical app path for this view
-	requestedPath string
 	authorityPath string
 	authorityID   string
 	owner         *appMCPAuthorityLease // nil only for the owning lease
@@ -75,6 +74,10 @@ type appMCPAuthorityLease struct {
 
 func acquireAppMCPAuthorityLease(ctx context.Context, dir string) (*appMCPAuthorityLease, error) {
 	if _, err := canonicalConfiguredAppMCPAuthorityPath(); err != nil {
+		return nil, err
+	}
+	dir, err := normalizeLegacyAppMCPPath(dir)
+	if err != nil {
 		return nil, err
 	}
 	root, key, err := appMCPAuthorityRoot(dir)
@@ -144,14 +147,14 @@ func acquireAppMCPAuthorityLease(ctx context.Context, dir string) (*appMCPAuthor
 }
 
 func newAppMCPAuthorityLease(root *os.Root, file *os.File, key, dir string) (*appMCPAuthorityLease, error) {
-	location, err := appMCPAuthorityBindingLocationFor(dir)
+	path, err := canonicalAppMCPPath(dir)
 	if err != nil {
 		unlockAuthorityFile(file)
 		file.Close()
 		root.Close()
 		return nil, err
 	}
-	if key != hashBytesSHA256([]byte(location.appPath)) {
+	if key != hashBytesSHA256([]byte(path)) {
 		unlockAuthorityFile(file)
 		file.Close()
 		root.Close()
@@ -176,9 +179,9 @@ func newAppMCPAuthorityLease(root *os.Root, file *os.File, key, dir string) (*ap
 		return nil, errors.Join(errors.New("connector authority root changed while acquiring lease"), statErr, closeErr, pathErr)
 	}
 	lease := &appMCPAuthorityLease{
-		root: root, file: file, key: key, path: location.appPath,
-		requestedPath: dir, authorityPath: authorityPath,
-		authorityID: rotationFileIdentity(info), ownsResources: true,
+		root: root, file: file, key: key, path: path,
+		authorityPath: authorityPath,
+		authorityID:   rotationFileIdentity(info), ownsResources: true,
 	}
 	lease.ownerIdentity = lease
 	if err := validateAppMCPAuthorityLease(lease); err != nil {
@@ -221,16 +224,11 @@ func beginAppMCPPolicyChangeMode(ctx context.Context, dir string, keepWriteBindi
 	if err != nil {
 		return nil, nil, err
 	}
-	binding, bindingErr := readAppMCPAuthorityBinding(dir)
-	if bindingErr != nil {
+	if _, err := canonicalAppMCPPath(dir); err != nil {
 		releaseGate()
-		return nil, nil, bindingErr
+		return nil, nil, err
 	}
 	if os.Getenv("BENMORE_MCP_AUTHORITY_DIR") == "" {
-		if binding != nil {
-			releaseGate()
-			return nil, nil, errors.New("configured authority is required for a bound application")
-		}
 		var once sync.Once
 		return func() { once.Do(releaseGate) }, nil, nil
 	}
@@ -298,22 +296,17 @@ func borrowAppMCPAuthorityLease(ctx context.Context, owner *appMCPAuthorityLease
 	if err := validateAppMCPAuthorityLeaseLocked(owner, owner); err != nil {
 		return nil, err
 	}
-	location, err := appMCPAuthorityBindingLocationFor(dir)
-	if err != nil || location.pathWasAlias || location.appPath == "" {
-		return nil, errors.New("connector authority view requires a canonical application path")
+	path, err := canonicalAppMCPPath(dir)
+	if err != nil {
+		return nil, err
 	}
 	configured, err := canonicalConfiguredAppMCPAuthorityPath()
 	if err != nil || configured != owner.authorityPath {
 		return nil, errors.New("configured connector authority root changed")
 	}
-	if binding, err := readAppMCPAuthorityBinding(dir); err != nil {
-		return nil, err
-	} else if binding != nil && (binding.AuthorityPath != owner.authorityPath || binding.AuthorityIdentity != owner.authorityID) {
-		return nil, errors.New("application authority locator changed")
-	}
 	return &appMCPAuthorityLease{
-		root: owner.root, file: owner.file, key: hashBytesSHA256([]byte(location.appPath)),
-		path: location.appPath, requestedPath: dir, authorityPath: owner.authorityPath,
+		root: owner.root, file: owner.file, key: hashBytesSHA256([]byte(path)),
+		path: path, authorityPath: owner.authorityPath,
 		authorityID: owner.authorityID, owner: owner, ownerIdentity: owner,
 	}, nil
 }
@@ -340,8 +333,7 @@ func validateAppMCPAuthorityLeaseLocked(lease, owner *appMCPAuthorityLease) erro
 	if owner == nil || owner.owner != nil || !owner.ownsResources || owner.ownerIdentity != owner || lease == nil || lease.ownerIdentity != owner || (lease != owner && lease.owner != owner) || owner.closed || owner.root == nil || owner.file == nil || owner.authorityID == "" || lease.root != owner.root || lease.file != owner.file {
 		return errors.New("connector authority lease is closed")
 	}
-	location, err := appMCPAuthorityBindingLocationFor(lease.path)
-	if err != nil || location.pathWasAlias || location.appPath != lease.path || lease.key == "" || lease.key != hashBytesSHA256([]byte(location.appPath)) {
+	if path, err := canonicalAppMCPPath(lease.path); err != nil || lease.key != hashBytesSHA256([]byte(path)) {
 		return errors.New("connector authority lease owner path changed")
 	}
 	if err := validateAuthorityLockPath(owner.root, owner.file); err != nil {
@@ -360,16 +352,6 @@ func validateAppMCPAuthorityLeaseLocked(lease, owner *appMCPAuthorityLease) erro
 	pathInfo, pathErr := os.Lstat(owner.authorityPath)
 	if statErr != nil || closeErr != nil || pathErr != nil || !os.SameFile(pathInfo, info) || !info.IsDir() || info.Mode().Perm() != 0700 || !fileOwnedByProcess(info) || rotationFileIdentity(info) != owner.authorityID {
 		return errors.Join(errors.New("connector authority root changed"), statErr, closeErr)
-	}
-	if binding, err := readAppMCPAuthorityBinding(lease.path); err != nil {
-		return err
-	} else if binding != nil {
-		if binding.AppPath != lease.path || binding.OwnerHash != lease.key || binding.AuthorityPath != owner.authorityPath || binding.AuthorityIdentity != owner.authorityID {
-			return errors.New("application authority locator changed")
-		}
-		if err := validateAppMCPAuthorityBindingRoot(binding, lease.path, owner.root); err != nil {
-			return err
-		}
 	}
 	return nil
 }

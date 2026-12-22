@@ -328,7 +328,10 @@ func approvalAccountIdentity(app *App, userID int64, table, rowID, labelTenant s
 	s.Verified, s.EmailGrandfathered = verified == 1, grandfathered == 1
 	s.GlobalAdmin = s.Role == "admin"
 	if !s.GlobalAdmin {
-		s.GlobalAdmin, _ = userHasGlobalAdminGrantWith(app.DB, userID)
+		var err error
+		if s.GlobalAdmin, err = userHasGlobalAdminGrantWith(app.DB, userID); err != nil && !isNoSuchTable(err) {
+			return nil, err
+		}
 	}
 	if g := app.Group; g != nil && !s.IsAdmin() {
 		// A request by the account would be in that tenant: a live
@@ -349,7 +352,10 @@ func approvalAccountIdentity(app *App, userID int64, table, rowID, labelTenant s
 			}
 		}
 	}
-	s.Roles = LoadSessionRoles(app.DB, userID, s.Role, s.EffectiveGroupID())
+	var err error
+	if s.Roles, err = loadSessionRolesWith(app.DB, userID, s.Role, s.EffectiveGroupID()); err != nil && !isNoSuchTable(err) {
+		return nil, err
+	}
 	return applySessionRoleScopes(app, s), nil
 }
 

@@ -116,12 +116,12 @@ func parseAppMCPOAuthRequestFor(ctx context.Context, app *App, values url.Values
 	}
 	q, closeRead, err := openAppMCPOAuthRead(ctx, app)
 	if err != nil {
-		return empty, errAppMCPGrantDenied
+		return empty, appMCPGrantRefusal(err)
 	}
 	defer closeRead()
-	p, status, _ := appParseAuthorizeWith(q, values, true)
+	p, status, _, err := appParseAuthorizeWith(q, values, true)
 	if status != 0 {
-		return empty, errAppMCPGrantDenied
+		return empty, appMCPGrantRefusal(err)
 	}
 	clientScopes := p.clientScopes
 	if defaultScopes {
@@ -204,13 +204,13 @@ func readAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind st
 	}
 	q, closeRead, err := openAppMCPOAuthRead(ctx, app)
 	if err != nil {
-		return nil, "", errAppMCPGrantDenied
+		return nil, "", appMCPGrantRefusal(err)
 	}
 	defer closeRead()
 	var payload, appKey string
 	var userID int64
-	if q.QueryRow("SELECT payload,user_id,app FROM main._benmore_mcp_authorizations WHERE key_hash=? AND kind=? AND used=0 AND expires_at>?", key, kind, now.Unix()).Scan(&payload, &userID, &appKey) != nil || len(payload) > appMCPInputLimit {
-		return nil, "", errAppMCPGrantDenied
+	if err := q.QueryRow("SELECT payload,user_id,app FROM main._benmore_mcp_authorizations WHERE key_hash=? AND kind=? AND used=0 AND expires_at>?", key, kind, now.Unix()).Scan(&payload, &userID, &appKey); err != nil || len(payload) > appMCPInputLimit {
+		return nil, "", appMCPGrantRefusal(err)
 	}
 	decoder := json.NewDecoder(strings.NewReader(payload))
 	decoder.DisallowUnknownFields()
@@ -256,7 +256,7 @@ func prepareAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Sessio
 	grant := appMCPGrant{App: state.App, Epoch: state.Epoch, UserID: session.UserID, Tenant: tenant, Client: p.ClientID, Resource: resource, Scopes: p.Scope, ExpiresAt: now.Add(oauthConsentTTL).Unix()}
 	grant.UserCreated, err = readAppMCPUserCreatedFor(ctx, app, session.UserID)
 	if err != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, err
 	}
 	actor, err := appMCPGrantActorFor(ctx, app, &grant, now)
 	if err != nil {
@@ -296,11 +296,17 @@ func consumeAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Sessio
 		return nil, err
 	}
 	p, err := parseAppMCPOAuthRequestFor(ctx, app, values, resource)
-	if err != nil || tenant != binding.Grant.Tenant || session.UserID != binding.Grant.UserID || !SecureCompare(binding.SessionHash, hashBytesSHA256([]byte(session.ID))) || !SecureCompare(binding.ConsentHash, hashBytesSHA256([]byte(token))) || oauthConsentDigest("", p) != oauthConsentDigest("", binding.Params) || !verifyOAuthConsent(token, appMCPOAuthConsentSubject(session, binding, nonce), p, now) {
+	if err != nil {
+		return nil, err
+	}
+	if tenant != binding.Grant.Tenant || session.UserID != binding.Grant.UserID || !SecureCompare(binding.SessionHash, hashBytesSHA256([]byte(session.ID))) || !SecureCompare(binding.ConsentHash, hashBytesSHA256([]byte(token))) || oauthConsentDigest("", p) != oauthConsentDigest("", binding.Params) || !verifyOAuthConsent(token, appMCPOAuthConsentSubject(session, binding, nonce), p, now) {
 		return nil, errAppMCPGrantDenied
 	}
 	actor, err := appMCPGrantActorFor(ctx, app, &binding.Grant, now)
-	if err != nil || actor.Scopes != binding.Grant.Scopes {
+	if err != nil {
+		return nil, err
+	}
+	if actor.Scopes != binding.Grant.Scopes {
 		return nil, errAppMCPGrantDenied
 	}
 	if err := claimAppMCPOAuthAuthorizationFor(ctx, app, nonce, "consent", payload, now); err != nil {
@@ -412,12 +418,12 @@ func authorizeAppMCPOAuth(action int, arg1, arg2, database string) int {
 func readAppMCPUserCreatedFor(ctx context.Context, app *App, userID int64) (string, error) {
 	q, closeRead, err := openAppMCPOAuthRead(ctx, app)
 	if err != nil {
-		return "", errAppMCPGrantDenied
+		return "", appMCPGrantRefusal(err)
 	}
 	defer closeRead()
 	var created string
-	if q.QueryRow("SELECT COALESCE(created_at,'') FROM main._benmore_users WHERE id=?", userID).Scan(&created) != nil || created == "" || q.ctx.Err() != nil {
-		return "", errAppMCPGrantDenied
+	if err := q.QueryRow("SELECT COALESCE(created_at,'') FROM main._benmore_users WHERE id=?", userID).Scan(&created); err != nil || created == "" || q.ctx.Err() != nil {
+		return "", appMCPGrantRefusal(err)
 	}
 	return created, nil
 }

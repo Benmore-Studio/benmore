@@ -1687,7 +1687,7 @@ func loginTestUserAs(app *App, email string, role string, setRole bool) ([]*http
 	// enrolled a factor; without one every session of the account is held for
 	// enrollment. Test users stand for signed-in users, and the runner works
 	// on a disposable copy, so such a test user gets a factor nobody knows.
-	if id > 0 && mfaEnrollmentConfigured(app) && !CheckMFA(app.DB, id) && userRequiresMFAEnrollment(app, id) {
+	if need, err := needsMFAEnrollmentWith(app, app.DB, id); id > 0 && err == nil && need {
 		secret := make([]byte, 20)
 		rand.Read(secret)
 		app.DB.Exec("UPDATE _benmore_users SET totp_secret=? WHERE id=?", base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret), id)

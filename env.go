@@ -158,7 +158,8 @@ func runtimePrivateEnvKey(key string) bool {
 		"BENMORE_AUDIT_WEBHOOK_SECRET", "BENMORE_AUDIT_WEBHOOK_TOKEN",
 		"BENMORE_UPLOADS_S3_KEY", "BENMORE_UPLOADS_S3_SECRET",
 		"BENMORE_MEDIA_S3_KEY", "BENMORE_MEDIA_S3_SECRET",
-		"BENMORE_BUILDER_UPLOADS_KEY", "BENMORE_BUILDER_UPLOADS_SECRET":
+		"BENMORE_BUILDER_UPLOADS_KEY", "BENMORE_BUILDER_UPLOADS_SECRET",
+		nextEncryptionKeyEntry:
 		return true
 	}
 	return strings.HasPrefix(strings.ToUpper(key), "BENMORE_PLATFORM_") || strings.HasPrefix(strings.ToUpper(key), "BACKUP_S3_")

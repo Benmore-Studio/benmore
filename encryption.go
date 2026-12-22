@@ -451,6 +451,27 @@ func initFieldEncryption(dir string, config *EncryptedFieldConfig, keyStr string
 // behavior for first-run auto-generation but the wrong behavior for
 // rotation (where we MUST overwrite). Preserves comments + other keys.
 func replaceEnvYamlKey(dir string, key string, value string) error {
+	return updateEnvYaml(dir, map[string]string{key: value}, func(lines []string) []string {
+		return withEnvYamlEntry(lines, key, value)
+	})
+}
+
+func withEnvYamlEntry(lines []string, key, value string) []string {
+	for i, line := range lines {
+		// Match `KEY: value` or `KEY:value`; don't match comments
+		// that happen to contain the substring.
+		if strings.HasPrefix(strings.TrimSpace(line), key+":") {
+			lines[i] = key + ": " + strconv.Quote(value)
+			return lines
+		}
+	}
+	// Append at the bottom - matches appendToEnvYaml's shape.
+	return append(lines, "", "# Auto-rotated encryption key - do NOT commit this file", key+": "+strconv.Quote(value))
+}
+
+// updateEnvYaml replaces env.yaml with edit's version of its lines, once that
+// reads back with every entry of want ("" for one that must be gone).
+func updateEnvYaml(dir string, want map[string]string, edit func([]string) []string) error {
 	path := dir + "/env.yaml"
 	if err := refuseEnvYAMLLink(path); err != nil {
 		return err
@@ -459,30 +480,16 @@ func replaceEnvYamlKey(dir string, key string, value string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	lines := strings.Split(string(existing), "\n")
-	prefix := key + ":"
-	replaced := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		// Match `KEY: value` or `KEY:value`; don't match comments
-		// that happen to contain the substring.
-		if !strings.HasPrefix(trimmed, prefix) {
-			continue
-		}
-		lines[i] = key + ": " + strconv.Quote(value)
-		replaced = true
-		break
-	}
-	if !replaced {
-		// Append at the bottom - matches appendToEnvYaml's shape.
-		lines = append(lines, "", "# Auto-rotated encryption key - do NOT commit this file", key+": "+strconv.Quote(value))
-	}
 	mode := envYAMLMode()
-	updated := strings.Join(lines, "\n")
-	if vars, err := parseAppEnvYAML([]byte(updated)); err != nil {
+	updated := strings.Join(edit(strings.Split(string(existing), "\n")), "\n")
+	vars, err := parseAppEnvYAML([]byte(updated))
+	if err != nil {
 		return err
-	} else if vars[key] != value {
-		return fmt.Errorf("%s would not read back from env.yaml", key)
+	}
+	for key, value := range want {
+		if vars[key] != value {
+			return fmt.Errorf("%s would not read back from env.yaml", key)
+		}
 	}
 	// Written whole beside the file and renamed over it: a full disk must not
 	// leave env.yaml, which holds the app's other secrets, cut short. The mode
@@ -502,7 +509,15 @@ func replaceEnvYamlKey(dir string, key string, value string) error {
 		return err
 	}
 	chownToDirOwner(f.Name(), dir) // ownership seam fix - see fileowner_unix.go
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// The rename must be on disk before a rotation commits the data. Windows
+	// has no such call for a directory.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return syncDir(dir)
 }
 
 // refuseEnvYAMLLink refuses an env.yaml that exists and is not a regular file
@@ -1842,27 +1857,19 @@ func lapsedAdminCheck(w http.ResponseWriter, r *http.Request, app *App, session 
 	}}
 }
 
+// rotationCommitted lets a test end the process between the commit and the
+// saved key.
+var rotationCommitted = func() {}
+
 // RotateEncryptionKey re-encrypts every row of every configured-encrypted
 // column with a NEW key, then swaps the in-memory key + persists the new
 // key to env.yaml. Idempotent on success: ciphertext written carries the
 // enc:v1: prefix so the existing UPDATE trigger's WHEN clause skips it
 // (no double-encrypt).
 //
-// Failure modes:
-//   - decrypt-with-old failure → row is corrupt or already rotated by
-//     a previous incomplete run; aborts and returns the row id so the
-//     operator can inspect.
-//   - mid-rotation crash → some rows are now ciphertext-with-new-key,
-//     others still ciphertext-with-old-key. Since env.yaml hasn't been
-//     swapped yet, the next process start still loads OLD. Re-running
-//     rotation against the SAME new key will skip already-rotated rows
-//     (decrypt fails with OLD on those, succeeds on the unrotated ones)
-//   - caller can pass `--resume-skip-undecryptable` to make this safe.
-//   - env.yaml write failure AFTER DB rotation → the most dangerous
-//     case. DB is rotated but persisted key file is stale. We restart
-//     the app process here so it reloads the file and the in-memory key
-//     matches what's on disk - so encryption-keyed work after a crash
-//     stays consistent. Operator must redo the rotation in this case.
+// The data moves in one transaction: a failure or a crash before its commit
+// leaves every row under the old key. One after it is recovered by the next
+// start (encryption_data_key.go).
 //
 // Returns: number of rows rotated, and an error if anything went wrong.
 //
@@ -2213,18 +2220,27 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 		return fail(fmt.Errorf("audit the rotation: %w", err))
 	}
 
-	if err := tx.Commit(); err != nil {
-		tx.Rollback()
-		return 0, fmt.Errorf("rotation commit failed, nothing changed: %w", err)
+	if err := recordDataKeyTx(tx, newKey); err != nil {
+		return fail(fmt.Errorf("record the key the data is under: %w", err))
 	}
+	if err := stageNextEnvYamlKey(app.Dir, newKeySource); err != nil {
+		tx.Rollback()
+		log.Printf("encryption-rotate: could not write the new key to env.yaml: %v", err)
+		return 0, &rotationRefusal{"the new key could not be written to env.yaml, so nothing was changed; make env.yaml in the app's directory a regular file the app can write, then rotate again"}
+	}
+	if err := tx.Commit(); err != nil {
+		// The entry stays: a commit that reports an error may still have
+		// happened, and the next start decides by the mark.
+		tx.Rollback()
+		return 0, fmt.Errorf("rotation commit failed: %w", err)
+	}
+	rotationCommitted()
 	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP or connection secret(s), %d command storage row(s), %d stored secret(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, secretsMoved, jobsMoved, responsesMoved)
 
 	report.BlindIndexRows = blindRebuilt
 	// Swap in-memory key BEFORE writing env.yaml - if env.yaml write
 	// fails, the process is still consistent: in-memory and DB both
-	// agree on the new key. The next process restart loads OLD from
-	// env.yaml and fails to decrypt - but that's a recoverable state
-	// (operator manually edits env.yaml).
+	// agree on the new key, and the next start finds it as the staged entry.
 	RegisterDBEncryptionKey(filepath.Join(app.Dir, "data.db"), newKey)
 	if !isolateAppEnvironment.Load() {
 		appEncryptionKey = newKey
@@ -2236,7 +2252,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	// InitFieldEncryption reads this string and derives the 32-byte AES key
 	// via the same versioned derivation - matching what we just registered.
 	// Writing raw key bytes instead would make every rotated row undecryptable.
-	if err := replaceEnvYamlKey(app.Dir, "ENCRYPTION_KEY", newKeySource); err != nil {
+	if err := saveRotatedEnvYamlKey(app.Dir, newKeySource); err != nil {
 		return rotated, &rotationNotSaved{fmt.Errorf("write env.yaml: %w", err)}
 	}
 	// The process blind-index key (lookups that do not resolve a per-DB key)
@@ -2315,7 +2331,7 @@ func RegisterEncryptionRotationRoute(mux appRouteRegistrar, app *App) {
 		}
 		if notSaved != nil {
 			w.Header().Set(requestIDHeader, noteServerError(r, "encryption rotate", err))
-			out["warning"] = "The data is under the new key, but the app could not save that key or finish switching to it. Before the next restart, set ENCRYPTION_KEY to the new key in the app's environment, or rotate again once env.yaml can be written."
+			out["warning"] = "The data is under the new key, but the app could not finish switching to it. env.yaml holds that key as ENCRYPTION_KEY_NEXT, and the next restart uses it."
 		}
 		httpJSON(w, http.StatusOK, out)
 	})

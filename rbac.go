@@ -460,7 +460,15 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 		// reflects the SAME effective set the auth layer evaluates.
 		// The primary role is implicitly global - it has no group_id.
 		var primary string
-		_ = app.DB.QueryRow("SELECT COALESCE(role,'user') FROM _benmore_users WHERE id = ?", uid).Scan(&primary)
+		err = app.DB.QueryRow("SELECT COALESCE(role,'user') FROM _benmore_users WHERE id = ?", uid).Scan(&primary)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpJSON(w, http.StatusNotFound, map[string]any{"error": "user not found"})
+			return
+		}
+		if err != nil {
+			serverErrorJSON(w, r, app, "role assignments", err, "the role assignments could not be read")
+			return
+		}
 		assignments := []map[string]any{
 			{"role": primary, "primary": true, "expires_at": nil, "group_id": nil},
 		}
@@ -472,47 +480,57 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 		// alone.
 		seen := map[string]bool{primary + "|": true}
 		rows, err := app.DB.Query(`
-			SELECT role, granted_at, granted_by, expires_at, group_id
+			SELECT role, COALESCE(granted_at,''), granted_by, expires_at, group_id
 			FROM _benmore_user_roles
 			WHERE user_id = ? AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
 			ORDER BY role, IFNULL(group_id, '')`, uid)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var role, grantedAt string
-				var grantedBy sql.NullInt64
-				var expiresAt, groupID sql.NullString
-				if err := rows.Scan(&role, &grantedAt, &grantedBy, &expiresAt, &groupID); err != nil {
-					continue
-				}
-				key := role + "|"
-				if groupID.Valid {
-					key = role + "|" + groupID.String
-				}
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				entry := map[string]any{
-					"role":       role,
-					"primary":    false,
-					"granted_at": grantedAt,
-				}
-				if grantedBy.Valid {
-					entry["granted_by"] = grantedBy.Int64
-				}
-				if expiresAt.Valid {
-					entry["expires_at"] = expiresAt.String
-				} else {
-					entry["expires_at"] = nil
-				}
-				if groupID.Valid {
-					entry["group_id"] = groupID.String
-				} else {
-					entry["group_id"] = nil
-				}
-				assignments = append(assignments, entry)
+		unreadable := func(err error) {
+			serverErrorJSON(w, r, app, "role assignments", err, "the role assignments could not be read")
+		}
+		if err != nil {
+			unreadable(err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var role, grantedAt string
+			var grantedBy sql.NullInt64
+			var expiresAt, groupID sql.NullString
+			if err := rows.Scan(&role, &grantedAt, &grantedBy, &expiresAt, &groupID); err != nil {
+				unreadable(err)
+				return
 			}
+			key := role + "|"
+			if groupID.Valid {
+				key = role + "|" + groupID.String
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			entry := map[string]any{
+				"role":       role,
+				"primary":    false,
+				"granted_at": grantedAt,
+			}
+			if grantedBy.Valid {
+				entry["granted_by"] = grantedBy.Int64
+			}
+			if expiresAt.Valid {
+				entry["expires_at"] = expiresAt.String
+			} else {
+				entry["expires_at"] = nil
+			}
+			if groupID.Valid {
+				entry["group_id"] = groupID.String
+			} else {
+				entry["group_id"] = nil
+			}
+			assignments = append(assignments, entry)
+		}
+		if err := rows.Err(); err != nil {
+			unreadable(err)
+			return
 		}
 		// Computed conveniences mirror what the session would carry.
 		// Note: this is the FULL set of role names the user holds in
@@ -584,7 +602,10 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 		}
 		// Verify the target user exists.
 		var exists int
-		_ = app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE id = ?", uid).Scan(&exists)
+		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE id = ?", uid).Scan(&exists); err != nil {
+			serverErrorJSON(w, r, app, "role grant", err, "the account could not be read")
+			return
+		}
 		if exists == 0 {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "user not found"})
 			return

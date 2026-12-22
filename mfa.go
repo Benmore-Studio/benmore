@@ -42,26 +42,12 @@ func roleRequiresMFAEnrollment(app *App, role string) bool {
 	return false
 }
 
-// userRequiresMFAEnrollment reports whether the account holds a role listed in
-// auth.require_mfa_for_roles: the primary role column or any live global grant
-// in _benmore_user_roles, the same set IsAdmin and the access gates honour.
-// Grants scoped to one tenant are not consulted: no tenant is chosen yet.
-func userRequiresMFAEnrollment(app *App, userID int64) bool {
-	if roleRequiresMFAEnrollment(app, "") { // "*" lists every account, even one with no role
-		return true
-	}
-	var role string
-	app.DB.QueryRow("SELECT COALESCE(role, '') FROM _benmore_users WHERE id = ?", userID).Scan(&role)
-	for _, held := range LoadSessionRoles(app.DB, userID, role, "") {
-		if roleRequiresMFAEnrollment(app, held) {
-			return true
-		}
-	}
-	return false
-}
-
-// needsMFAEnrollmentWith makes the final enrollment decision under the same
-// writer transaction that exchanges the OTP proof for its next credential.
+// needsMFAEnrollmentWith reports whether the account must enroll a factor
+// before it gets a session: it has none, and holds a role listed in
+// auth.require_mfa_for_roles as its primary role or by a live global grant,
+// the same set IsAdmin and the access gates honour. Grants scoped to one tenant
+// are not consulted: no tenant is chosen yet. A step that exchanges a proof for
+// a credential asks in that exchange's transaction.
 func needsMFAEnrollmentWith(app *App, q mutationQuerier, userID int64) (bool, error) {
 	if mfaRequiredRoles(app) == "" {
 		return false, nil
@@ -393,7 +379,10 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 
 		// Get pending secret
 		var secretRaw string
-		app.DB.QueryRow("SELECT COALESCE(totp_secret, '') FROM _benmore_users WHERE id = ?", userID).Scan(&secretRaw)
+		if err := app.DB.QueryRow("SELECT COALESCE(totp_secret, '') FROM _benmore_users WHERE id = ?", userID).Scan(&secretRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverErrorJSON(w, r, app, "mfa verify", err, "MFA enrollment cannot be read; try again")
+			return
+		}
 		if !strings.HasPrefix(secretRaw, totpPendingPrefix) {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "MFA setup not started - call /api/_auth/mfa/setup first"})
 			return
@@ -548,7 +537,10 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		json.NewDecoder(r.Body).Decode(&body)
 
 		var stored string
-		app.DB.QueryRow("SELECT COALESCE(totp_secret, '') FROM _benmore_users WHERE id = ?", session.UserID).Scan(&stored)
+		if err := app.DB.QueryRow("SELECT COALESCE(totp_secret, '') FROM _benmore_users WHERE id = ?", session.UserID).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverErrorJSON(w, r, app, "mfa disable", err, "MFA factor cannot be read; try again")
+			return
+		}
 		if stored == "" || strings.HasPrefix(stored, totpPendingPrefix) {
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "MFA not enabled"})
 			return

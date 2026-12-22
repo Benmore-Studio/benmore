@@ -73,11 +73,7 @@ func appMCPAuthorityRoot(dir string) (*os.Root, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	// A durable binding is consulted before configuration can take the legacy
-	// empty-environment path. It records which authority owns this app; it is
-	// not a grant to recreate or select authority on its own.
-	binding, err := readAppMCPAuthorityBinding(dir)
-	if err != nil {
+	if _, err := canonicalAppMCPPath(dir); err != nil {
 		return nil, "", err
 	}
 	stateDir := os.Getenv("BENMORE_MCP_AUTHORITY_DIR")
@@ -110,11 +106,6 @@ func appMCPAuthorityRoot(dir string) (*os.Root, string, error) {
 	currentPathInfo, pathErr := os.Lstat(stateDir)
 	if statErr != nil || closeErr != nil || pathErr != nil || !os.SameFile(pathInfo, currentPathInfo) || !os.SameFile(currentPathInfo, openedInfo) || openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.Mode().Perm() != 0700 || !fileOwnedByProcess(openedInfo) {
 		return nil, "", errors.Join(fmt.Errorf("connector authority directory changed"), statErr, closeErr, pathErr, root.Close())
-	}
-	if binding != nil {
-		if err := validateAppMCPAuthorityBindingRoot(binding, dir, root); err != nil {
-			return nil, "", errors.Join(err, root.Close())
-		}
 	}
 	return root, hashBytesSHA256([]byte(appDir)), nil
 }
@@ -571,14 +562,10 @@ func invalidateAppMCPForRestore(dir string) error {
 	if err != nil {
 		return err
 	}
-	binding, bindingErr := readAppMCPAuthorityBinding(dir)
-	if bindingErr != nil {
-		return bindingErr
+	if _, err := canonicalAppMCPPath(dir); err != nil {
+		return err
 	}
 	if os.Getenv("BENMORE_MCP_AUTHORITY_DIR") == "" {
-		if binding != nil {
-			return fmt.Errorf("configured authority is required for a bound application")
-		}
 		return nil
 	} // legacy app, no connector authority can resolve
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -157,22 +157,22 @@ func appMCPOAuthWorkspacesFor(ctx context.Context, app *App, session *Session) (
 	}
 	q, closeRead, err := openAppMCPOAuthRead(ctx, app)
 	if err != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	defer closeRead()
 	hasCol, metadataErr := dbColumnCheckerWith(q, g.Table, "main")
 	live := membershipLiveConds(g, g.Table, "", hasCol)
-	if metadataErr() != nil {
-		return nil, errAppMCPGrantDenied
+	if err := metadataErr(); err != nil {
+		return nil, appMCPGrantRefusal(err)
 	}
 	key, err := cryptoKeyForQuerierChecked(q)
 	if err != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	tenant := quoteColumn(g.Table, g.Key)
 	rows, err := queryRowsWithKeyContextDecrypt(ctx, q, key, nativeRowDecryptor(nil, ""), fmt.Sprintf("SELECT DISTINCT %s AS workspace FROM main.%s WHERE %s=? AND %s IS NOT NULL%s LIMIT 501", tenant, quoteIdent(g.Table), quoteColumn(g.Table, g.UserField), tenant, live), member)
 	if err != nil || q.ctx.Err() != nil || len(rows) > 500 {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	workspaces := []string{}
 	for _, row := range rows {
@@ -282,6 +282,16 @@ func appMCPOAuthRefuse(w http.ResponseWriter, app *App, status int, title, messa
 	writeAppMCPError(w, app, status, title, message)
 }
 
+// appMCPOAuthRefuseFor refuses a step that ended with err. A database fault is
+// no verdict on the person or the link: they are asked to try again.
+func appMCPOAuthRefuseFor(w http.ResponseWriter, r *http.Request, app *App, err error, status int, title, message string) {
+	if databaseFault(err) {
+		w.Header().Set(requestIDHeader, noteServerError(r, "connector consent", err))
+		status, title, message = http.StatusServiceUnavailable, "Connecting is temporarily unavailable", "Something went wrong on our side. Try again in a moment."
+	}
+	appMCPOAuthRefuse(w, app, status, title, message)
+}
+
 const appMCPOAuthRestart = "Go back to your assistant and start the connection again."
 
 func appMCPOAuthAuthorize(w http.ResponseWriter, r *http.Request, app *App, resource string) {
@@ -293,7 +303,7 @@ func appMCPOAuthAuthorize(w http.ResponseWriter, r *http.Request, app *App, reso
 	values := r.URL.Query()
 	p, err := parseAppMCPOAuthRequestFor(r.Context(), app, values, resource)
 	if err != nil {
-		appMCPOAuthRefuse(w, app, 400, "This connection link isn't valid", "The request is incomplete or has expired. "+appMCPOAuthRestart)
+		appMCPOAuthRefuseFor(w, r, app, err, 400, "This connection link isn't valid", "The request is incomplete or has expired. "+appMCPOAuthRestart)
 		return
 	}
 	session := getSession(app, r)
@@ -317,7 +327,7 @@ func appMCPOAuthAuthorize(w http.ResponseWriter, r *http.Request, app *App, reso
 		if tenant == "" {
 			workspaces, err := appMCPOAuthWorkspacesFor(r.Context(), app, session)
 			if err != nil || len(workspaces) == 0 {
-				appMCPOAuthRefuse(w, app, 403, "No workspace available",
+				appMCPOAuthRefuseFor(w, r, app, err, 403, "No workspace available",
 					"Your account doesn't belong to a workspace in "+appSiteName(app)+" yet, so there is nothing to connect. Ask a workspace admin to add you.")
 				return
 			}
@@ -333,7 +343,7 @@ func appMCPOAuthAuthorize(w http.ResponseWriter, r *http.Request, app *App, reso
 	}
 	consent, err := prepareAppMCPOAuthConsentFor(r.Context(), app, session, values, resource, tenant, time.Now())
 	if err != nil {
-		appMCPOAuthRefuse(w, app, 403, "This authorization can't be completed", appMCPOAuthRestart)
+		appMCPOAuthRefuseFor(w, r, app, err, 403, "This authorization can't be completed", appMCPOAuthRestart)
 		return
 	}
 	fields := appMCPOAuthFields(consent.Params)
@@ -400,7 +410,7 @@ func appMCPOAuthDecision(w http.ResponseWriter, r *http.Request, app *App, resou
 		err = errAppMCPGrantDenied
 	}
 	if err != nil {
-		appMCPOAuthRefuse(w, app, 403, "This authorization can't be completed", "The request may have expired or been changed. "+appMCPOAuthRestart)
+		appMCPOAuthRefuseFor(w, r, app, err, 403, "This authorization can't be completed", "The request may have expired or been changed. "+appMCPOAuthRestart)
 		return
 	}
 	redirect, _ := url.Parse(values.Get("redirect_uri"))

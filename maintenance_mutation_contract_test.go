@@ -117,16 +117,20 @@ func TestKeyRotationRefusesABodyItCannotRead(t *testing.T) {
 	}
 }
 
-// Once the data is under the new key, a file that cannot be written does not
-// turn the answer into "failed": the caller must know to keep the new key.
+// Once the data is under the new key, a file that cannot be written any more
+// does not turn the answer into "failed": the rotation happened.
 func TestKeyRotationReportsAKeyItCouldNotSave(t *testing.T) {
 	f := newBlindRotationFixture(t)
 	f.seed(t)
-	// A directory in the file's place cannot be replaced by a file.
-	env := filepath.Join(f.app.Dir, "env.yaml")
-	_ = os.Remove(env)
-	if err := os.MkdirAll(filepath.Join(env, "held"), 0o755); err != nil {
-		t.Fatal(err)
+	old := rotationCommitted
+	t.Cleanup(func() { rotationCommitted = old })
+	rotationCommitted = func() {
+		// A directory in the file's place cannot be replaced by a file.
+		env := filepath.Join(f.app.Dir, "env.yaml")
+		_ = os.Remove(env)
+		if err := os.MkdirAll(filepath.Join(env, "held"), 0o755); err != nil {
+			t.Error(err)
+		}
 	}
 	out := f.post(t, "/api/_internal/encryption/rotate", map[string]any{"new_key": strings.Repeat("rotated-key-", 6), "confirm": true})
 	if warning, _ := out["warning"].(string); out["status"] != "rotated" || !strings.Contains(warning, "ENCRYPTION_KEY") || strings.Contains(warning, "rotated-key-") {
