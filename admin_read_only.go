@@ -303,12 +303,21 @@ func adminRefuseTableWrite(w http.ResponseWriter, r *http.Request, app *App, tab
 }
 
 // adminPanelWriteKey marks a request the admin panel's write route hands to
-// the generic create and update handlers.
+// the generic create, update and delete handlers.
 type adminPanelWriteKey struct{}
 
 // adminPanelWrite returns r marked as a panel write.
 func adminPanelWrite(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), adminPanelWriteKey{}, true))
+}
+
+// adminPanelWriteLapsed answers a panel write whose admin was demoted or
+// signed out after the request was let in, and reports whether it did. The
+// panel shows an admin every row, and the body arrives after that check, so
+// the handlers ask again through the transaction that writes. Any other
+// request passes.
+func adminPanelWriteLapsed(w http.ResponseWriter, r *http.Request, app *App, tx rowQuerier, session *Session) bool {
+	return r.Context().Value(adminPanelWriteKey{}) != nil && refuseLapsedAdmin(w, r, app, tx, session)
 }
 
 // adminRefusedReadOnlyColumn answers a panel create or update that names a

@@ -726,7 +726,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		// A CLI login that went through a social provider resumes here,
 		// only after the second factor passed.
 		if cliPort := oauthPendingCLIPort(w, r, app, userID); cliPort != "" {
-			if oauthMintCLIToken(w, r, app, email, cliPort) {
+			if oauthMintCLIToken(w, r, app, &Session{ID: sessionStorageKey(sessionID), UserID: userID, Email: email}, cliPort) {
 				return
 			}
 		}

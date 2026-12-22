@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.6 (2026-12-22)
+
+- `:name` and `{{name}}` inside a SQL comment in a flow or hook are text and bind nothing, one inside a longer quoted string in a flow is filled in as text, and one inside a quoted name (`"{{x}}"`) stops the flow step (`api(at:"flows.event_row_params")`).
+
 ## 2.16.3 (2026-12-22)
 
 - `GET /api/_auth/users/{id}/roles` answers 404 for an account that does not exist, and a self-hosted encryption-key rotation is refused when env.yaml cannot be written: `api(at:"rbac")`, `api(at:"encryption")`.

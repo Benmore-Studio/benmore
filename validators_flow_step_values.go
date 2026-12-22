@@ -602,14 +602,16 @@ func emailOneClickURLProblem(v string) string {
 }
 
 // sqlQuotedRefProblem refuses a `${{ }}` reference inside a larger quoted SQL
-// string ('n=${{ x }}'). References bind as parameters, and SQLite does not
-// read a parameter inside a string literal, so the step would fail only when
-// it runs ("not enough args"), in an event flow as nothing but a log line. A
-// literal that is exactly one reference ('${{ x }}') is inlined as an escaped
-// string and stays accepted.
+// string ('n=${{ x }}'). A deployed flow that has one runs, with the value
+// written into the string escaped (interpolateCtxSafe), but a value belongs in
+// a parameter. One inside a quoted name stops the step. A literal that is exactly one reference ('${{ x }}') stays
+// accepted.
 func sqlQuotedRefProblem(query string) string {
 	if !strings.Contains(query, "{{") {
 		return ""
+	}
+	if err := flowSQLNameRefError(normalizeGHARefs(query)); err != nil {
+		return err.Error() // the step stops there
 	}
 	for _, tok := range sqlTokenize(normalizeGHARefs(query)) {
 		if tok.kind != sqlTokLiteral || !strings.Contains(tok.text, "{{") {
@@ -618,7 +620,7 @@ func sqlQuotedRefProblem(query string) string {
 		if _, sole := soleFlowExpr(tok.text); sole && strings.TrimSpace(tok.text) == tok.text {
 			continue
 		}
-		return fmt.Sprintf("the query has a `${{ }}` reference inside the quoted string '%s'. A reference is bound as a parameter, and a parameter inside a SQL string is not read, so the step fails when it runs. Bind the value outside the quotes and concatenate ('n=' || :n), or make the whole string one reference ('${{ x }}').", truncate(tok.text, 80))
+		return fmt.Sprintf("the query has a `${{ }}` reference inside the quoted string '%s'. Bind the value outside the quotes and concatenate ('n=' || :n), or make the whole string one reference ('${{ x }}').", truncate(tok.text, 80))
 	}
 	return ""
 }

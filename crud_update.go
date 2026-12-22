@@ -114,6 +114,9 @@ func handleUpdate(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 	defer tx.Rollback()
+	if adminPanelWriteLapsed(w, r, app, tx, session) {
+		return
+	}
 	before, after, refreshTables, err := applyCanonicalUpdateTx(tx, app, session, table, id, values, expected)
 	if err != nil {
 		if respondOwnedField(w, err) {

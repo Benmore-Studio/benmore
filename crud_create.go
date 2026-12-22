@@ -480,6 +480,9 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 	defer tx.Rollback()
+	if adminPanelWriteLapsed(w, r, app, tx, session) {
+		return
+	}
 	var idempKey, fingerprint string
 	if idempotencyKey != "" {
 		idempKey, fingerprint = createIdempotencyIdentity(r, table, session, idempotencyKey)

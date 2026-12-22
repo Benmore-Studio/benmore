@@ -46,12 +46,14 @@ jobs:
 
 func TestSQLQuotedRefProblem(t *testing.T) {
 	for query, refused := range map[string]bool{
-		"INSERT INTO t (a) VALUES ('n=${{ params.n }}')":             true,
-		"SELECT 'a {{x}} b'":                                         true,
-		"INSERT INTO t (a) VALUES ('${{ params.n }}')":               false,
-		"INSERT INTO t (a) VALUES ('n=' || :n)":                      false,
-		"SELECT * FROM t WHERE a = {{x}} AND b = 'literal {braces}'": false,
-		"SELECT '{{a}} and {{b}}'":                                   true,
+		"INSERT INTO t (a) VALUES ('n=${{ params.n }}')":              true,
+		"SELECT 'a {{x}} b'":                                          true,
+		"INSERT INTO t (a) VALUES ('${{ params.n }}')":                false,
+		"INSERT INTO t (a) VALUES ('n=' || :n)":                       false,
+		"SELECT * FROM t WHERE a = {{x}} AND b = 'literal {braces}'":  false,
+		"SELECT '{{a}} and {{b}}'":                                    true,
+		"SELECT 1 FROM t WHERE a = \"${{ params.n }}\"":               true,
+		"SELECT 1 FROM t -- \"${{ params.n }}\", 'n=${{ params.n }}'": false,
 	} {
 		if got := sqlQuotedRefProblem(query) != ""; got != refused {
 			t.Errorf("%s: refused=%v, want %v", query, got, refused)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -159,6 +160,37 @@ func TestConnectorTransportReportsAStorageFaultAsTheServers(t *testing.T) {
 			}
 			if w := call("bmca_unknown"); w.Code != http.StatusUnauthorized {
 				t.Errorf("an unknown token: %d", w.Code)
+			}
+		})
+	}
+}
+
+// The same after the call has run, when the connection is checked once more:
+// a fault there is not a refusal, and a client is not told to repeat a call
+// that may have changed something.
+func TestConnectorResultReportsAStorageFaultAsTheServers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during string
+		code   int
+	}{
+		"nothing happens":  {"SELECT 1", http.StatusOK},
+		"tokens lost":      {"ALTER TABLE _benmore_mcp_credentials RENAME TO gone", http.StatusServiceUnavailable},
+		"grant ended":      {"DELETE FROM _benmore_mcp_credentials", http.StatusForbidden},
+		"account unusable": {"ALTER TABLE _benmore_users RENAME COLUMN created_at TO gone", http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGrantsAPIFixture(t)
+			w := f.do(http.MethodPost, "/api/_mcp", func(r *http.Request) {
+				r.Header.Set("Authorization", "Bearer "+f.mine.AccessToken)
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Accept", "application/json, text/event-stream")
+				r.Body = io.NopCloser(&endingBody{strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), func() { mustExec(t, f.app.DB, tc.during) }})
+			})
+			if w.Code != tc.code || w.Header().Get("Retry-After") != "" || strings.Contains(w.Body.String(), "no such") {
+				t.Errorf("answered %d %s, want %d", w.Code, w.Body.String(), tc.code)
+			}
+			if tc.code == http.StatusServiceUnavailable && w.Header().Get(requestIDHeader) == "" {
+				t.Error("no request id")
 			}
 		})
 	}

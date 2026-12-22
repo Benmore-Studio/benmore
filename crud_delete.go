@@ -78,6 +78,9 @@ func handleDelete(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 	defer tx.Rollback()
+	if adminPanelWriteLapsed(w, r, app, tx, session) {
+		return
+	}
 
 	// Fetch row before delete (for hooks) - with same scoping as the delete
 	prefetchArgs := append([]any{id}, scopeArgs...)
