@@ -25,6 +25,7 @@ func managedNonceApp(t *testing.T) *http.ServeMux {
 	app, cleanup := newTestApp(t)
 	t.Cleanup(cleanup)
 	EnsureUsersTable(app.DB)
+	EnsureMFAColumns(app.DB)
 	EnsureSessionsTable(app.DB)
 	mux := http.NewServeMux()
 	RegisterOAuthRoutes(mux, app)

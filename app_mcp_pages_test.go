@@ -419,8 +419,10 @@ func TestAppMCPWithheldConnectorExplainsItself(t *testing.T) {
 	}
 	// An approval POST is never honoured, signed out or in.
 	for cookie, want := range map[string]int{"": http.StatusForbidden, h.cookie: http.StatusNotFound} {
-		if resp, body := h.do("POST", appMCPOperationRoute+id+"/approve", cookie, url.Values{"x": {"1"}}, nil); resp.StatusCode != want {
-			t.Fatalf("withheld connector answered an approval POST with %d, want %d: %s", resp.StatusCode, want, body)
+		for _, path := range []string{appMCPOperationRoute + id, appMCPBatchRoute} {
+			if resp, body := h.do("POST", path+"/approve", cookie, url.Values{"grant": {id}, "op": {id}}, nil); resp.StatusCode != want {
+				t.Fatalf("%s: withheld connector answered an approval POST with %d, want %d: %s", path, resp.StatusCode, want, body)
+			}
 		}
 	}
 }

@@ -24,6 +24,21 @@ const appMCPGrantLifetime = 30 * 24 * time.Hour
 
 var errAppMCPGrantDenied = errors.New("connector grant is unavailable or denied")
 
+// appMCPGrantFault is a grant refused because the database could not be read.
+// It is errAppMCPGrantDenied to every caller, in its text too; databaseFault
+// finds the cause, so the transport does not tell a client to connect again.
+type appMCPGrantFault struct{ cause error }
+
+func (appMCPGrantFault) Error() string     { return errAppMCPGrantDenied.Error() }
+func (f appMCPGrantFault) Unwrap() []error { return []error{errAppMCPGrantDenied, f.cause} }
+
+func appMCPGrantRefusal(err error) error {
+	if databaseFault(err) {
+		return appMCPGrantFault{err}
+	}
+	return errAppMCPGrantDenied
+}
+
 type appMCPGrant struct {
 	ID, App, Tenant, Client, Resource, Epoch, Scopes, UserCreated string
 	UserID                                                        int64
@@ -297,7 +312,7 @@ func appMCPGrantActorForGenerationScopes(ctx context.Context, app *App, generati
 	defer cancel()
 	conn, _, closeConn, err := openReadOnlyQueryConn(ctx, app.DB)
 	if err != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	defer func() { rollbackAppMCPReadConn(conn); closeConn() }()
 	if err = conn.Raw(func(raw any) error { mustSQLiteConn(raw).RegisterAuthorizer(authorizeAppMCPActor); return nil }); err != nil {
@@ -305,16 +320,16 @@ func appMCPGrantActorForGenerationScopes(ctx context.Context, app *App, generati
 	}
 	// Literal deferred BEGIN, independent of the ordinary mutation DSN's txlock.
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	q := &appMCPActorQuerier{ctx: ctx, conn: conn}
 	actor, err := loadScheduledActorWith(authority, q, grant.UserID, &grant.Tenant, true)
 	if err != nil || ctx.Err() != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	var created string
 	if err := q.QueryRow("SELECT COALESCE(created_at,'') FROM _benmore_users WHERE id=?", grant.UserID).Scan(&created); err != nil || created == "" || created != grant.UserCreated || ctx.Err() != nil {
-		return nil, errAppMCPGrantDenied
+		return nil, appMCPGrantRefusal(err)
 	}
 	actor.Scopes = appMCPRequestedScopeTokens(intersectScopes(grant.Scopes, intersectScopes(actor.Scopes, allowedScopes)), grant.Scopes)
 	if actor.Scopes == "_none_:read" || actor.Scopes == "" {
@@ -555,7 +570,7 @@ func resolveAppMCPAccessForGeneration(ctx context.Context, app *App, generation 
 	}
 	grant, err := readAppMCPAccessGrant(ctx, app, hash, resource, now)
 	if err != nil {
-		return nil, nil, errAppMCPGrantDenied
+		return nil, nil, appMCPGrantRefusal(err)
 	}
 	// The protected lease is closed before canonical actor helpers use the pool.
 	actor, err := appMCPGrantActorForGeneration(ctx, app, generation, grant, now)

@@ -469,31 +469,40 @@ func replaceEnvYamlKey(dir string, key string, value string) error {
 		if !strings.HasPrefix(trimmed, prefix) {
 			continue
 		}
-		lines[i] = key + ": " + value
+		lines[i] = key + ": " + strconv.Quote(value)
 		replaced = true
 		break
 	}
 	if !replaced {
 		// Append at the bottom - matches appendToEnvYaml's shape.
-		lines = append(lines, "", "# Auto-rotated encryption key - do NOT commit this file", key+": "+value)
+		lines = append(lines, "", "# Auto-rotated encryption key - do NOT commit this file", key+": "+strconv.Quote(value))
 	}
 	mode := envYAMLMode()
-	// Never through a link (a link to data.db would be truncated and given
-	// env.yaml's mode); the mode is set before the secret is written.
-	f, err := openNoFollow(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	updated := strings.Join(lines, "\n")
+	if vars, err := parseAppEnvYAML([]byte(updated)); err != nil {
+		return err
+	} else if vars[key] != value {
+		return fmt.Errorf("%s would not read back from env.yaml", key)
+	}
+	// Written whole beside the file and renamed over it: a full disk must not
+	// leave env.yaml, which holds the app's other secrets, cut short. The mode
+	// is set before the secret is written.
+	f, err := os.CreateTemp(dir, ".env-*.tmp")
 	if err != nil {
 		return err
 	}
-	_ = f.Chmod(mode) // the process umask may narrow the create mode
-	_, err = f.Write([]byte(strings.Join(lines, "\n")))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	defer os.Remove(f.Name())
+	if err = f.Chmod(mode); err == nil {
+		_, err = f.WriteString(updated)
 	}
-	if err != nil {
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	chownToDirOwner(path, dir) // ownership seam fix - see fileowner_unix.go
-	return nil
+	chownToDirOwner(f.Name(), dir) // ownership seam fix - see fileowner_unix.go
+	return os.Rename(f.Name(), path)
 }
 
 // refuseEnvYAMLLink refuses an env.yaml that exists and is not a regular file
@@ -1801,6 +1810,38 @@ type rotationRefusal struct{ msg string }
 
 func (e *rotationRefusal) Error() string { return e.msg }
 
+// rotationNotSaved is a rotation that is done: the data is under the new key
+// and the process uses it, but a later step failed. It is not a failure to
+// rotate: a caller that throws the new key away loses the data at the next
+// start.
+type rotationNotSaved struct{ cause error }
+
+func (e *rotationNotSaved) Error() string {
+	return "encryption key rotated, not saved: " + e.cause.Error()
+}
+func (e *rotationNotSaved) Unwrap() error { return e.cause }
+
+// rotationCaller is who asked for a rotation or a backfill. admit runs first
+// in the transaction that rewrites the data and stops it by returning an
+// error; the audit row in that transaction names session.
+type rotationCaller struct {
+	session *Session
+	admit   func(*sql.Tx) error
+}
+
+// errCallerRefused is admit's error once it has answered the request.
+var errCallerRefused = errors.New("the caller may no longer do this")
+
+// lapsedAdminCheck is the admit of an admin route.
+func lapsedAdminCheck(w http.ResponseWriter, r *http.Request, app *App, session *Session) rotationCaller {
+	return rotationCaller{session, func(tx *sql.Tx) error {
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return errCallerRefused
+		}
+		return nil
+	}}
+}
+
 // RotateEncryptionKey re-encrypts every row of every configured-encrypted
 // column with a NEW key, then swaps the in-memory key + persists the new
 // key to env.yaml. Idempotent on success: ciphertext written carries the
@@ -1838,7 +1879,8 @@ func (e *rotationRefusal) Error() string { return e.msg }
 // A refusal written for the operator is a *rotationRefusal; any other error
 // is a failure the HTTP endpoint reports through serverErrorJSON.
 func RotateEncryptionKey(app *App, newKeySource string, dryRun bool) (int, error) {
-	return rotateEncryptionKey(app, newKeySource, dryRun, &encryptionRotationReport{})
+	system := rotationCaller{&Session{Email: "system:rotation"}, func(*sql.Tx) error { return nil }}
+	return rotateEncryptionKey(app, newKeySource, dryRun, system, &encryptionRotationReport{})
 }
 
 // encryptionRotationReport carries what a committed rotation did besides
@@ -1847,7 +1889,7 @@ type encryptionRotationReport struct {
 	BlindIndexRows int
 }
 
-func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, report *encryptionRotationReport) (int, error) {
+func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rotationCaller, report *encryptionRotationReport) (int, error) {
 	if app == nil || app.DB == nil {
 		return 0, &rotationRefusal{"nil app"}
 	}
@@ -1869,18 +1911,6 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, report *enc
 	credentialsPresent, credentialRows, err := appMCPConnectionCredentialRows(app.DB)
 	if err != nil {
 		return 0, fmt.Errorf("count connection credentials: %w", err)
-	}
-	// Hook and webhook-subscription jobs that can still be delivered carry
-	// their row's encrypted.yaml values sealed under this key too.
-	sealedJobs, err := countSealedJobRows(app.DB)
-	if err != nil {
-		return 0, fmt.Errorf("count sealed job rows: %w", err)
-	}
-	// Stored idempotent create responses of tables with encrypted fields are
-	// sealed under this key too (crud_idempotency.go).
-	sealedResponses, err := countSealedIdempotencyResponses(app.DB)
-	if err != nil {
-		return 0, fmt.Errorf("count sealed idempotency responses: %w", err)
 	}
 	if (app.Encrypted == nil || len(app.Encrypted.Fields) == 0) && totpSealed == 0 && !commandPresent && credentialRows == 0 {
 		return 0, &rotationRefusal{"no encrypted fields configured in encrypted.yaml - nothing to rotate"}
@@ -2016,152 +2046,171 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, report *enc
 	// index is rebuilt under the new key before the same commit.
 	rotated := 0
 	blindRebuilt := 0
-	if len(plans) > 0 || totpSealed > 0 || commandPresent || credentialsPresent || sealedJobs > 0 || sealedResponses > 0 {
-		tx, err := app.DB.BeginTx(withLongWriteTx(context.Background(), "encryption key rotation"), nil)
-		if err != nil {
-			return 0, fmt.Errorf("begin rotation transaction: %w", err)
-		}
-		fail := func(err error) (int, error) {
-			tx.Rollback()
-			return 0, fmt.Errorf("rotation rolled back, nothing changed: %w", err)
-		}
-		versionTriggers, err := suspendVersioningTriggers(tx)
-		if err != nil {
-			return fail(fmt.Errorf("suspend history during rotation: %w", err))
-		}
-		encryptionTriggers, err := suspendEncryptionTriggers(tx)
-		if err != nil {
-			return fail(fmt.Errorf("suspend field encryption triggers during rotation: %w", err))
-		}
-		maintenanceTriggers, err := suspendRowMaintenanceTriggers(tx)
-		if err != nil {
-			return fail(fmt.Errorf("suspend updated_at and computed-field triggers during rotation: %w", err))
-		}
-		sealedComputedTriggers, err := suspendSealedComputedTriggers(tx)
-		if err != nil {
-			return fail(fmt.Errorf("suspend encrypted computed-field triggers during rotation: %w", err))
-		}
-
-		for _, p := range plans {
-			// Re-select inside the transaction: it is the authoritative set.
-			query := encryptedRowIDsSQL(p.Table, p.Column)
-			if p.Table != p.Source {
-				query = versionedRotationRowIDsSQL(p.Table, p.Column, p.RowID)
-			}
-			idRows, err := tx.Query(query)
-			if err != nil {
-				return fail(fmt.Errorf("rotate %s.%s: list rows: %w", p.Table, p.Column, err))
-			}
-			var ids []int64
-			for idRows.Next() {
-				var id int64
-				if err := idRows.Scan(&id); err != nil {
-					idRows.Close()
-					return fail(fmt.Errorf("rotate %s.%s: scan row id: %w", p.Table, p.Column, err))
-				}
-				ids = append(ids, id)
-			}
-			if err := errors.Join(idRows.Err(), idRows.Close()); err != nil {
-				return fail(fmt.Errorf("rotate %s.%s: list rows: %w", p.Table, p.Column, err))
-			}
-			for _, id := range ids {
-				var raw string
-				if err := tx.QueryRow("SELECT "+quoteColumn(p.Table, p.Column)+" FROM "+quoteIdent(p.Table)+" WHERE "+quoteIdent(p.RowID)+" = ?", id).Scan(&raw); err != nil {
-					return fail(fmt.Errorf("rotate %s.%s id=%d: read: %w", p.Table, p.Column, id, err))
-				}
-				// Decrypt enforcing the v2 column binding: a value whose AAD
-				// names a different column than where it lives is a tamper /
-				// move and must not be silently re-bound under the new key.
-				// v1 values carry no AAD and skip the check.
-				plaintext, sealed, err := appEncryptionRotationOpen(raw, oldKey, p.Source, p.Column)
-				if err == nil && !sealed {
-					plaintext = raw
-				}
-				if err != nil {
-					return fail(fmt.Errorf("rotate %s.%s id=%d: decrypt with OLD key: %w (row may be corrupt, moved, or already rotated)", p.Table, p.Column, id, err))
-				}
-				// Re-encrypt as v2, re-binding table||column as AAD so
-				// rotation upgrades legacy v1 rows to the bound format too.
-				recrypted, err := fieldEncryptCtx(newKey, p.Source, p.Column, plaintext)
-				if err != nil {
-					return fail(fmt.Errorf("rotate %s.%s id=%d: encrypt with NEW key: %w", p.Table, p.Column, id, err))
-				}
-				if _, err := tx.Exec("UPDATE "+quoteIdent(p.Table)+" SET "+quoteIdent(p.Column)+" = ? WHERE "+quoteIdent(p.RowID)+" = ?", recrypted, id); err != nil {
-					return fail(fmt.Errorf("rotate %s.%s id=%d: update: %w", p.Table, p.Column, id, err))
-				}
-				rotated++
-			}
-			log.Printf("encryption-rotate: %s.%s staged (%d rows)", p.Table, p.Column, len(ids))
-		}
-		// The blind-index key is derived from the AES key, so every stored
-		// index is stale once the values move. Rebuild them here, from the
-		// re-sealed values, so they commit with them; a row that cannot be
-		// read fails the whole rotation.
-		if blindRebuilt, err = rebuildBlindIndicesTx(tx, app.Encrypted, newKey); err != nil {
-			return fail(fmt.Errorf("rebuild blind indexes under the new key: %w", err))
-		}
-		// Each TOTP swap compares the value read, so a concurrent enrollment
-		// or disable is never overwritten.
-		n, commandMoved := 0, 0
-		if totpSealed > 0 {
-			if n, err = rotateTOTPSecretsTx(tx, oldKey, newKey); err != nil {
-				return fail(fmt.Errorf("rotate _benmore_users.totp_secret: %w", err))
-			}
-		}
-		// The web push signing key is sealed under this key too (webpush.go).
-		if err = rotateWebPushKeyTx(context.Background(), tx, oldKey, newKey); err != nil {
-			return fail(fmt.Errorf("rotate the web push key: %w", err))
-		}
-		if commandPresent {
-			if commandMoved, err = rotateAppMCPCommandStorageTx(context.Background(), tx, app, oldKey, newKey); err != nil {
-				return fail(err)
-			}
-		}
-		credentialsMoved := 0
-		if credentialsPresent {
-			if credentialsMoved, err = rotateAppMCPConnectionCredentialsTx(context.Background(), tx, oldKey, newKey); err != nil {
-				return fail(fmt.Errorf("rotate connection credentials: %w", err))
-			}
-		}
-		// Queued job rows are re-sealed with everything else, so a job that
-		// is delivered (or retried) after the swap still opens.
-		jobsMoved, err := rotateSealedJobRowsTx(tx, oldKey, newKey)
-		if err != nil {
-			return fail(fmt.Errorf("rotate sealed job rows: %w", err))
-		}
-		// So are stored idempotent responses, so a retry after the swap
-		// still answers the original response.
-		responsesMoved, err := rotateSealedIdempotencyResponsesTx(tx, oldKey, newKey)
-		if err != nil {
-			return fail(fmt.Errorf("rotate sealed idempotency responses: %w", err))
-		}
-		if err := restoreRowMaintenanceTriggers(tx, maintenanceTriggers); err != nil {
-			return fail(fmt.Errorf("restore updated_at and computed-field triggers after rotation: %w", err))
-		}
-		if err := restoreEncryptionTriggers(tx, sealedComputedTriggers); err != nil {
-			return fail(fmt.Errorf("restore encrypted computed-field triggers after rotation: %w", err))
-		}
-		if err := restoreEncryptionTriggers(tx, encryptionTriggers); err != nil {
-			return fail(fmt.Errorf("restore field encryption triggers after rotation: %w", err))
-		}
-		if err := restoreVersioningTriggers(tx, versionTriggers); err != nil {
-			return fail(fmt.Errorf("restore history after rotation: %w", err))
-		}
-		// Recreated triggers are newer than a connector-enrolled table's
-		// revision triggers, which must fire first (app_mcp_revision_order.go).
-		if err := reseatAppMCPRevisionTriggers(tx); err != nil {
-			return fail(fmt.Errorf("revision trigger order after rotation: %w", err))
-		}
-
-		if err := tx.Commit(); err != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("rotation commit failed, nothing changed: %w", err)
-		}
-		n += credentialsMoved
-		rotated += n + commandMoved
-		log.Printf("encryption-rotate: committed %d row(s) (%d TOTP secret(s), %d command storage row(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, jobsMoved, responsesMoved)
+	tx, err := app.DB.BeginTx(withLongWriteTx(context.Background(), "encryption key rotation"), nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin rotation transaction: %w", err)
+	}
+	fail := func(err error) (int, error) {
+		tx.Rollback()
+		return 0, fmt.Errorf("rotation rolled back, nothing changed: %w", err)
+	}
+	if err := caller.admit(tx); err != nil {
+		return fail(err)
+	}
+	versionTriggers, err := suspendVersioningTriggers(tx)
+	if err != nil {
+		return fail(fmt.Errorf("suspend history during rotation: %w", err))
+	}
+	encryptionTriggers, err := suspendEncryptionTriggers(tx)
+	if err != nil {
+		return fail(fmt.Errorf("suspend field encryption triggers during rotation: %w", err))
+	}
+	maintenanceTriggers, err := suspendRowMaintenanceTriggers(tx)
+	if err != nil {
+		return fail(fmt.Errorf("suspend updated_at and computed-field triggers during rotation: %w", err))
+	}
+	sealedComputedTriggers, err := suspendSealedComputedTriggers(tx)
+	if err != nil {
+		return fail(fmt.Errorf("suspend encrypted computed-field triggers during rotation: %w", err))
 	}
 
+	for _, p := range plans {
+		// Re-select inside the transaction: it is the authoritative set.
+		query := encryptedRowIDsSQL(p.Table, p.Column)
+		if p.Table != p.Source {
+			query = versionedRotationRowIDsSQL(p.Table, p.Column, p.RowID)
+		}
+		idRows, err := tx.Query(query)
+		if err != nil {
+			return fail(fmt.Errorf("rotate %s.%s: list rows: %w", p.Table, p.Column, err))
+		}
+		var ids []int64
+		for idRows.Next() {
+			var id int64
+			if err := idRows.Scan(&id); err != nil {
+				idRows.Close()
+				return fail(fmt.Errorf("rotate %s.%s: scan row id: %w", p.Table, p.Column, err))
+			}
+			ids = append(ids, id)
+		}
+		if err := errors.Join(idRows.Err(), idRows.Close()); err != nil {
+			return fail(fmt.Errorf("rotate %s.%s: list rows: %w", p.Table, p.Column, err))
+		}
+		for _, id := range ids {
+			var raw string
+			if err := tx.QueryRow("SELECT "+quoteColumn(p.Table, p.Column)+" FROM "+quoteIdent(p.Table)+" WHERE "+quoteIdent(p.RowID)+" = ?", id).Scan(&raw); err != nil {
+				return fail(fmt.Errorf("rotate %s.%s id=%d: read: %w", p.Table, p.Column, id, err))
+			}
+			// Decrypt enforcing the v2 column binding: a value whose AAD
+			// names a different column than where it lives is a tamper /
+			// move and must not be silently re-bound under the new key.
+			// v1 values carry no AAD and skip the check.
+			plaintext, sealed, err := appEncryptionRotationOpen(raw, oldKey, p.Source, p.Column)
+			if err == nil && !sealed {
+				plaintext = raw
+			}
+			if err != nil {
+				return fail(fmt.Errorf("rotate %s.%s id=%d: decrypt with OLD key: %w (row may be corrupt, moved, or already rotated)", p.Table, p.Column, id, err))
+			}
+			// Re-encrypt as v2, re-binding table||column as AAD so
+			// rotation upgrades legacy v1 rows to the bound format too.
+			recrypted, err := fieldEncryptCtx(newKey, p.Source, p.Column, plaintext)
+			if err != nil {
+				return fail(fmt.Errorf("rotate %s.%s id=%d: encrypt with NEW key: %w", p.Table, p.Column, id, err))
+			}
+			if _, err := tx.Exec("UPDATE "+quoteIdent(p.Table)+" SET "+quoteIdent(p.Column)+" = ? WHERE "+quoteIdent(p.RowID)+" = ?", recrypted, id); err != nil {
+				return fail(fmt.Errorf("rotate %s.%s id=%d: update: %w", p.Table, p.Column, id, err))
+			}
+			rotated++
+		}
+		log.Printf("encryption-rotate: %s.%s staged (%d rows)", p.Table, p.Column, len(ids))
+	}
+	// The blind-index key is derived from the AES key, so every stored
+	// index is stale once the values move. Rebuild them here, from the
+	// re-sealed values, so they commit with them; a row that cannot be
+	// read fails the whole rotation.
+	if blindRebuilt, err = rebuildBlindIndicesTx(tx, app.Encrypted, newKey); err != nil {
+		return fail(fmt.Errorf("rebuild blind indexes under the new key: %w", err))
+	}
+	// Each TOTP swap compares the value read, so a concurrent enrollment
+	// or disable is never overwritten.
+	n, commandMoved := 0, 0
+	if totpSealed > 0 {
+		if n, err = rotateTOTPSecretsTx(tx, oldKey, newKey); err != nil {
+			return fail(fmt.Errorf("rotate _benmore_users.totp_secret: %w", err))
+		}
+	}
+	// The web push signing key is sealed under this key too (webpush.go).
+	if err = rotateWebPushKeyTx(context.Background(), tx, oldKey, newKey); err != nil {
+		return fail(fmt.Errorf("rotate the web push key: %w", err))
+	}
+	if commandPresent {
+		if commandMoved, err = rotateAppMCPCommandStorageTx(context.Background(), tx, app, oldKey, newKey); err != nil {
+			return fail(err)
+		}
+	}
+	credentialsMoved := 0
+	if credentialsPresent {
+		if credentialsMoved, err = rotateAppMCPConnectionCredentialsTx(context.Background(), tx, oldKey, newKey); err != nil {
+			return fail(fmt.Errorf("rotate connection credentials: %w", err))
+		}
+	}
+	// Queued job rows are re-sealed with everything else, so a job that
+	// is delivered (or retried) after the swap still opens.
+	jobsMoved, err := rotateSealedJobRowsTx(tx, oldKey, newKey)
+	if err != nil {
+		return fail(fmt.Errorf("rotate sealed job rows: %w", err))
+	}
+	// So are stored idempotent responses, so a retry after the swap
+	// still answers the original response.
+	responsesMoved, err := rotateSealedIdempotencyResponsesTx(tx, oldKey, newKey)
+	if err != nil {
+		return fail(fmt.Errorf("rotate sealed idempotency responses: %w", err))
+	}
+	if err := restoreRowMaintenanceTriggers(tx, maintenanceTriggers); err != nil {
+		return fail(fmt.Errorf("restore updated_at and computed-field triggers after rotation: %w", err))
+	}
+	if err := restoreEncryptionTriggers(tx, sealedComputedTriggers); err != nil {
+		return fail(fmt.Errorf("restore encrypted computed-field triggers after rotation: %w", err))
+	}
+	if err := restoreEncryptionTriggers(tx, encryptionTriggers); err != nil {
+		return fail(fmt.Errorf("restore field encryption triggers after rotation: %w", err))
+	}
+	if err := restoreVersioningTriggers(tx, versionTriggers); err != nil {
+		return fail(fmt.Errorf("restore history after rotation: %w", err))
+	}
+	// Recreated triggers are newer than a connector-enrolled table's
+	// revision triggers, which must fire first (app_mcp_revision_order.go).
+	if err := reseatAppMCPRevisionTriggers(tx); err != nil {
+		return fail(fmt.Errorf("revision trigger order after rotation: %w", err))
+	}
+
+	n += credentialsMoved
+	rotated += n + commandMoved
+	// The audit rows commit with the data they describe.
+	audit := func(action, table string, values map[string]any) error {
+		encoded, err := json.Marshal(values)
+		if err != nil {
+			return err
+		}
+		return insertAuditRowChecked(tx, action, table, "", caller.session, "", string(encoded))
+	}
+	if hasBlindIndexes(app.Encrypted) {
+		if err := audit("blind_index_rebuilt", "_benmore_blind_index", map[string]any{"rows_rebuilt": blindRebuilt, "reason": "encryption_key_rotated"}); err != nil {
+			return fail(fmt.Errorf("audit the rebuilt blind indexes: %w", err))
+		}
+	}
+	if err := audit("encryption_key_rotated", "_benmore_audit_log", map[string]any{"rows_rotated": rotated, "tables": len(plans), "blind_index_rows_rebuilt": blindRebuilt}); err != nil {
+		return fail(fmt.Errorf("audit the rotation: %w", err))
+	}
+
+	if err := tx.Commit(); err != nil {
+		tx.Rollback()
+		return 0, fmt.Errorf("rotation commit failed, nothing changed: %w", err)
+	}
+	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP secret(s), %d command storage row(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, jobsMoved, responsesMoved)
+
+	report.BlindIndexRows = blindRebuilt
 	// Swap in-memory key BEFORE writing env.yaml - if env.yaml write
 	// fails, the process is still consistent: in-memory and DB both
 	// agree on the new key. The next process restart loads OLD from
@@ -2179,28 +2228,17 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, report *enc
 	// via the same versioned derivation - matching what we just registered.
 	// Writing raw key bytes instead would make every rotated row undecryptable.
 	if err := replaceEnvYamlKey(app.Dir, "ENCRYPTION_KEY", newKeySource); err != nil {
-		return rotated, fmt.Errorf("DB rotation completed (%d rows) but env.yaml write FAILED: %w. CRITICAL: in-memory key now differs from env.yaml - the next process restart will load the stale OLD key and fail to decrypt rotated rows. Manually edit env.yaml to set ENCRYPTION_KEY=<new source> before restart.", rotated, err)
+		return rotated, &rotationNotSaved{fmt.Errorf("write env.yaml: %w", err)}
 	}
 	// The process blind-index key (lookups that do not resolve a per-DB key)
 	// follows the AES key. The stored indexes were rebuilt under the new key
 	// inside the rotation transaction above.
 	if err := SetBlindIndexKey(newKey); err != nil {
-		return rotated, fmt.Errorf("DB rotation completed (%d rows) but blind-index key derivation FAILED: %w. Equality search on blind-indexed columns is now broken until the next successful boot.", rotated, err)
+		return rotated, &rotationNotSaved{fmt.Errorf("blind-index key derivation: %w", err)}
 	}
-	report.BlindIndexRows = blindRebuilt
 	if hasBlindIndexes(app.Encrypted) {
 		log.Printf("encryption-rotate: rebuilt %d blind-index row(s) under the new key", blindRebuilt)
-		LogAudit(app, "blind_index_rebuilt", "_benmore_blind_index", "",
-			&Session{Email: "system:rotation"}, nil,
-			map[string]any{"rows_rebuilt": blindRebuilt, "reason": "encryption_key_rotated"})
 	}
-
-	// Audit-log the rotation (rotation itself is a significant security
-	// event; record who did it and how many rows changed).
-	LogAudit(app, "encryption_key_rotated", "_benmore_audit_log", "",
-		&Session{Email: "system:rotation"}, nil,
-		map[string]any{"rows_rotated": rotated, "tables": len(plans), "blind_index_rows_rebuilt": blindRebuilt})
-
 	return rotated, nil
 }
 
@@ -2225,7 +2263,12 @@ func RegisterEncryptionRotationRoute(mux appRouteRegistrar, app *App) {
 			NewKey  string `json:"new_key"`
 			Confirm bool   `json:"confirm"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		// An empty body is a dry run. One that cannot be read is refused: it
+		// must not rotate to a key the caller never sent.
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+			return
+		}
 		// Hosted: the key the next start loads is held outside env.yaml, so
 		// only a signed rotation (rotateSigValid), whose sender saves the
 		// key there, may commit one.
@@ -2235,13 +2278,17 @@ func RegisterEncryptionRotationRoute(mux appRouteRegistrar, app *App) {
 		}
 
 		var report encryptionRotationReport
-		rotated, err := rotateEncryptionKey(app, body.NewKey, !body.Confirm, &report)
+		rotated, err := rotateEncryptionKey(app, body.NewKey, !body.Confirm, lapsedAdminCheck(w, r, app, session), &report)
+		if errors.Is(err, errCallerRefused) {
+			return
+		}
 		var refusal *rotationRefusal
 		if errors.As(err, &refusal) {
 			httpJSON(w, http.StatusInternalServerError, map[string]any{"error": refusal.Error()})
 			return
 		}
-		if err != nil {
+		var notSaved *rotationNotSaved
+		if err != nil && !errors.As(err, &notSaved) {
 			serverErrorJSON(w, r, app, "encryption rotate", err, "key rotation failed")
 			return
 		}
@@ -2252,10 +2299,15 @@ func RegisterEncryptionRotationRoute(mux appRouteRegistrar, app *App) {
 			})
 			return
 		}
-		httpJSON(w, http.StatusOK, map[string]any{
+		out := map[string]any{
 			"rows_rotated":             rotated,
 			"blind_index_rows_rebuilt": report.BlindIndexRows,
 			"status":                   "rotated",
-		})
+		}
+		if notSaved != nil {
+			w.Header().Set(requestIDHeader, noteServerError(r, "encryption rotate", err))
+			out["warning"] = "The data is under the new key, but the app could not save that key or finish switching to it. Before the next restart, set ENCRYPTION_KEY to the new key in the app's environment, or rotate again once env.yaml can be written."
+		}
+		httpJSON(w, http.StatusOK, out)
 	})
 }

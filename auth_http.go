@@ -67,6 +67,22 @@ func authRedirect(w http.ResponseWriter, r *http.Request, path, errMsg string) {
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
+// answerAuthFault answers a sign-in page whose step the database could not
+// read or store. The person did nothing wrong, so it is never reported as bad
+// credentials, nor as a step that worked: 503 when the database is busy, else a
+// server error for a JSON client and the message on the page at path for a form.
+func answerAuthFault(w http.ResponseWriter, r *http.Request, app *App, where, path, public string, err error) {
+	if respondDatabaseBusyText(w, r, where, err) {
+		return
+	}
+	if wantsJSON(r) {
+		serverErrorJSON(w, r, app, where, err, public)
+		return
+	}
+	noteServerError(r, where, err)
+	authRedirect(w, r, path, public)
+}
+
 // denyFraming forbids every site from framing the response. The app-wide
 // headers can allow other origins to frame an app (a hosting workspace, the
 // desktop app), and an app can widen that to anyone with csp.frame_ancestors

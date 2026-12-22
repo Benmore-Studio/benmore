@@ -51,22 +51,32 @@ type signInChallenge struct {
 	Email, OTPKey, Binding, Hash string
 }
 
+// errInvalidSignInChallenge is a half-finished sign-in that no longer counts.
+// Any other error is the database's and says nothing about the person's step.
+var errInvalidSignInChallenge = errors.New("invalid sign-in challenge")
+
 func signInChallengeIdentity(app *App, q mfaSetupQuerier, raw, purpose string) (signInChallenge, error) {
 	var c signInChallenge
 	if !strings.HasPrefix(raw, signInChallengePrefix) || len(raw) > 200 {
-		return c, errors.New("invalid sign-in challenge")
+		return c, errInvalidSignInChallenge
 	}
 	c.Hash = sessionStorageKey(raw)
 	err := q.QueryRow(`SELECT user_id,email,otp_key,credential_binding FROM _benmore_signin_challenges WHERE token_hash=? AND purpose=? AND expires_at>?`, c.Hash, purpose, time.Now().Unix()).Scan(&c.UserID, &c.Email, &c.OTPKey, &c.Binding)
-	if err != nil {
-		return c, errors.New("invalid sign-in challenge")
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, errInvalidSignInChallenge
 	}
-	email, _, binding, err := mfaSetupAccountState(app, q, c.UserID, c.Email)
-	if err != nil || !hmac.Equal([]byte(binding), []byte(c.Binding)) {
-		return c, errors.New("invalid sign-in challenge")
+	if err != nil {
+		return c, err
+	}
+	email, err := credentialsUnchanged(app, q, c.UserID, c.Email, c.Binding)
+	if errors.Is(err, errSignInCredentialsChanged) {
+		return c, errInvalidSignInChallenge
+	}
+	if err != nil {
+		return c, err
 	}
 	if allowed, _ := emailAllowedForApp(app, email); !allowed {
-		return c, errors.New("invalid sign-in challenge")
+		return c, errInvalidSignInChallenge
 	}
 	c.Email = email
 	return c, nil
@@ -78,7 +88,7 @@ func signInChallengeIdentity(app *App, q mfaSetupQuerier, raw, purpose string) (
 func mintSignInChallengeTx(app *App, tx *sql.Tx, purpose string, userID int64, email, key, expected string) (string, error) {
 	current, _, binding, err := mfaSetupAccountState(app, tx, userID, email)
 	if err != nil || (expected != "" && !hmac.Equal([]byte(binding), []byte(expected))) {
-		return "", errors.New("credentials changed")
+		return "", errSignInCredentialsChanged
 	}
 	if purpose != tempCookieMFA && purpose != tempCookieOTP {
 		return "", errors.New("invalid sign-in purpose")
@@ -115,27 +125,34 @@ func signInWriteTx(db *sql.DB) (*sql.Tx, error) {
 	return tx, nil
 }
 
+// mintSignInChallenge is issueSignInChallenge for a caller that treats every
+// failure alike: "" when no step was stored.
 func mintSignInChallenge(app *App, purpose string, userID int64, email, key string, expected ...string) string {
 	if app == nil || app.DB == nil {
 		return ""
 	}
-	tx, err := signInWriteTx(app.DB)
-	if err != nil {
-		return ""
-	}
-	defer tx.Rollback()
 	binding := ""
 	if len(expected) > 0 {
 		binding = expected[0]
 	}
-	token, err := mintSignInChallengeTx(app, tx, purpose, userID, email, key, binding)
+	token, err := issueSignInChallenge(app, purpose, userID, email, key, binding)
 	if err != nil {
 		return ""
 	}
-	if tx.Commit() != nil {
-		return ""
-	}
 	return token
+}
+
+func issueSignInChallenge(app *App, purpose string, userID int64, email, key, binding string) (string, error) {
+	tx, err := signInWriteTx(app.DB)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	token, err := mintSignInChallengeTx(app, tx, purpose, userID, email, key, binding)
+	if err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
 }
 
 func consumeSignInChallenge(tx *sql.Tx, c signInChallenge) error {
@@ -159,13 +176,11 @@ func createPasswordSignInSession(app *App, id int64, email, groupID, binding str
 		return "", err
 	}
 	defer tx.Rollback()
-	_, _, current, err := mfaSetupAccountState(app, tx, id, email)
-	if err != nil || binding == "" || !hmac.Equal([]byte(binding), []byte(current)) {
-		return "", errors.New("credentials changed")
+	if _, err := credentialsUnchanged(app, tx, id, email, binding); err != nil {
+		return "", err
 	}
-	needsEnrollment, err := needsMFAEnrollmentWith(app, tx, id)
-	if err != nil || needsEnrollment {
-		return "", errors.New("sign-in requirements changed")
+	if err := passwordIsEnough(app, tx, id); err != nil {
+		return "", err
 	}
 	token, err := createSignInSessionTx(tx, id, email, groupID, app.SessionDuration)
 	if err == nil {
@@ -187,6 +202,35 @@ func createPasswordSignInSession(app *App, id int64, email, groupID, binding str
 // generation moved between the password check and the session write.
 var errSignInCredentialsChanged = errors.New("credentials changed")
 
+// credentialsUnchanged returns the account's address while its credentials are
+// still the ones binding was taken from, and errSignInCredentialsChanged when
+// they moved. Any other error is a read that failed.
+func credentialsUnchanged(app *App, q mfaSetupQuerier, id int64, email, binding string) (string, error) {
+	current, _, now, err := mfaSetupAccountState(app, q, id, email)
+	if errors.Is(err, errMFASetupState) || err == nil && (binding == "" || !hmac.Equal([]byte(binding), []byte(now))) {
+		return "", errSignInCredentialsChanged
+	}
+	return current, err
+}
+
+// passwordIsEnough checks, in the transaction that issues the session, that
+// the account has no second factor to prove and none to enroll. A factor that
+// cannot be read is an error, never "none".
+func passwordIsEnough(app *App, tx *sql.Tx, id int64) error {
+	enrolled, err := accountMFAEnrolled(tx, id)
+	if err != nil {
+		return err
+	}
+	needsEnrollment, err := needsMFAEnrollmentWith(app, tx, id)
+	if err != nil {
+		return err
+	}
+	if enrolled || needsEnrollment {
+		return errSignInCredentialsChanged
+	}
+	return nil
+}
+
 // tokenExchangeSessionTx is createPasswordSignInSession for POST
 // /api/_auth/token. One writer transaction re-checks the generation captured
 // before bcrypt, spends the MFA code when one is given (badCode reports a
@@ -201,22 +245,15 @@ func tokenExchangeSessionTx(app *App, id int64, email, groupID, scopes, binding,
 		return "", false, err
 	}
 	defer tx.Rollback()
-	_, _, current, err := mfaSetupAccountState(app, tx, id, email)
-	if err != nil || binding == "" || !hmac.Equal([]byte(binding), []byte(current)) {
-		return "", false, errSignInCredentialsChanged
+	if _, err := credentialsUnchanged(app, tx, id, email, binding); err != nil {
+		return "", false, err
 	}
 	if mfaCode != "" {
 		if !validateMFACodeWith(tx, id, mfaCode) {
 			return "", true, nil
 		}
-	} else {
-		needsEnrollment, err := needsMFAEnrollmentWith(app, tx, id)
-		if err != nil {
-			return "", false, err
-		}
-		if needsEnrollment {
-			return "", false, errSignInCredentialsChanged
-		}
+	} else if err := passwordIsEnough(app, tx, id); err != nil {
+		return "", false, err
 	}
 	token, err = insertSessionRow(tx, id, email, groupID, app.SessionDuration, scopes, loginAtTokenExchange)
 	if err == nil {

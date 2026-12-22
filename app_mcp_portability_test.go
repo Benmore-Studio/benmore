@@ -85,9 +85,7 @@ func newPortabilityFixture(t *testing.T) *portabilityFixture {
 		t.Fatalf("owner grant: %v (supported=%q resource=%t)", err, appMCPSupportedScopes(app.MCP), validAppMCPResource(app, grantFixtureResource))
 	}
 	connection := portabilityConnection(t, app)
-	if err := setAppMCPConnectionCredential(context.Background(), app, ownerID, connection, externalSecret); err != nil {
-		t.Fatal(err)
-	}
+	storeConnectionSecret(t, app, ownerID, connection, externalSecret)
 	foreignSID := createCrudScopeSession(t, app, "foreign@example.test", "editor", "17", "")
 	foreignID := GetSessionFromDB(app.DB, foreignSID).UserID
 	auditExec(t, app.DB, "INSERT INTO members(org_id,email) VALUES ('17',?)", "foreign@example.test")
@@ -96,9 +94,7 @@ func newPortabilityFixture(t *testing.T) *portabilityFixture {
 	if err != nil {
 		t.Fatalf("foreign grant: %v", err)
 	}
-	if err := setAppMCPConnectionCredential(context.Background(), app, foreignID, connection, externalSecret+"-foreign"); err != nil {
-		t.Fatal(err)
-	}
+	storeConnectionSecret(t, app, foreignID, connection, externalSecret+"-foreign")
 	EnsureReadAuditTable(app.DB)
 	app.mu.Lock()
 	app.readAudit = &readAuditBuffer{db: app.DB, sync: true}

@@ -167,7 +167,7 @@ func appMCPValidSecret(value string) bool {
 	return true
 }
 
-func setAppMCPConnectionCredential(ctx context.Context, app *App, userID int64, connection *AppMCPConnection, secret string) error {
+func setAppMCPConnectionCredential(ctx context.Context, tx *sql.Tx, app *App, userID int64, connection *AppMCPConnection, secret string) error {
 	key, err := appMCPConnectionKey(app)
 	if err != nil {
 		return err
@@ -177,12 +177,12 @@ func setAppMCPConnectionCredential(ctx context.Context, app *App, userID int64, 
 	if err != nil {
 		return err
 	}
-	_, err = app.DB.ExecContext(ctx, `INSERT INTO main._benmore_mcp_connection_credentials(user_id,connection,upstream_host,secret_ciphertext,updated_at) VALUES(?,?,?,?,?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO main._benmore_mcp_connection_credentials(user_id,connection,upstream_host,secret_ciphertext,updated_at) VALUES(?,?,?,?,?)
  ON CONFLICT(user_id,connection) DO UPDATE SET upstream_host=excluded.upstream_host, secret_ciphertext=excluded.secret_ciphertext, updated_at=excluded.updated_at`, userID, connection.Name, host, sealed, time.Now().Unix())
 	return err
 }
-func clearAppMCPConnectionCredential(ctx context.Context, app *App, userID int64, connection string) error {
-	_, err := app.DB.ExecContext(ctx, `DELETE FROM main._benmore_mcp_connection_credentials WHERE user_id=? AND connection=?`, userID, connection)
+func clearAppMCPConnectionCredential(ctx context.Context, tx *sql.Tx, userID int64, connection string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM main._benmore_mcp_connection_credentials WHERE user_id=? AND connection=?`, userID, connection)
 	return err
 }
 
@@ -400,13 +400,34 @@ func serveAppMCPConnectionCredential(w http.ResponseWriter, r *http.Request, app
 		http.Error(w, "invalid CSRF token", http.StatusForbidden)
 		return
 	}
-	if r.Method == http.MethodDelete {
-		if err := clearAppMCPConnectionCredential(r.Context(), app, session.UserID, connection.Name); err != nil {
+	// store makes the change with its audit row, for a session that is still
+	// live once the body has arrived.
+	store := func(action string, change func(*sql.Tx) error) {
+		tx, err := app.DB.BeginTx(r.Context(), nil)
+		if err != nil {
 			fail(err)
 			return
 		}
-		LogAudit(app, "mcp_connection_credential_clear", appMCPConnectionCredentialsTable, connection.Name, session, nil, nil)
+		defer tx.Rollback()
+		if refuseEndedCredential(w, r, app, tx, session) {
+			return
+		}
+		if err = change(tx); err == nil {
+			err = auditAccountEvent(tx, app, action, connection.Name, session, nil, nil)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+	if r.Method == http.MethodDelete {
+		store(accountAuditProviderKeyCleared, func(tx *sql.Tx) error {
+			return clearAppMCPConnectionCredential(r.Context(), tx, session.UserID, connection.Name)
+		})
 		return
 	}
 	var body struct {
@@ -417,12 +438,9 @@ func serveAppMCPConnectionCredential(w http.ResponseWriter, r *http.Request, app
 		http.Error(w, "Send a JSON object with a non-empty single-line secret.", http.StatusBadRequest)
 		return
 	}
-	if err := setAppMCPConnectionCredential(r.Context(), app, session.UserID, connection, body.Secret); err != nil {
-		fail(err)
-		return
-	}
-	LogAudit(app, "mcp_connection_credential_set", appMCPConnectionCredentialsTable, connection.Name, session, nil, nil)
-	w.WriteHeader(http.StatusNoContent)
+	store(accountAuditProviderKeySet, func(tx *sql.Tx) error {
+		return setAppMCPConnectionCredential(r.Context(), tx, app, session.UserID, connection, body.Secret)
+	})
 }
 
 // ---- Execution ---------------------------------------------------------------

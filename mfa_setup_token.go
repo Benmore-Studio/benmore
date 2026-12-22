@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/hmac"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -18,6 +19,10 @@ type mfaSetupQuerier interface {
 	QueryRow(string, ...any) *sql.Row
 }
 
+// errMFASetupState is an account that cannot take the step: gone, deactivated
+// or under another address.
+var errMFASetupState = errors.New("invalid setup token")
+
 // mfaSetupAccountState keeps the credential material on the server. Only a
 // purpose-separated MAC is carried in the enrollment token. A durable nonce
 // rotates on every credential write, including a reset to the same value.
@@ -25,7 +30,7 @@ type mfaSetupQuerier interface {
 // nonce even if a restored/recreated record repeats all of its other values.
 func mfaSetupAccountState(app *App, q mfaSetupQuerier, userID int64, issuedFor string) (email, passwordHash, binding string, err error) {
 	if app == nil || app.DB == nil || q == nil || userID <= 0 {
-		return "", "", "", fmt.Errorf("invalid setup token")
+		return "", "", "", errMFASetupState
 	}
 	var created, nonce string
 	var passwordChangeRequired int
@@ -35,8 +40,11 @@ func mfaSetupAccountState(app *App, q mfaSetupQuerier, userID int64, issuedFor s
 		FROM main._benmore_users WHERE id=? AND `+accountActiveSQL("")+`
 		AND (SELECT COUNT(*) FROM main.sqlite_schema WHERE type='trigger' AND tbl_name='_benmore_users'
 			AND name IN ('_benmore_mfa_setup_nonce_insert','_benmore_mfa_setup_nonce_reset'))=2`, userID).Scan(&email, &passwordHash, &created, &passwordChangeRequired, &nonce)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", fmt.Errorf("read the account's credentials: %w", err)
+	}
 	if err != nil || !validMFASetupNonce(nonce) || !strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(issuedFor)) {
-		return "", "", "", fmt.Errorf("invalid setup token")
+		return "", "", "", errMFASetupState
 	}
 	// Pending accounts may finish MFA before the existing password-change
 	// gate, but a reset that changes the pending flag invalidates old grants.

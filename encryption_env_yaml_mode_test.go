@@ -70,3 +70,37 @@ func TestEnvYAMLWritersRefuseALink(t *testing.T) {
 		t.Fatalf("data.db behind env.yaml became %v, want 600", info.Mode().Perm())
 	}
 }
+
+// A rotation that cannot write env.yaml leaves the file as it was: it holds
+// the app's other secrets. A key with YAML punctuation reads back unchanged.
+func TestReplaceEnvYAMLKeyIsWholeOrNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "env.yaml")
+	before := "# mine\nENCRYPTION_KEY: k1\nOTHER_SECRET: kept\n"
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		err := replaceEnvYamlKey(dir, "ENCRYPTION_KEY", "k2")
+		if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
+		if after, _ := os.ReadFile(path); err == nil || string(after) != before {
+			t.Fatalf("a refused write changed env.yaml: %v", err)
+		}
+	}
+	key := `it's: a "key" # with punctuation`
+	if err := replaceEnvYamlKey(dir, "ENCRYPTION_KEY", key); err != nil {
+		t.Fatal(err)
+	}
+	vars, err := readAppEnv(dir)
+	if err != nil || vars["ENCRYPTION_KEY"] != key || vars["OTHER_SECRET"] != "kept" {
+		t.Fatalf("env.yaml reads back wrong: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".env-*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %d", len(left))
+	}
+}

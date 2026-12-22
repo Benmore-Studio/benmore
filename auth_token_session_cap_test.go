@@ -32,6 +32,7 @@ func TestTokenExchangeSessionsPerAccountAreCapped(t *testing.T) {
 	if err := EnsureUsersTable(db); err != nil {
 		t.Fatal(err)
 	}
+	EnsureMFAColumns(db)
 	EnsureSessionsTable(db)
 	EnsureLoginAttemptsTable(db)
 	EnsureAuditLogTable(db)

@@ -62,6 +62,9 @@ const (
 	accountAuditImpersonateEnd     = "impersonate_end"
 	accountAuditActAsStart         = "act_as_start"
 	accountAuditActAsEnd           = "act_as_end"
+	accountAuditGrantRevoked       = "mcp_grant_revoke"
+	accountAuditProviderKeySet     = "mcp_connection_credential_set"
+	accountAuditProviderKeyCleared = "mcp_connection_credential_clear"
 )
 
 // accountAuditEventTables is every action auditAccountEvent writes and the
@@ -93,6 +96,9 @@ var accountAuditEventTables = map[string]string{
 	accountAuditImpersonateEnd:     "_benmore_users",
 	accountAuditActAsStart:         "_benmore_sessions",
 	accountAuditActAsEnd:           "_benmore_sessions",
+	accountAuditGrantRevoked:       "_benmore_mcp_grants",
+	accountAuditProviderKeySet:     appMCPConnectionCredentialsTable,
+	accountAuditProviderKeyCleared: appMCPConnectionCredentialsTable,
 	accountAuditSignIn:             "_benmore_users",
 	accountAuditSignInRefused:      "_benmore_users",
 }

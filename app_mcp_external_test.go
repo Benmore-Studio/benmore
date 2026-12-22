@@ -236,7 +236,20 @@ func (f *externalFixture) connection(name string) *AppMCPConnection {
 
 func (f *externalFixture) setCredential(t *testing.T, connection, secret string) {
 	t.Helper()
-	if err := setAppMCPConnectionCredential(context.Background(), f.app, f.uid, f.connection(connection), secret); err != nil {
+	storeConnectionSecret(t, f.app, f.uid, f.connection(connection), secret)
+}
+
+func storeConnectionSecret(t *testing.T, app *App, userID int64, connection *AppMCPConnection, secret string) {
+	t.Helper()
+	tx, err := app.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := setAppMCPConnectionCredential(context.Background(), tx, app, userID, connection, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 }

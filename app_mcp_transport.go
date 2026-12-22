@@ -47,6 +47,13 @@ func serveAppMCP(w http.ResponseWriter, r *http.Request, app *App, resource stri
 		raw = strings.TrimPrefix(authorization[0], "Bearer ")
 	}
 	grant, actor, err := resolveAppMCPAccessForGeneration(r.Context(), app, generation, raw, resource, time.Now())
+	if databaseFault(err) {
+		// Not the client's credential: a 401 would make it drop the connection.
+		w.Header().Set(requestIDHeader, noteServerError(r, "connector authorization", err))
+		w.Header().Set("Retry-After", databaseBusyRetryAfter)
+		http.Error(w, "connector temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+appMCPOAuthOrigin(resource)+`/.well-known/oauth-protected-resource/api/_mcp"`)
 		http.Error(w, "connector authorization required", 401)

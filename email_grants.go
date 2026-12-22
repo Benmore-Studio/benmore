@@ -99,17 +99,28 @@ func markEmailVerified(app *App, userID int64, email string) error {
 	if app == nil || app.DB == nil || userID == 0 || email == "" {
 		return errEmailNotMarkedVerified
 	}
-	res, err := app.DB.Exec("UPDATE _benmore_users SET verified = 1 WHERE id = ? AND email = ? COLLATE NOCASE", userID, email)
+	if err := storeEmailVerified(app.DB, userID, email); err != nil {
+		return err
+	}
+	attachEmailInvites(app, userID, email)
+	return nil
+}
+
+func storeEmailVerified(db sqlExecutor, userID int64, email string) error {
+	res, err := db.Exec("UPDATE _benmore_users SET verified = 1 WHERE id = ? AND email = ? COLLATE NOCASE", userID, email)
 	if err != nil {
 		return fmt.Errorf("mark email verified: %w", err)
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return errEmailNotMarkedVerified
 	}
+	return nil
+}
+
+func attachEmailInvites(app *App, userID int64, email string) {
 	if err := activateEmailInvites(app, userID, email); err != nil {
 		log.Printf("auth: account %d is verified, but its pending invites were not attached: %v", userID, err)
 	}
-	return nil
 }
 
 // claimUnverifiedAccount hands an existing, never-verified account to the

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -170,6 +171,10 @@ func handleResetPassword(w http.ResponseWriter, r *http.Request, app *App) {
   FROM _benmore_password_resets p JOIN _benmore_users u ON u.email=p.email COLLATE NOCASE
   WHERE p.token = ? AND datetime(p.expires_at)>datetime('now') AND p.used=0 AND p.type='reset'`,
 		hashResetToken(token)).Scan(&userID, &email, &previousHash, &pending)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		answerAuthFault(w, r, app, "password reset", retry, "Server error", err)
+		return
+	}
 	if err != nil {
 		authRedirect(w, r, app.Paths.ResetPassword, "Invalid or expired reset link")
 		return
@@ -182,17 +187,14 @@ func handleResetPassword(w http.ResponseWriter, r *http.Request, app *App) {
 		authRedirect(w, r, retry, "Choose a different password from the temporary password")
 		return
 	}
+	// The link is still unused after a fault, so the page keeps it.
+	writeFault := func(err error) {
+		answerAuthFault(w, r, app, "password reset", retry, "Server error", err)
+	}
 	hash, err := generateBcryptHash([]byte(password))
 	if err != nil {
-		authRedirect(w, r, app.Paths.ResetPassword, "Server error")
+		writeFault(err)
 		return
-	}
-	// A write the database could not take answers 503, the link still
-	// unused; any other fault keeps the form's "Server error".
-	writeFault := func(err error) {
-		if !respondDatabaseBusyText(w, r, "password reset", err) {
-			authRedirect(w, r, app.Paths.ResetPassword, "Server error")
-		}
 	}
 	tx, err := app.DB.Begin()
 	if err != nil {
@@ -281,42 +283,4 @@ func clearUnverifiedAccountMFA(tx *sql.Tx, userID int64) (removed bool, err erro
 	}
 	n, err := res.RowsAffected()
 	return enrolled && n == 1, err
-}
-
-// revokeOtherCredentials deletes every session and API token of an account
-// except the session keepSessionID ("" keeps none) and revokes its connector
-// grants, in one transaction.
-func revokeOtherCredentials(db *sql.DB, userID int64, keepSessionID string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, table := range []string{"_benmore_sessions", "_benmore_api_tokens"} {
-		var exists int
-		if err := tx.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
-			continue
-		}
-		where, args := "user_id=?", []any{userID}
-		if table == "_benmore_sessions" {
-			if keepSessionID != "" {
-				where += " AND id<>?"
-				args = append(args, keepSessionID)
-			}
-			if _, err := endSessions(tx, sessionEndedCredentials, where, args...); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+where, args...); err != nil {
-			return err
-		}
-	}
-	if err := revokeAppMCPUserGrants(tx, userID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

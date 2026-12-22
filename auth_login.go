@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -211,15 +210,17 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	// Look up user by configured identifier, also fetch email for session
 	// creation. Email matches case-insensitively so a row stored with
 	// uppercase letters is found.
-	query := fmt.Sprintf("SELECT id, password_hash, COALESCE(email, ''), "+accountDeactivatedSQL("")+" FROM _benmore_users WHERE %s = ?", identifier)
+	query := fmt.Sprintf("SELECT id, COALESCE(password_hash, ''), COALESCE(email, ''), "+accountDeactivatedSQL("")+" FROM _benmore_users WHERE %s = ?", identifier)
 	if identifier == "email" {
 		query += " COLLATE NOCASE"
 	}
 	err := app.DB.QueryRow(query, loginValue).Scan(&id, &hash, &email, &deactivated)
 	if err != nil {
 		// A lookup the database could not serve says nothing about the
-		// credentials: 503, never "Invalid credentials" (database_busy.go).
-		if respondDatabaseBusyText(w, r, "sign-in", err) {
+		// credentials: never "Invalid credentials", nor a failed attempt that
+		// counts towards locking the account.
+		if !errors.Is(err, sql.ErrNoRows) {
+			answerAuthFault(w, r, app, "sign-in", app.Paths.Login, "Server error", err)
 			return
 		}
 		burnPasswordCheck(password) // same cost as a wrong password: no timing oracle for account existence
@@ -239,6 +240,9 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	// attempt. A different answer would tell anyone without the password
 	// that the address belongs to a deactivated account.
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil || deactivated {
+		if hash == "" {
+			burnPasswordCheck(password) // an account with no password takes as long
+		}
 		recordLoginAttempt(app.DB, loginAttemptKey(loginValue), false)
 		recordLoginAttempt(app.DB, authIPLockKey(loginIP), false) // per-IP counter
 		auditSignInRefused(app, "password", "invalid_credentials", id, email)
@@ -271,14 +275,19 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	}
 
 	// MFA check: if user has TOTP enabled, require code before creating session
-	if CheckMFA(app.DB, id) {
+	enrolled, err := accountMFAEnrolled(app.DB, id)
+	if err != nil {
+		answerAuthFault(w, r, app, "sign-in", app.Paths.Login, "Server error", err)
+		return
+	}
+	if enrolled {
 		mfaCode := strings.TrimSpace(r.FormValue("mfa_code"))
 		if mfaCode == "" {
 			// Keep the accepted password generation and exact OTP lookup key
 			// in a one-use challenge; social sign-ins carry no OTP key.
-			token := mintSignInChallenge(app, tempCookieMFA, id, email, loginValue, proofBinding)
-			if token == "" {
-				authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+			token, err := issueSignInChallenge(app, tempCookieMFA, id, email, loginValue, proofBinding)
+			if err != nil {
+				refuseSignInStep(w, r, app, "sign-in", err)
 				return
 			}
 			setFlowCookie(w, flowCookieMFA, token, !app.DevMode, 300)
@@ -318,12 +327,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	groupID := ResolveGroupID(app.DB, app.Group, email)
 	sessionID, err := createPasswordSignInSession(app, id, email, groupID, proofBinding)
 	if err != nil {
-		// The session row could not be written: the credentials were right
-		// and did not change.
-		if respondDatabaseBusyText(w, r, "sign-in", err) {
-			return
-		}
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		refuseSignInStep(w, r, app, "sign-in", err)
 		return
 	}
 	FireUserHooks(app, "update", id)
@@ -352,6 +356,25 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 }
 
+// refuseSignInStep answers a sign-in stopped after its password was accepted.
+func refuseSignInStep(w http.ResponseWriter, r *http.Request, app *App, where string, err error) {
+	if errors.Is(err, errSignInCredentialsChanged) {
+		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		return
+	}
+	answerAuthFault(w, r, app, where, app.Paths.Login, "Server error", err)
+}
+
+// refuseSignInChallenge answers a code whose half-finished sign-in is not
+// there to complete.
+func refuseSignInChallenge(w http.ResponseWriter, r *http.Request, app *App, path string, err error) {
+	if errors.Is(err, errInvalidSignInChallenge) {
+		authRedirect(w, r, path, "Invalid session. Please log in again.")
+		return
+	}
+	answerAuthFault(w, r, app, "sign-in code", path, "Server error", err)
+}
+
 func generateOTP() string {
 	b := make([]byte, 3)
 	rand.Read(b)
@@ -371,10 +394,7 @@ func startLoginOTP(w http.ResponseWriter, r *http.Request, app *App, id int64, e
 	}
 	code, token, err := prepareLoginOTP(app, id, email, loginValue, binding)
 	if err != nil {
-		if respondDatabaseBusyText(w, r, "sign-in code", err) {
-			return false
-		}
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		refuseSignInStep(w, r, app, "sign-in code", err)
 		return false
 	}
 	sendLoginOTP(w, r, app, id, email, loginValue, code, token)
@@ -521,7 +541,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 
 	challenge, err := signInChallengeIdentity(app, app.DB, cookie.Value, tempCookieOTP)
 	if err != nil {
-		authRedirect(w, r, otpPath, "Invalid session. Please log in again.")
+		refuseSignInChallenge(w, r, app, otpPath, err)
 		return
 	}
 	id, email, otpKey := challenge.UserID, challenge.Email, challenge.OTPKey
@@ -545,12 +565,16 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	defer tx.Rollback()
 	challenge, err = signInChallengeIdentity(app, tx, cookie.Value, tempCookieOTP)
 	if err != nil {
-		authRedirect(w, r, otpPath, "Invalid session. Please log in again.")
+		refuseSignInChallenge(w, r, app, otpPath, err)
 		return
 	}
 	var storedCode string
 	var attempts int
 	err = tx.QueryRow("UPDATE _benmore_otp SET attempts=attempts+1 WHERE email=? AND attempts<5 AND datetime(expires_at)>datetime('now') RETURNING code,attempts", otpKey).Scan(&storedCode, &attempts)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		serverErrorJSON(w, r, app, "OTP sign-in", err, "Sign-in could not be saved")
+		return
+	}
 	if err != nil {
 		var exists int
 		tx.QueryRow("SELECT COUNT(*) FROM _benmore_otp WHERE email=? AND datetime(expires_at)>datetime('now')", otpKey).Scan(&exists)
@@ -793,7 +817,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 
 	hash, err := generateBcryptHash([]byte(password))
 	if err != nil {
-		authRedirect(w, r, app.Paths.Signup, "Server error")
+		answerAuthFault(w, r, app, "sign-up", app.Paths.Signup, "Server error", err)
 		return
 	}
 
@@ -827,15 +851,11 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		strings.Join(fields, ", "), strings.Join(placeholders, ", "))
 	result, err := app.DB.Exec(insertSQL, values...)
 	if err != nil {
-		if respondDatabaseBusyText(w, r, "sign-up", err) {
-			return
-		}
-
 		if strings.Contains(err.Error(), "UNIQUE") {
 			authRedirect(w, r, app.Paths.Signup, "Unable to complete sign-up. Try signing in or resetting your password.")
 			return
 		}
-		authRedirect(w, r, app.Paths.Signup, "Server error")
+		answerAuthFault(w, r, app, "sign-up", app.Paths.Signup, "Server error", err)
 		return
 	}
 
@@ -872,28 +892,11 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	//   - verify_email=true alone  → email sent, sign-in works unverified
 	//   - require_verified=true    → no session until the email is verified
 	// An app that needs a hard gate sets require_verified.
-	needsVerification := app.Design != nil && app.Design.Auth["verify_email"] == "true"
-	// No trustworthy origin → no link (securityLinkBaseURL logged why).
-	linkBase, linkOK := "", false
-	if needsVerification {
-		linkBase, linkOK = securityLinkBaseURL(app, r)
-	}
 	linkSent := false
-	if needsVerification && linkOK {
-		token := generateToken(32)
-		expires := time.Now().Add(1 * time.Hour)
-		app.DB.Exec("INSERT INTO _benmore_password_resets (token, email, expires_at, type) VALUES (?, ?, ?, 'verify')",
-			hashResetToken(token), email, expires.UTC().Format(time.RFC3339))
-
-		verifyURL := fmt.Sprintf("%s%s?token=%s", linkBase, app.Paths.VerifyEmail, token)
-		brand := AppEmailBrand(app, r)
-		subject, body := renderAuthVerifyEmail(
-			app, r, email,
-			fmt.Sprintf("Thanks for signing up for %s! Click below to verify your email address.", brand.SiteName),
-			verifyURL,
-		)
-
-		if err := sendVerificationEmail(app, email, subject, body); err != nil {
+	if app.Design != nil && app.Design.Auth["verify_email"] == "true" {
+		// Mailed only once it is stored: a link that cannot work would leave
+		// the account waiting for one.
+		if err := sendEmailVerificationLink(app, r, email, "Thanks for signing up for %s! Click below to verify your email address."); err != nil {
 			log.Printf("auth: signup verification email failed (user=%d): %s", id, logSendError(err, email))
 		} else {
 			linkSent = true
@@ -954,6 +957,11 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 
 	groupID := ResolveGroupID(app.DB, app.Group, email)
 	sessionID := createAuditedSignInSession(app, "signup", id, email, groupID)
+	if sessionID == "" {
+		answerAuthFault(w, r, app, "sign-up", app.Paths.Login, "Your account was created, but you could not be signed in. Sign in to continue.",
+			errors.New("the sign-in session could not be created"))
+		return
+	}
 
 	AttachSessionContext(app.DB, sessionID, r)
 
@@ -986,9 +994,12 @@ func handleLogout(w http.ResponseWriter, r *http.Request, app *App) {
 	// The session this request authenticates with: the cookie, or a Bearer
 	// session token (persistent API tokens are revoked on their own route).
 	if id := authRawSessionID(r); id != "" {
-		// A session the database could not delete is still live: 503 with
-		// the cookie kept, never "signed out".
-		if respondDatabaseBusyText(w, r, "sign-out", deleteSessionFromDB(app.DB, id)) {
+		// A session the database could not delete is still live: an error
+		// with the cookie kept, never "signed out".
+		if err := deleteSessionFromDB(app.DB, id); err != nil {
+			if !respondDatabaseBusyText(w, r, "sign-out", err) {
+				serverError(w, r, app, "sign-out", err, "You could not be signed out. Try again.")
+			}
 			return
 		}
 	}
@@ -1080,13 +1091,14 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 	var pending int
 	var hash, email string
 	var deactivated bool
-	query := fmt.Sprintf("SELECT id, password_hash, COALESCE(email, ''), COALESCE(password_change_required,0), "+accountDeactivatedSQL("")+" FROM _benmore_users WHERE %s = ?", identifier)
+	query := fmt.Sprintf("SELECT id, COALESCE(password_hash, ''), COALESCE(email, ''), COALESCE(password_change_required,0), "+accountDeactivatedSQL("")+" FROM _benmore_users WHERE %s = ?", identifier)
 	if identifier == "email" {
 		query += " COLLATE NOCASE"
 	}
 	err := app.DB.QueryRow(query, body.Email).Scan(&userID, &hash, &email, &pending, &deactivated)
 	if err != nil {
-		if respondDatabaseBusy(w, r, "token sign-in", err) {
+		if !errors.Is(err, sql.ErrNoRows) { // no wrong password, as in handleLogin
+			serverErrorJSON(w, r, app, "token sign-in", err, "sign-in failed")
 			return
 		}
 		burnPasswordCheck(body.Password) // same cost as a wrong password: no timing oracle for account existence
@@ -1109,6 +1121,9 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 	// A deactivated account is refused exactly like a wrong password, as
 	// /login does: no token is issued that every later request would refuse.
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)); err != nil || deactivated {
+		if hash == "" {
+			burnPasswordCheck(body.Password)
+		}
 		recordLoginAttempt(app.DB, loginAttemptKey(body.Email), false)
 		recordLoginAttempt(app.DB, authIPLockKey(loginIP), false)
 		auditSignInRefused(app, "token_exchange", "invalid_credentials", userID, email)
@@ -1148,7 +1163,12 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 	groupID := ResolveGroupID(app.DB, app.Group, email)
 	var token string
 	// MFA check: if user has TOTP enabled, require mfa_code
-	if CheckMFA(app.DB, userID) {
+	enrolled, err := accountMFAEnrolled(app.DB, userID)
+	if err != nil {
+		serverErrorJSON(w, r, app, "token sign-in", err, "sign-in failed")
+		return
+	}
+	if enrolled {
 		if body.MFACode == "" {
 			httpJSON(w, http.StatusForbidden, withRefusalDocs(map[string]any{"error": "mfa_required", "message": "MFA code required"}, "mfa_required"))
 			return

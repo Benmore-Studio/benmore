@@ -366,7 +366,9 @@ func TestAppMCPGrantPasswordReplacementAndAccountClaimRevoke(t *testing.T) {
 			}
 			return tx.Commit()
 		}},
-		{"verify_claim", func(app *App, uid int64) error { return revokeOtherCredentials(app.DB, uid, "") }},
+		{"verify_claim", func(app *App, uid int64) error {
+			return completeEmailVerification(app, uid, "delegate@example.com", "")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, uid, now := appMCPGrantFixture(t)
