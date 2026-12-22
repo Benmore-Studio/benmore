@@ -59,6 +59,7 @@ const (
 	accountAuditRoleRevoked        = "role_revoked"
 	accountAuditRoleExpired        = "role_expired"
 	accountAuditImpersonate        = "impersonate"
+	accountAuditImpersonateEnd     = "impersonate_end"
 	accountAuditActAsStart         = "act_as_start"
 	accountAuditActAsEnd           = "act_as_end"
 )
@@ -89,6 +90,7 @@ var accountAuditEventTables = map[string]string{
 	accountAuditRoleRevoked:        "_benmore_user_roles",
 	accountAuditRoleExpired:        "_benmore_user_roles",
 	accountAuditImpersonate:        "_benmore_users",
+	accountAuditImpersonateEnd:     "_benmore_users",
 	accountAuditActAsStart:         "_benmore_sessions",
 	accountAuditActAsEnd:           "_benmore_sessions",
 	accountAuditSignIn:             "_benmore_users",

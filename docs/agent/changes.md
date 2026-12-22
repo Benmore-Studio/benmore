@@ -14,6 +14,13 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.0 (2026-12-21)
+
+- `GET /api/_approvals` lists who decided each request (`decided_by`, `decided_email`), which readers of the record can see. Topic: `scheduling` (`approvals`).
+- A scheduled flow that stays `blocked` for 30 days becomes `failed` and does not run; schedule it again if it is still wanted. Topic: `scheduling` (`recovery`).
+- A password reset or change, a confirmed email change and a member removal also remove the phones registered with `POST /api/_devices`. Register the phone on each app start and after each sign-in, or notifications to it stop. Topic: `auth` (`password_change`).
+- The audit log has an `impersonate_end` row, with the reason and both times, when an admin's support session ends: `api(at:"audit.impersonation")`.
+
 ## 2.15.5 (2026-12-19)
 
 - A flow with `secret:` and no `verify:` under `on.request` answers every request 401: add `verify:` so the signature is checked. See `api(at:"webhooks.inbound_verify")`.

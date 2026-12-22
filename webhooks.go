@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,17 +124,6 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// Rate limit: max 10 webhooks per user
-		var count int
-		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_webhooks WHERE user_id = ?", session.UserID).Scan(&count); err != nil {
-			serverErrorJSON(w, r, app, "_webhooks", err, "failed to create webhook")
-			return
-		}
-		if count >= 10 {
-			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": "maximum 10 webhooks per user"})
-			return
-		}
-
 		// Parse request body (respect form Content-Type before reading r.Body
 		// as JSON so form-encoded posts aren't drained before r.FormValue).
 		var req struct {
@@ -212,16 +202,15 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		result, err := app.DB.Exec(
-			"INSERT INTO _benmore_webhooks (user_id, url, secret, tables, events) VALUES (?, ?, ?, ?, ?)",
-			session.UserID, req.URL, encSecret, req.Tables, req.Events,
-		)
+		id, err := createWebhookSubscription(app, session, req.URL, encSecret, req.Tables, req.Events)
+		if errors.Is(err, errWebhookLimit) {
+			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": err.Error()})
+			return
+		}
 		if err != nil {
 			serverErrorJSON(w, r, app, "_webhooks", err, "failed to create webhook")
 			return
 		}
-
-		id, _ := result.LastInsertId()
 		httpJSON(w, http.StatusCreated, map[string]any{
 			"id":     id,
 			"status": "created",
@@ -301,25 +290,91 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 
 		id := r.PathValue("id")
 
-		var result sql.Result
-		var err error
-		if session.IsAdminConsole() {
-			result, err = app.DB.Exec("DELETE FROM _benmore_webhooks WHERE id = ?", id)
-		} else {
-			result, err = app.DB.Exec("DELETE FROM _benmore_webhooks WHERE id = ? AND user_id = ?", id, session.UserID)
-		}
+		deleted, err := deleteWebhookSubscription(app, session, id)
 		if err != nil {
 			serverErrorJSON(w, r, app, "_webhooks", err, "failed to delete webhook")
 			return
 		}
-		affected, _ := result.RowsAffected()
-		if affected == 0 {
+		if !deleted {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "webhook not found"})
 			return
 		}
 
 		httpJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
 	})
+}
+
+// webhookMaxPerUser is how many subscriptions one account may hold.
+const webhookMaxPerUser = 10
+
+var errWebhookLimit = fmt.Errorf("maximum %d webhooks per user", webhookMaxPerUser)
+
+// Audit actions of the subscription list. Each row is written in the
+// transaction that changes the list, so a subscription that existed for a
+// minute and was removed still shows who sent rows where.
+const (
+	auditWebhookCreated = "webhook_created"
+	auditWebhookDeleted = "webhook_deleted"
+)
+
+// webhookAuditValues describes a subscription without what authenticates it:
+// a receiver's URL can carry a credential in its path, query or user info, so
+// only the host is recorded.
+func webhookAuditValues(ownerID int64, rawURL, tables, events string) map[string]any {
+	return map[string]any{"user_id": ownerID, "host": webhookHostForLog(rawURL), "tables": tables, "events": events}
+}
+
+// createWebhookSubscription stores a subscription for session's account. The
+// count and the insert are one statement, so requests that arrive together
+// cannot pass the limit.
+func createWebhookSubscription(app *App, session *Session, rawURL, encSecret, tables, events string) (int64, error) {
+	tx, err := app.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRow(`INSERT INTO _benmore_webhooks (user_id, url, secret, tables, events)
+		SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM _benmore_webhooks WHERE user_id = ?) < ? RETURNING id`,
+		session.UserID, rawURL, encSecret, tables, events, session.UserID, webhookMaxPerUser).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errWebhookLimit
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := LogAuditTx(tx, app, auditWebhookCreated, "_benmore_webhooks", strconv.FormatInt(id, 10), session,
+		nil, webhookAuditValues(session.UserID, rawURL, tables, events)); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// deleteWebhookSubscription removes a subscription the session may remove: an
+// admin any, everyone else their own. False means there was none.
+func deleteWebhookSubscription(app *App, session *Session, id string) (bool, error) {
+	tx, err := app.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var (
+		rowID, ownerID         int64
+		rawURL, tables, events string
+	)
+	err = tx.QueryRow("DELETE FROM _benmore_webhooks WHERE id = ? AND (? OR user_id = ?) RETURNING id, user_id, url, tables, events",
+		id, session.IsAdminConsole(), session.UserID).Scan(&rowID, &ownerID, &rawURL, &tables, &events)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := LogAuditTx(tx, app, auditWebhookDeleted, "_benmore_webhooks", strconv.FormatInt(rowID, 10), session,
+		webhookAuditValues(ownerID, rawURL, tables, events), nil); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // enqueueWebhookSubscriptionsTx stores matching deliveries with the mutation,
@@ -343,7 +398,7 @@ func enqueueWebhookSubscriptionsTx(tx mutationTx, app *App, event, table string,
 		allowed, seen := adminCache[ownerKey]
 		if !seen {
 			var checkErr error
-			allowed, checkErr = webhookOwnerIsActiveAdminChecked(tx, wh["user_id"])
+			allowed, checkErr = accountIsActiveAdmin(tx, wh["user_id"])
 			if checkErr != nil {
 				return fmt.Errorf("check webhook subscription owner: %w", checkErr)
 			}
@@ -603,11 +658,13 @@ func webhookSubscriptionBody(whData map[string]any, event, table string, rowData
 // the primary role column or an unexpired global admin grant, on an account
 // that is not deactivated.
 func webhookOwnerIsActiveAdmin(app *App, userID any) bool {
-	allowed, _ := webhookOwnerIsActiveAdminChecked(app.DB, userID)
+	allowed, _ := accountIsActiveAdmin(app.DB, userID)
 	return allowed
 }
 
-func webhookOwnerIsActiveAdminChecked(db rowQuerier, userID any) (bool, error) {
+// accountIsActiveAdmin reads an account's admin standing as it is stored, for a
+// check made after or apart from the request that resolved a session.
+func accountIsActiveAdmin(db rowQuerier, userID any) (bool, error) {
 	uid := toInt64(userID)
 	if uid <= 0 {
 		return false, nil

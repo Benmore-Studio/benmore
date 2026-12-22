@@ -279,8 +279,8 @@ var purgeAuditEmailFields = []struct {
 	key     string
 	actions []string
 }{
-	{"impersonated_by", []string{"impersonate"}},
-	{"target_user", []string{"impersonate"}},
+	{"impersonated_by", []string{"impersonate", "impersonate_end"}},
+	{"target_user", []string{"impersonate", "impersonate_end"}},
 	{"admin_email", []string{"act_as_start"}},
 	{"user_email", []string{"act_as_end"}},
 	{"shared_with", []string{"share", "revoke_share"}},
@@ -507,6 +507,14 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 		return 0, nil, err
 	}
 
+	// The support sessions this erasure ends (deleted with the account's own,
+	// below) are recorded first, so the scrub covers their rows too.
+	if sessionCols["impersonator_user_id"] && sessionCols["is_impersonation"] && sessionCols["started_by_session_id"] {
+		if _, err := recordSupportSessionEnds(tx, sessionEndedAccountDeleted, "user_id=? OR (is_impersonation=1 AND impersonator_user_id=?)", uid, uid); err != nil {
+			return 0, nil, fmt.Errorf("purge account: record support sessions: %w", err)
+		}
+	}
+
 	// Retain compliance/governance records while removing direct email fields.
 	// (the one privileged edit of the append-only audit tables, audit_append_only.go)
 	if err := withAuditMutable(tx, func() error {
@@ -569,6 +577,12 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 		uid, email, email,
 		email, email,
 		uid, uid, email, email, email, email); err != nil {
+		return 0, nil, err
+	}
+	// The decision stays; the erased account's address does not. decided_by is
+	// kept like approver_id: it names the tombstone.
+	if _, err := purgeOptionalExec(tx, "_benmore_approvals", []string{"decided_by", "decided_email"},
+		`UPDATE _benmore_approvals SET decided_email='' WHERE decided_by=? OR (?<>'' AND lower(decided_email)=?)`, uid, email, email); err != nil {
 		return 0, nil, err
 	}
 	if _, err := purgeOptionalExec(tx, "_benmore_imports", []string{"created_by", "created_by_subject"},

@@ -1,6 +1,6 @@
 # The confirmation link is spent only in the transaction that
-# applies the change. A failed update (here a trigger standing in for a
-# concurrent sign-up taking the address) must leave the link usable.
+# applies the change. A write that fails (here a trigger refuses it) is
+# answered as a server error and must leave the link usable.
 failed_update_keeps_the_link:
   as_user: "owner@test.com"
   setup:
@@ -11,6 +11,8 @@ failed_update_keeps_the_link:
     - api: "POST /settings/confirm-email"
       data:
         token: "tok-f11-confirm"
+      expect:
+        status: 500
     - sql: "SELECT id FROM _benmore_email_changes WHERE token_hash = '4414d4223bea23845042aaa81c1d1da2164c0b3b0a28b244539b0cdd90fea0df'"
       expect: {rows: 1}
     - sql: "SELECT id FROM _benmore_users WHERE email = 'owner@test.com'"

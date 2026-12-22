@@ -442,6 +442,12 @@ func appMCPOAuthToken(w http.ResponseWriter, r *http.Request, app *App, resource
 		httpJSON(w, 400, map[string]any{"error": "unsupported_grant_type"})
 		return
 	}
+	// invalid_grant makes a tool drop its connection, so a storage fault is
+	// not reported as one.
+	if databaseFault(err) {
+		serverErrorCode(w, r, app, "connector oauth token", err, "server_error")
+		return
+	}
 	if err != nil {
 		httpJSON(w, 400, map[string]any{"error": "invalid_grant"})
 		return

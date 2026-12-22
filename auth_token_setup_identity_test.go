@@ -29,8 +29,8 @@ func TestTokenAuthSetupTokenCarriesAccountEmail(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodPost, "/api/_auth/mfa/setup", nil)
 	r.Header.Set("X-MFA-Setup-Token", resp.SetupToken)
-	_, email, fromSetup, err := mfaCallerIdentity(app, r)
-	if err != nil || !fromSetup {
+	_, email, session, err := mfaCallerIdentity(app, r)
+	if err != nil || session != nil {
 		t.Fatalf("setup token rejected: %v", err)
 	}
 	if email != "attacker@own.example" {

@@ -113,6 +113,9 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 				httpJSON(w, http.StatusRequestEntityTooLarge, withRefusalDocs(map[string]any{"error": "request body too large (set MAX_UPLOAD_BODY_BYTES to accept several large files at once)"}, refusalUploadTooLarge))
 				return
 			}
+			if answerUploadSpillFailure(w, r, app, err) {
+				return
+			}
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "malformed multipart body"})
 			return
 		}

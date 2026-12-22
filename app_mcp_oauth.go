@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/url"
@@ -162,7 +164,11 @@ func appMCPOAuthConsentSubject(session *Session, binding *appMCPOAuthBinding, no
 	value, _ := json.Marshal([]string{appOAuthSubject(session), binding.Grant.App, binding.Grant.Epoch, binding.Grant.Tenant, nonce, binding.SessionHash})
 	return "connector-consent:" + hashBytesSHA256(value)
 }
-func storeAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind string, binding *appMCPOAuthBinding, expiry int64, now time.Time) error {
+
+// storeAppMCPOAuthAuthorizationFor writes a consent or a code while the sign-in
+// behind it is still live, in one transaction: whatever ends that sign-in also
+// deletes the account's authorizations, and must not be followed by a new one.
+func storeAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, session *Session, raw, kind string, binding *appMCPOAuthBinding, expiry int64, now time.Time) error {
 	key, err := appMCPCredentialHash(raw, kind)
 	if err != nil {
 		return err
@@ -171,13 +177,25 @@ func storeAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind s
 	if err != nil || len(payload) > appMCPInputLimit {
 		return errAppMCPGrantDenied
 	}
-	// Every consent page load stores a row; expired consents and codes can
-	// never be claimed, so drop them before adding one to keep the table bounded.
-	if _, err := app.DB.ExecContext(ctx, "DELETE FROM main._benmore_mcp_authorizations WHERE expires_at<=?", now.Unix()); err != nil {
+	tx, err := app.DB.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err = app.DB.ExecContext(ctx, "INSERT INTO main._benmore_mcp_authorizations(key_hash,kind,user_id,app,payload,expires_at) VALUES(?,?,?,?,?,?)", key, kind, binding.Grant.UserID, binding.Grant.App, string(payload), expiry)
-	return err
+	defer tx.Rollback()
+	// Every consent page load stores a row; expired consents and codes can
+	// never be claimed, so drop them before adding one to keep the table bounded.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM main._benmore_mcp_authorizations WHERE expires_at<=?", now.Unix()); err != nil {
+		return err
+	}
+	if live, err := credentialLive(tx, session); err != nil {
+		return err
+	} else if !live {
+		return errAppMCPGrantDenied
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO main._benmore_mcp_authorizations(key_hash,kind,user_id,app,payload,expires_at) VALUES(?,?,?,?,?,?)", key, kind, binding.Grant.UserID, binding.Grant.App, string(payload), expiry); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func readAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind string, now time.Time) (*appMCPOAuthBinding, string, error) {
 	key, err := appMCPCredentialHash(raw, kind)
@@ -209,8 +227,12 @@ func claimAppMCPOAuthAuthorizationFor(ctx context.Context, app *App, raw, kind, 
 		return err
 	}
 	var claimed string
-	if app.DB.QueryRowContext(ctx, "UPDATE main._benmore_mcp_authorizations SET used=1 WHERE key_hash=? AND kind=? AND payload=? AND used=0 AND expires_at>? RETURNING key_hash", key, kind, payload, now.Unix()).Scan(&claimed) != nil || claimed != key {
+	err = app.DB.QueryRowContext(ctx, "UPDATE main._benmore_mcp_authorizations SET used=1 WHERE key_hash=? AND kind=? AND payload=? AND used=0 AND expires_at>? RETURNING key_hash", key, kind, payload, now.Unix()).Scan(&claimed)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && claimed != key) {
 		return errAppMCPGrantDenied
+	}
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -256,7 +278,7 @@ func prepareAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Sessio
 	binding := &appMCPOAuthBinding{Version: 1, Grant: grant, Params: p, SessionHash: hashBytesSHA256([]byte(session.ID))}
 	token := mintOAuthConsent(appMCPOAuthConsentSubject(session, binding, nonce), p, now)
 	binding.ConsentHash = hashBytesSHA256([]byte(token))
-	if err := storeAppMCPOAuthAuthorizationFor(ctx, app, nonce, "consent", binding, grant.ExpiresAt, now); err != nil {
+	if err := storeAppMCPOAuthAuthorizationFor(ctx, app, session, nonce, "consent", binding, grant.ExpiresAt, now); err != nil {
 		return nil, err
 	}
 	if validateAppMCPEpoch(app.Dir, grant.Epoch) != nil {
@@ -310,7 +332,7 @@ func approveAppMCPOAuthConsentFor(ctx context.Context, app *App, session *Sessio
 		return "", err
 	}
 	binding.Grant.ExpiresAt = now.Add(appOAuthCodeTTL).Unix()
-	if err := storeAppMCPOAuthAuthorizationFor(ctx, app, code, "code", binding, binding.Grant.ExpiresAt, now); err != nil {
+	if err := storeAppMCPOAuthAuthorizationFor(ctx, app, session, code, "code", binding, binding.Grant.ExpiresAt, now); err != nil {
 		return "", err
 	}
 	if validateAppMCPEpoch(app.Dir, binding.Grant.Epoch) != nil {
@@ -347,7 +369,11 @@ func exchangeAppMCPOAuthCodeFor(ctx context.Context, app *App, raw, client, redi
 		return nil, err
 	}
 	grant.ExpiresAt = now.Add(appMCPGrantLifetime).Unix()
-	return persistAppMCPGrantFor(ctx, app, &grant, now)
+	codeKey, err := appMCPCredentialHash(raw, "code")
+	if err != nil {
+		return nil, err
+	}
+	return persistAppMCPGrantFor(ctx, app, &grant, codeKey, now)
 }
 
 // Reuses the canonical SQLite lease and rollback cleanup; all OAuth authority

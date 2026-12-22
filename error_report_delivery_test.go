@@ -30,7 +30,9 @@ func stopReportingTest(app *App) {
 }
 func flushReportingTest(t *testing.T, app *App) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Only a hang should reach this: a full queue is 256 database writes, which
+	// took more than 3 s on a busy CI machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := flushErrorReports(ctx, app); err != nil {
 		t.Fatal(err)

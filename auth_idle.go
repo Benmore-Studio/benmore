@@ -5,6 +5,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -148,7 +149,9 @@ func sessionWithinIdle(app *App, r *http.Request, s *Session) bool {
 	case idleUnreadable:
 		return false
 	case idleEnded:
-		app.DB.Exec("DELETE FROM _benmore_sessions WHERE id = ?", s.ID)
+		if _, err := endSessionsNow(app.DB, sessionEndedIdle, "id = ?", s.ID); err != nil {
+			log.Printf("sessions: an idle session was refused but not deleted: %v", err)
+		}
 		return false
 	}
 	if now-last >= int64(idleTouchInterval.Seconds()) && !requestIsBackground(r) {

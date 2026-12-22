@@ -20,6 +20,7 @@ func TestWebhookCreateRequiresAdmin(t *testing.T) {
 	defer done()
 	EnsureUsersTable(app.DB)
 	EnsureSessionsTable(app.DB)
+	EnsureAuditLogTable(app.DB)
 	mux := http.NewServeMux()
 	RegisterWebhookRoutes(mux, app)
 	_, userToken, _ := loginTestUser(app, "member@example.com", "user")

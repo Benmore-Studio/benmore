@@ -152,29 +152,29 @@ func mfaCallerRefusalStatus(err error) int {
 
 // mfaCallerIdentity resolves the caller of an MFA endpoint. Prefers a
 // real session; falls back to an MFA-setup token from the
-// X-MFA-Setup-Token header or _benmore_mfa_setup cookie. Returns
-// fromSetupToken=true when the latter was used, so /verify knows to
-// mint a real session on success. Last comes a login session held until its
+// X-MFA-Setup-Token header or _benmore_mfa_setup cookie. session is nil
+// when the latter was used, so /verify knows to mint a real session on
+// success. Last comes a login session held until its
 // account enrolls (mfa_enrollment_gate.go): it enrolls like any signed-in
 // caller, with the current password and CSRF.
-func mfaCallerIdentity(app *App, r *http.Request) (userID int64, email string, fromSetupToken bool, err error) {
+func mfaCallerIdentity(app *App, r *http.Request) (userID int64, email string, session *Session, err error) {
 	if s := getSession(app, r); s != nil {
 		if !credentialManagementSession(app, s) || !accountManagementSession(s) {
-			return 0, "", false, errMFACredentialMayNotEnroll
+			return 0, "", nil, errMFACredentialMayNotEnroll
 		}
-		return s.UserID, s.Email, false, nil
+		return s.UserID, s.Email, s, nil
 	}
 	uid, current, err := mfaSetupTokenIdentity(app, app.DB, r)
 	if err == nil {
-		return uid, current, true, nil
+		return uid, current, nil, nil
 	}
 	if s := mfaEnrollmentSession(app, r); s != nil {
 		if !credentialManagementSession(app, s) || !accountManagementSession(s) {
-			return 0, "", false, errMFACredentialMayNotEnroll
+			return 0, "", nil, errMFACredentialMayNotEnroll
 		}
-		return s.UserID, s.Email, false, nil
+		return s.UserID, s.Email, s, nil
 	}
-	return 0, "", false, err
+	return 0, "", nil, err
 }
 
 // mfaSetupSameSite reports whether an enrollment call authenticated by the
@@ -225,7 +225,8 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		if accountSettingsMFASetupDisabled(w, r, app) {
 			return
 		}
-		userID, email, fromSetup, err := mfaCallerIdentity(app, r)
+		userID, email, session, err := mfaCallerIdentity(app, r)
+		fromSetup := session == nil
 		if err != nil {
 			httpJSON(w, mfaCallerRefusalStatus(err), map[string]any{"error": err.Error()})
 			return
@@ -318,6 +319,8 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 				httpJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
 				return
 			}
+		} else if refuseEndedCredential(w, r, app, tx, session) {
+			return
 		}
 		res, err := tx.Exec("UPDATE _benmore_users SET totp_secret = ?, backup_codes = ? WHERE id = ? AND COALESCE(totp_secret, '') = ? AND "+accountActiveSQL(""),
 			totpPendingPrefix+sealed, string(codesJSON), userID, existing)
@@ -364,7 +367,8 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		if accountSettingsMFASetupDisabled(w, r, app) {
 			return
 		}
-		userID, email, fromSetup, err := mfaCallerIdentity(app, r)
+		userID, email, session, err := mfaCallerIdentity(app, r)
+		fromSetup := session == nil
 		if err != nil {
 			httpJSON(w, mfaCallerRefusalStatus(err), map[string]any{"error": err.Error()})
 			return
@@ -443,6 +447,8 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 				httpJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
 				return
 			}
+		} else if refuseEndedCredential(w, r, app, tx, session) {
+			return
 		}
 		// Activation consumes its proof in the same transaction. Otherwise the
 		// code that just established this factor could sign in or remove it a
@@ -572,6 +578,9 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseEndedCredential(w, r, app, tx, session) {
+			return
+		}
 		// Keep TOTP-only removal, but share sign-in's consumed-step guard.
 		// Spending the code and removing the factor must roll back together.
 		if !consumeMFATOTPWith(tx, session.UserID, body.Code) {

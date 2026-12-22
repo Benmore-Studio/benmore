@@ -44,8 +44,8 @@ func TestOAuthMFAGateRoutesRequiredRoleToEnrollment(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/api/_auth/mfa/setup", nil)
 	req.Header.Set("X-MFA-Setup-Token", tok.Value)
-	if uid, _, fromSetup, err := mfaCallerIdentity(app, req); err != nil || uid != 7 || !fromSetup {
-		t.Fatalf("setup token does not identify the user: %d %v %v", uid, fromSetup, err)
+	if uid, _, session, err := mfaCallerIdentity(app, req); err != nil || uid != 7 || session != nil {
+		t.Fatalf("setup token does not identify the user: %d %v %v", uid, session, err)
 	}
 
 	// An unrelated role, and an app without the setting, are not gated.

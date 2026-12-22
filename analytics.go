@@ -170,6 +170,9 @@ func registerAnalyticsRoutes(mux appRouteRegistrar, app *App) {
 			w.WriteHeader(204)
 			return
 		}
+		if refuseForeignBeacon(w, r) {
+			return
+		}
 
 		// Parse beacon payload
 		var ev *struct {

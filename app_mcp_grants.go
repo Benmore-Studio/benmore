@@ -412,14 +412,15 @@ func createAppMCPGrantWithScopeSet(ctx context.Context, app *App, userID int64, 
 	if err != nil {
 		return nil, errAppMCPGrantDenied
 	}
-	return persistAppMCPGrantForScopes(ctx, app, grant, now, allowed)
+	return persistAppMCPGrantForScopes(ctx, app, grant, "", now, allowed)
 }
 
-func persistAppMCPGrantFor(ctx context.Context, app *App, grant *appMCPGrant, now time.Time) (*appMCPTokenPair, error) {
-	return persistAppMCPGrantForScopes(ctx, app, grant, now, appMCPLiveScopes(app, appMCPManifestSnapshot(app), snapshotAppMCPGeneration(app)))
+// persistAppMCPGrantFor stores the grant of a spent code, named by its hash.
+func persistAppMCPGrantFor(ctx context.Context, app *App, grant *appMCPGrant, code string, now time.Time) (*appMCPTokenPair, error) {
+	return persistAppMCPGrantForScopes(ctx, app, grant, code, now, appMCPLiveScopes(app, appMCPManifestSnapshot(app), snapshotAppMCPGeneration(app)))
 }
 
-func persistAppMCPGrantForScopes(ctx context.Context, app *App, grant *appMCPGrant, now time.Time, allowedScopes string) (*appMCPTokenPair, error) {
+func persistAppMCPGrantForScopes(ctx context.Context, app *App, grant *appMCPGrant, code string, now time.Time, allowedScopes string) (*appMCPTokenPair, error) {
 	actor, err := appMCPGrantActorForGenerationScopes(ctx, app, snapshotAppMCPGeneration(app), grant, now, allowedScopes)
 	if err != nil {
 		return nil, err
@@ -432,6 +433,17 @@ func persistAppMCPGrantForScopes(ctx context.Context, app *App, grant *appMCPGra
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Revoking an account's connections deletes its codes, the spent ones
+	// too: a missing row means that happened after this one was spent.
+	if code != "" {
+		var held bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM main._benmore_mcp_authorizations WHERE key_hash=? AND kind='code' AND user_id=? AND used=1)", code, grant.UserID).Scan(&held); err != nil {
+			return nil, err
+		}
+		if !held {
+			return nil, errAppMCPGrantDenied
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO main._benmore_mcp_grants(id,app,user_id,user_created,tenant,client,resource,epoch,scopes,expires_at,auto_approve,auto_approve_epoch) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, grant.ID, grant.App, grant.UserID, grant.UserCreated, grant.Tenant, grant.Client, grant.Resource, grant.Epoch, grant.Scopes, grant.ExpiresAt, grant.AutoApprove, grant.AutoApproveEpoch); err != nil {
 		return nil, err
 	}

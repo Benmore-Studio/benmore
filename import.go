@@ -104,6 +104,7 @@ type importSession struct {
 // routes.
 func EnsureImportsTable(app *App) {
 	db := app.DB
+	EnsureAuditLogTable(db) // a load is rolled back without its audit row
 	db.Exec(`CREATE TABLE IF NOT EXISTS _benmore_imports (
 		id TEXT PRIMARY KEY,
 		table_name TEXT NOT NULL,

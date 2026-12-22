@@ -141,7 +141,9 @@ func EnsureSessionsTable(db *sql.DB) {
 	// deterministic, which SQLite requires of an index expression.
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_benmore_sessions_expiry ON _benmore_sessions(datetime(expires_at))")
 	// Cleanup expired on startup
-	db.Exec("DELETE FROM _benmore_sessions WHERE datetime(expires_at) < datetime('now')")
+	if _, err := endSessionsNow(db, sessionEndedExpired, "datetime(expires_at) < datetime('now')"); err != nil {
+		logSessionSweep(err)
+	}
 	// A row whose id is not in hashed form holds the credential itself.
 	// Rekey those now so the table never keeps a usable session id at rest.
 	if err := migrateLegacySessionIDs(db); err != nil {
@@ -806,7 +808,7 @@ func deleteSessionFromDB(db *sql.DB, token string) error {
 	if !ok {
 		return nil
 	}
-	_, err := db.Exec("DELETE FROM _benmore_sessions WHERE id IN (?, ?)", key, token)
+	_, err := endSessionsNow(db, sessionEndedSignOut, "id IN (?, ?)", key, token)
 	if err != nil {
 		log.Printf("ERROR deleting session: %s", err)
 	}
@@ -827,7 +829,7 @@ func CleanExpiredSessions(app *App) {
 			case <-stop:
 				return
 			case <-ticker.C:
-				app.DB.Exec("DELETE FROM _benmore_sessions WHERE datetime(expires_at) < datetime('now')")
+				logSessionSweep(sweepSessions(app.DB))
 				app.DB.Exec("DELETE FROM _benmore_api_tokens WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')")
 				deleteExpiredOTPCodes(app.DB)
 			}

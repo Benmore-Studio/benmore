@@ -651,8 +651,8 @@ Rules, all enforced by the runtime:
   with no selected tenant, has every revoke refused.
 - Sessions are not tenant-bound, so a target who is also a member of another
   tenant is signed out of it too.
-- The review page lists the step ("End every sign-in, API token and connector
-  grant of the member this change names"). That is the only consent surface: an
+- The review page lists the step ("End every sign-in, API token, connector
+  grant and registered phone of the member this change names"). That is the only consent surface: an
   `approval: grant` command carrying the step applies without a browser trip
   like any other.
 - It writes one `mcp_command_revoke_sessions` audit row (user ids only).

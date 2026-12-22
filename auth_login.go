@@ -1207,10 +1207,10 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	if err != nil || token == "" {
-		if respondDatabaseBusy(w, r, "token sign-in", err) {
-			return
+		if err == nil {
+			err = errors.New("no session was created")
 		}
-		httpJSON(w, http.StatusInternalServerError, map[string]any{"error": "session could not be created"})
+		serverErrorJSON(w, r, app, "token sign-in", err, "session could not be created")
 		return
 	}
 	FireUserHooks(app, "update", userID)

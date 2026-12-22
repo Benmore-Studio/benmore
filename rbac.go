@@ -633,6 +633,9 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
 		if role == "admin" && groupID == nil && expiresAt != nil {
 			if err := refuseLastDurableAdmin(app, tx, uid, dropsGlobalAdminGrant); err != nil {
 				if errors.Is(err, errLastDurableAdmin) {
@@ -732,6 +735,9 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
 		if role == "admin" && groupID == "" && expiresAt != nil {
 			if err := refuseLastDurableAdmin(app, tx, uid, dropsGlobalAdminGrant); err != nil {
 				if errors.Is(err, errLastDurableAdmin) {
@@ -771,10 +777,15 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "grant not found"})
 			return
 		}
+		var auditGroup any // nil for the global grant, as role_granted records it
+		if groupID != "" {
+			auditGroup = groupID
+		}
 		err = auditAccountEvent(tx, app, accountAuditRoleExpiryUpdated, strconv.FormatInt(uid, 10),
 			session, nil, map[string]any{
 				"user_id":    uid,
 				"role":       role,
+				"group_id":   auditGroup,
 				"expires_at": expiresAt,
 			})
 		if err == nil {
@@ -835,6 +846,9 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
 		if role == "admin" && (groupID == "" || revokeAll) {
 			if err := refuseLastDurableAdmin(app, tx, uid, dropsGlobalAdminGrant); err != nil {
 				if errors.Is(err, errLastDurableAdmin) {

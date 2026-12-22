@@ -326,28 +326,6 @@ func runImport(app *App, sess *importSession) error {
 			return
 		}
 		purgeImportStaging(app, sess.ID)
-
-		// Email: sess.CreatedBySubject - not just UserID: sess.CreatedBy -
-		// so an owner-token import (CreatedBy is always the 0 sentinel; no
-		// per-app _benmore_users row to point at) still lands a real
-		// actor in the audit row's user_email column instead of an empty
-		// string. CreatedBySubject was captured at create time from the
-		// authorizing Session's Email (import_http.go handleImportCreate)
-		// - the real admin email for an admin session, or the owner
-		// token's subject (verifyImportOwnerToken, import_sql.go) for a
-		// token-authenticated caller.
-		details := map[string]any{"rows": rows, "bytes": sess.BytesTotal, "sha256": sess.SHA256, "format": sess.Format}
-		if sess.OwnerUserID != 0 {
-			// The chosen owner (`--owner`) is part of the record: it decides
-			// who can read every imported row.
-			details["owner_user_id"] = sess.OwnerUserID
-			details["owner_email"] = sess.OwnerEmail
-		}
-		LogAudit(app, "import", sess.TableName, "",
-			&Session{UserID: sess.CreatedBy, Email: sess.CreatedBySubject},
-			nil,
-			details,
-		)
 		Broadcast(app, sess.TableName, "insert", nil)
 		log.Printf("IMPORT %s: %d rows into %s", sess.ID, rows, sess.TableName)
 	}()
@@ -695,7 +673,14 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 		return 0, fmt.Errorf("checksum mismatch: staged data hashes to %s but the session declared %s", got, sess.SHA256)
 	}
 
-	if err := completeImport(tx, sess.ID, parsed); err != nil {
+	details := map[string]any{"rows": parsed, "bytes": sess.BytesTotal, "sha256": sess.SHA256, "format": sess.Format}
+	if sess.OwnerUserID != 0 {
+		// The chosen owner (`--owner`) is part of the record: it decides
+		// who can read every imported row.
+		details["owner_user_id"] = sess.OwnerUserID
+		details["owner_email"] = sess.OwnerEmail
+	}
+	if err := completeImport(app, tx, sess, parsed, details); err != nil {
 		return 0, fmt.Errorf("complete import: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -705,10 +690,14 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 	return parsed, nil
 }
 
-func completeImport(tx *sql.Tx, id string, rows int64) error {
+// completeImport records the finished load in its own transaction: the
+// session's state and one audit row, which stands for every row it wrote. The
+// actor is who created the session: the admin's account and email, or for an
+// owner token no account (0) and the token's subject.
+func completeImport(app *App, tx *sql.Tx, sess *importSession, rows int64, details map[string]any) error {
 	res, err := tx.Exec(`UPDATE _benmore_imports
 		SET state = 'completed', rows_loaded = ?, error = '', completed_at = datetime('now'), lease_expires_at = NULL
-		WHERE id = ? AND state = 'running'`, rows, id)
+		WHERE id = ? AND state = 'running'`, rows, sess.ID)
 	if err != nil {
 		return err
 	}
@@ -718,6 +707,10 @@ func completeImport(tx *sql.Tx, id string, rows int64) error {
 	}
 	if n != 1 {
 		return fmt.Errorf("import is no longer running")
+	}
+	actor := &Session{UserID: sess.CreatedBy, Email: sess.CreatedBySubject}
+	if err := LogAuditTx(tx, app, "import", sess.TableName, "", actor, nil, details); err != nil {
+		return fmt.Errorf("record the import: %w", err)
 	}
 	return nil
 }

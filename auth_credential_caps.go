@@ -66,8 +66,8 @@ const tokenExchangeSessionsSQL = "user_id = ? AND COALESCE(login_at, 0) <= 0 AND
 // beyond the newest maxTokenSessionsPerUser. Called after each exchange, so
 // the one just minted always survives.
 func trimTokenExchangeSessions(db *sql.DB, userID int64) {
-	res, err := db.Exec(
-		`DELETE FROM _benmore_sessions WHERE `+tokenExchangeSessionsSQL+`
+	n, err := endSessionsNow(db, sessionEndedRevoked,
+		tokenExchangeSessionsSQL+`
 		AND id NOT IN (SELECT id FROM _benmore_sessions WHERE `+tokenExchangeSessionsSQL+`
 			ORDER BY datetime(created_at) DESC, rowid DESC LIMIT ?)`,
 		userID, userID, maxTokenSessionsPerUser,
@@ -76,7 +76,7 @@ func trimTokenExchangeSessions(db *sql.DB, userID int64) {
 		log.Printf("auth: trimming token-exchange sessions of user %d: %v", userID, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	if n > 0 {
 		log.Printf("auth: ended %d oldest token-exchange session(s) of user %d (more than %d live)", n, userID, maxTokenSessionsPerUser)
 	}
 }

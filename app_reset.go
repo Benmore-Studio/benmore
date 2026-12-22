@@ -40,8 +40,10 @@ func (e *appResetSeedsError) Unwrap() error { return e.err }
 // resetAppDataLocked is the reset itself. A hosted caller holds the app's
 // lifecycle lease (the router takes it, and the app's own process runs this:
 // data channel op reset_seed); the testing reset runs in the app's own
-// process with no router involved.
-func resetAppDataLocked(ctx context.Context, db *sql.DB, dir string) (*appResetResult, error) {
+// process with no router involved. record writes the audit row in the reset's
+// own transaction: every row of the app goes, so an unrecorded reset is rolled
+// back.
+func resetAppDataLocked(ctx context.Context, db *sql.DB, dir string, record func(sqlExecutor, *appResetResult) error) (*appResetResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -175,10 +177,33 @@ func resetAppDataLocked(ctx context.Context, db *sql.DB, dir string) (*appResetR
 	if invalid {
 		return nil, &appResetSeedsError{fmt.Errorf("seed data violates foreign keys; reset rolled back")}
 	}
+	if err := record(connExecutor{ctx, conn}, result); err != nil {
+		return nil, fmt.Errorf("record the reset (reset rolled back): %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return nil, fmt.Errorf("commit reset: %w", err)
 	}
 	return result, nil
+}
+
+// announceAppReset drops cached reads of the cleared tables and tells
+// connected clients to refetch, once the reset has committed.
+func announceAppReset(app *App, reset *appResetResult) {
+	for table := range reset.Deletions {
+		InvalidateQueryCacheForTable(table)
+	}
+	BroadcastUnscoped(app, "", "refresh")
+}
+
+// connExecutor runs statements on one pinned connection, inside whatever
+// transaction it holds.
+type connExecutor struct {
+	ctx  context.Context
+	conn *sql.Conn
+}
+
+func (c connExecutor) Exec(query string, args ...any) (sql.Result, error) {
+	return c.conn.ExecContext(c.ctx, query, args...)
 }
 
 func authorizeAppReset(action int, arg1, arg2, database string) int {

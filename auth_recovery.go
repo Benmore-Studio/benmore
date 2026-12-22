@@ -300,12 +300,18 @@ func revokeOtherCredentials(db *sql.DB, userID int64, keepSessionID string) erro
 		if exists == 0 {
 			continue
 		}
-		query, args := "DELETE FROM "+table+" WHERE user_id=?", []any{userID}
-		if table == "_benmore_sessions" && keepSessionID != "" {
-			query += " AND id<>?"
-			args = append(args, keepSessionID)
+		where, args := "user_id=?", []any{userID}
+		if table == "_benmore_sessions" {
+			if keepSessionID != "" {
+				where += " AND id<>?"
+				args = append(args, keepSessionID)
+			}
+			if _, err := endSessions(tx, sessionEndedCredentials, where, args...); err != nil {
+				return err
+			}
+			continue
 		}
-		if _, err := tx.Exec(query, args...); err != nil {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+where, args...); err != nil {
 			return err
 		}
 	}

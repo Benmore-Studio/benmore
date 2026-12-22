@@ -42,13 +42,13 @@ func TestImportTableAllowedExcludesFrameworkTables(t *testing.T) {
 	app, cleanup := newImportTestApp(t)
 	defer cleanup()
 
-	if !importTableAllowed(app, "products") {
+	if ok, err := importTableAllowed(app, "products"); err != nil || !ok {
 		t.Fatal("products should be importable")
 	}
 	// Framework tables are excluded structurally by GetTableNames
 	// (db.go), not by a hand-maintained deny-list.
 	for _, forbidden := range []string{"_benmore_users", "_benmore_imports", "_benmore_audit_log", "sqlite_master", "nonexistent"} {
-		if importTableAllowed(app, forbidden) {
+		if ok, err := importTableAllowed(app, forbidden); err != nil || ok {
 			t.Errorf("%s must not be importable", forbidden)
 		}
 	}

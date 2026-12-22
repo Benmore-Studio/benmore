@@ -35,6 +35,7 @@ var reservedColumnNames = map[string]bool{
 
 // EnsureCustomFieldsTable creates the _benmore_custom_fields tracking table.
 func EnsureCustomFieldsTable(db *sql.DB) {
+	EnsureAuditLogTable(db) // a field change is refused without its audit row
 	db.Exec(`CREATE TABLE IF NOT EXISTS _benmore_custom_fields (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		table_name TEXT NOT NULL,
@@ -238,10 +239,25 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
+		// The source column, history schema/triggers, tracking row and audit row
+		// commit together. A failed history repair must not leave a half-added
+		// field. The checks below hold the write lock, so requests that arrive
+		// together share one limit.
+		key := cryptoKeyForQuerier(app.DB)
+		tx, err := app.DB.Begin()
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to begin schema change")
+			return
+		}
+		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
+
 		// Check max custom fields per table (case-insensitive so varying table
 		// casing in the URL cannot bypass maxCustomFieldsPerTable).
 		var count int
-		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE", table).Scan(&count); err != nil {
+		if err := tx.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE", table).Scan(&count); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to count custom fields")
 			return
 		}
@@ -251,7 +267,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 		}
 
 		// Check if column already exists
-		liveCols, err := GetTableColumns(app.DB, table)
+		liveCols, err := tableColumnsWith(tx, table)
 		if err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read table schema")
 			return
@@ -263,24 +279,13 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 
-		// The source column, history schema/triggers, and tracking row commit
-		// together. A failed history repair must not leave a half-added field.
-		key := cryptoKeyForQuerier(app.DB)
-		tx, err := app.DB.Begin()
-		if err != nil {
-			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to begin schema change")
-			return
-		}
-		defer tx.Rollback()
 		alterSQL := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", quoteIdent(table), quoteIdent(body.Name), body.Type)
 		if _, err := tx.Exec(alterSQL); err != nil {
-			tx.Rollback()
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to add column")
 			return
 		}
 		historyExists, err := versionHistoryExists(tx, table+"_history")
 		if err != nil {
-			tx.Rollback()
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to validate history")
 			return
 		}
@@ -289,14 +294,12 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			// Retained snapshots alone do not enable capture. Removing a table
 			// from versioned: removes its triggers while keeping its old history.
 			if err := tx.QueryRow(`SELECT count(*) FROM main.sqlite_schema WHERE type='trigger' AND tbl_name=? COLLATE NOCASE AND (name=? COLLATE NOCASE OR name=? COLLATE NOCASE)`, table, "_benmore_ver_"+table+"_update", "_benmore_ver_"+table+"_delete").Scan(&activeHistory); err != nil {
-				tx.Rollback()
 				serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read history policy")
 				return
 			}
 		}
 		if activeHistory > 0 {
 			if err := installVersioningForTableTx(tx, table, app.Encrypted, app.computedConfig(), key); err != nil {
-				tx.Rollback()
 				serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to update history")
 				return
 			}
@@ -305,22 +308,21 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			"INSERT INTO _benmore_custom_fields (table_name, column_name, column_type, description, added_by) VALUES (?, ?, ?, ?, ?)",
 			table, body.Name, body.Type, body.Description, session.UserID,
 		); err != nil {
-			tx.Rollback()
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to record custom field")
+			return
+		}
+		if err := LogAuditTx(tx, app, "add_field", table, body.Name, session, nil, map[string]any{
+			"column_name": body.Name,
+			"column_type": body.Type,
+			"description": body.Description,
+		}); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to record custom field")
 			return
 		}
 		if err := tx.Commit(); err != nil {
-			tx.Rollback()
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to commit custom field")
 			return
 		}
-
-		// Audit log
-		LogAudit(app, "add_field", table, body.Name, session, nil, map[string]any{
-			"column_name": body.Name,
-			"column_type": body.Type,
-			"description": body.Description,
-		})
 
 		log.Printf("  custom_fields: added %s.%s %s (by user %d)", table, body.Name, body.Type, session.UserID)
 
@@ -360,9 +362,23 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
+		// Drop the column, rebuild active versioning triggers (which reference
+		// OLD.<col> and would otherwise cause ALTER TABLE DROP COLUMN to fail),
+		// remove the tracking row and write the audit row atomically in one transaction.
+		key := cryptoKeyForQuerier(app.DB)
+		tx, err := app.DB.Begin()
+		if err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to begin schema change")
+			return
+		}
+		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
+
 		// Verify this is a tracked custom field (not a schema-defined column)
 		var trackCount int
-		if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE AND column_name = ? COLLATE NOCASE", table, name).Scan(&trackCount); err != nil {
+		if err := tx.QueryRow("SELECT COUNT(*) FROM _benmore_custom_fields WHERE table_name = ? COLLATE NOCASE AND column_name = ? COLLATE NOCASE", table, name).Scan(&trackCount); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to read custom fields")
 			return
 		}
@@ -377,16 +393,6 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			table = canonicalTable
 		}
 
-		// Drop the column, rebuild active versioning triggers (which reference
-		// OLD.<col> and would otherwise cause ALTER TABLE DROP COLUMN to fail),
-		// and remove the tracking row atomically in one transaction.
-		key := cryptoKeyForQuerier(app.DB)
-		tx, err := app.DB.Begin()
-		if err != nil {
-			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to begin schema change")
-			return
-		}
-		defer tx.Rollback()
 		historyExists, err := versionHistoryExists(tx, table+"_history")
 		if err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to validate history")
@@ -421,15 +427,16 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to remove custom field metadata")
 			return
 		}
+		if err := LogAuditTx(tx, app, "remove_field", table, name, session, map[string]any{
+			"column_name": name,
+		}, nil); err != nil {
+			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to record custom field removal")
+			return
+		}
 		if err := tx.Commit(); err != nil {
 			serverErrorJSON(w, r, app, "custom fields "+table, err, "failed to commit custom field removal")
 			return
 		}
-
-		// Audit log
-		LogAudit(app, "remove_field", table, name, session, map[string]any{
-			"column_name": name,
-		}, nil)
 
 		log.Printf("  custom_fields: removed %s.%s (by user %d)", table, name, session.UserID)
 

@@ -51,7 +51,7 @@ func RegisterFileUploadRoute(mux appRouteRegistrar, app *App) {
 		}
 		// Cap and parse the body before the CSRF check, which is the first
 		// form access and would otherwise parse an unbounded body.
-		release, ok := limitUploadBody(w, r, uploadClientKey(app, r))
+		release, ok := limitUploadBody(w, r, app, session)
 		if !ok {
 			return
 		}

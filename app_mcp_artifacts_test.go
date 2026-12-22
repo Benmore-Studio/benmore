@@ -412,7 +412,8 @@ func TestAppMCPArtifactAccountPurgeDeletesStoredBytesAfterCommit(t *testing.T) {
 
 	// Self-service delete takes the same path.
 	app, artifact = purgeArtifactFixture(t, "self@example.com")
-	if _, err := deleteOwnAccount(context.Background(), app, &Session{UserID: 1, Email: "self@example.com"}); err != nil {
+	session := &Session{ID: sessionStorageKey(CreateSession(app.DB, 1, "self@example.com", "17", time.Hour)), UserID: 1, Email: "self@example.com"}
+	if _, err := deleteOwnAccount(context.Background(), app, session); err != nil {
 		t.Fatal(err)
 	}
 	if artifactBytesExist(t, app, artifact) {

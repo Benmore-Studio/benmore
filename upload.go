@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime/multipart"
 	"net/http"
@@ -35,15 +36,19 @@ const uploadBodyOverhead = 1 << 20
 // body on first use, so a cap installed after them (as in HandleFileUpload)
 // would never apply: file parts would spill to temporary disk in full before
 // the per-file size check runs. Writes 413 and returns false when the body is
-// over the cap; other parse errors are left to the existing handling.
+// over the cap; a malformed body is left to the existing handling.
 //
-// It also takes one of the process's upload slots, charged to client
+// The body can take minutes to arrive, so session (nil for an app without
+// sign-in) is checked again once it has: a file is not stored for an account
+// by a session that ended meanwhile.
+//
+// It also takes one of the process's upload slots, charged to the client
 // (uploadClientKey; 503 + Retry-After when none frees up), and parses with a
 // small in-memory threshold, so file parts spill to temporary files instead
 // of RAM. The caller must call release when the request is done; release
 // also removes the temporary files.
-func limitUploadBody(w http.ResponseWriter, r *http.Request, client string) (release func(), ok bool) {
-	releaseSlot, ok := acquireUploadSlot(w, r, client)
+func limitUploadBody(w http.ResponseWriter, r *http.Request, app *App, session *Session) (release func(), ok bool) {
+	releaseSlot, ok := acquireUploadSlot(w, r, uploadClientKey(app, r))
 	if !ok {
 		return nil, false
 	}
@@ -63,8 +68,28 @@ func limitUploadBody(w http.ResponseWriter, r *http.Request, client string) (rel
 			httpJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": fmt.Sprintf("file too large (max %dMB)", maxUploadSize/(1<<20))})
 			return nil, false
 		}
+		if answerUploadSpillFailure(w, r, app, err) {
+			release()
+			return nil, false
+		}
+	}
+	if session != nil && refuseEndedCredential(w, r, app, app.DB, session) {
+		release()
+		return nil, false
 	}
 	return release, true
+}
+
+// answerUploadSpillFailure answers a multipart body the server could not
+// write to its temporary files, and reports whether it did. That is the
+// server's fault, not a malformed body, so a client may send it again.
+func answerUploadSpillFailure(w http.ResponseWriter, r *http.Request, app *App, err error) bool {
+	var disk *fs.PathError
+	if !errors.As(err, &disk) {
+		return false
+	}
+	serverErrorJSON(w, r, app, "upload", err, "could not receive the file")
+	return true
 }
 
 // StorageBackend is the interface for file storage.
@@ -1134,7 +1159,7 @@ func RegisterUploadRoute(mux appRouteRegistrar, app *App) {
 				return
 			}
 		}
-		release, ok := limitUploadBody(w, r, uploadClientKey(app, r))
+		release, ok := limitUploadBody(w, r, app, session)
 		if !ok {
 			return
 		}

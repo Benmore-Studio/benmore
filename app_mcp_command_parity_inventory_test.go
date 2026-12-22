@@ -130,6 +130,7 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"writeUploadsDisabled":         {nil, "the HTTP refusal of a multipart create's file part while uploads are off; a command's pull answers the connector's denied result instead"},
 	"acquireUploadSlot":            {nil, "commands cannot upload; approved file pulls are transfer effects"},
 	"removeMultipartTemp":          {nil, "commands cannot upload; approved file pulls are transfer effects"},
+	"answerUploadSpillFailure":     {nil, "HTTP status mapping only (500) for a multipart body the server could not write to its temporary files; commands take no multipart body"},
 	"uploadClientKey":              {nil, "commands cannot upload; approved file pulls are transfer effects"},
 	"requiresUserIDInsert":         {nil, "author-scoped: the reviewed apply SQL supplies its own owner column"},
 	"ownerOrTenantReplaced":        {nil, "author-scoped: reports a request's replaced owner or tenant in X-Stripped-Fields; reviewed command SQL binds its own owner and tenant columns, so no request value is ever replaced"},

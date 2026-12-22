@@ -429,7 +429,7 @@ func appMCPEffectDisclosure(cap *appMCPCommandCapability) ([]string, error) {
 		}
 	}
 	if appMCPCommandHasRevoke(cap.command) {
-		lines = append(lines, "End every sign-in, API token and connector grant of the member this change names, so they are signed out as it is applied.")
+		lines = append(lines, "End every sign-in, API token, connector grant and registered phone of the member this change names, so they are signed out as it is applied.")
 	}
 	if cap.tool.Transfer != nil {
 		transfer := cap.tool.Transfer

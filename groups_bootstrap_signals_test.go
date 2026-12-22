@@ -176,7 +176,7 @@ func TestGroupBootstrapAuditCommitsWithTheRows(t *testing.T) {
 
 	sid := CreateSession(app.DB, uid, "founder@example.com", "", time.Hour)
 	w := bootstrapAs(app, sid, `{"name":"Acme"}`)
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "audit write failed") {
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "audit write failed") || strings.Contains(w.Body.String(), "audit unavailable") {
 		t.Fatalf("bootstrap with an unwritable audit row: %d %s", w.Code, w.Body.String())
 	}
 	if n := countRows(t, app, "companies") + countRows(t, app, "company_members") + countRows(t, app, "_benmore_audit_log"); n != 0 {

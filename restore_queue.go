@@ -75,7 +75,7 @@ var restoreQueueTables = []restoreQueueTable{
 	{
 		name:   "_benmore_scheduled_tasks",
 		active: []string{"pending", "blocked", "running"},
-		state:  []string{"status", "fired_at", "last_error", "claimed_at", "recoveries"},
+		state:  []string{"status", "fired_at", "last_error", "claimed_at", "blocked_at", "recoveries"},
 		held:   "cancelled", reason: "last_error",
 	},
 }

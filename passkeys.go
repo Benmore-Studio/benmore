@@ -495,6 +495,9 @@ func passkeyRegister(app *App) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if refuseEndedCredential(w, r, app, tx, sess) {
+			return
+		}
 		// The user handle the authenticator was just given is kept with the
 		// passkey, so sign-in keeps accepting it if the derivation's key
 		// changes (a rotated server secret, a store moved to another process).
@@ -701,6 +704,14 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			auditSignInRefused(app, "passkey", "invalid_passkey", userID, "")
 			passkeyJSONError(w, http.StatusUnauthorized, errPasskeySignIn.Error())
 		}
+		// A storage fault is not a failed attempt: it is answered as the
+		// server's own error and counts against nobody.
+		faulted := func(err error) {
+			if signInTx != nil {
+				signInTx.Rollback()
+			}
+			passkeyServerError(w, r, app, err, "could not finish passkey sign-in")
+		}
 		rawID, err := b64url(body.RawID)
 		clientData, err2 := b64url(body.Response.ClientDataJSON)
 		authData, err3 := b64url(body.Response.AuthenticatorData)
@@ -710,7 +721,10 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			return
 		}
 		if err := app.DB.QueryRow(`SELECT id, user_id, public_key, sign_count, COALESCE(user_handle, '') FROM _benmore_passkeys WHERE credential_id = ?`,
-			b64urlEncode(rawID)).Scan(&pkID, &userID, &publicKey, &signCount, &storedHandle); err != nil {
+			b64urlEncode(rawID)).Scan(&pkID, &userID, &publicKey, &signCount, &storedHandle); databaseFault(err) {
+			faulted(err)
+			return
+		} else if err != nil {
 			fail()
 			return
 		}
@@ -740,8 +754,10 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 		var pendingPasswordChange, verified int
 		identifier := authIdentifier(app)
 		query := `SELECT COALESCE(email, ''), deactivated_at, COALESCE(password_change_required,0), COALESCE(verified,0), COALESCE(` + quoteIdent(identifier) + `,'') FROM _benmore_users WHERE id = ?`
-		if err := app.DB.QueryRow(query, userID).Scan(&email, &deactivated, &pendingPasswordChange, &verified, &loginValue); err != nil ||
-			accountDeactivated(deactivated) {
+		if err := app.DB.QueryRow(query, userID).Scan(&email, &deactivated, &pendingPasswordChange, &verified, &loginValue); databaseFault(err) {
+			faulted(err)
+			return
+		} else if err != nil || accountDeactivated(deactivated) {
 			fail()
 			return
 		}
@@ -767,7 +783,7 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 		groupID := ResolveGroupID(app.DB, app.Group, email)
 		tx, err := app.DB.Begin()
 		if err != nil {
-			fail()
+			faulted(err)
 			return
 		}
 		defer tx.Rollback()
@@ -782,15 +798,18 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			AND COALESCE(u.email,'')=? AND (?=0 OR COALESCE(u.verified,0)<>0))`,
 			int64(newCount), pkID, signCount, userID, email, requireVerified)
 		if err != nil {
-			fail()
+			faulted(err)
 			return
 		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		if n, err := res.RowsAffected(); err != nil {
+			faulted(err)
+			return
+		} else if n != 1 {
 			fail()
 			return
 		}
 		if _, err := tx.Exec(`UPDATE _benmore_users SET last_login_at=datetime('now') WHERE id=? AND `+accountActiveSQL("")+` AND COALESCE(password_change_required,0)=0`, userID); err != nil {
-			fail()
+			faulted(err)
 			return
 		}
 		// When the ceremony ends in a session (no auth.otp step, no enrollment
@@ -801,13 +820,23 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 		var sessionID string
 		if native != nil {
 			needs, err := needsMFAEnrollmentWith(app, tx, userID)
-			if err != nil || needs || otpLoginEnabled(app) {
+			if err != nil {
+				faulted(err)
+				return
+			}
+			if needs || otpLoginEnabled(app) {
 				fail()
 				return
 			}
 			code, err := issueAppOAuthCode(tx, userID, *native)
-			if err != nil || auditSignIn(tx, app, "passkey", userID, email) != nil || tx.Commit() != nil {
-				fail()
+			if err == nil {
+				err = auditSignIn(tx, app, "passkey", userID, email)
+			}
+			if err == nil {
+				err = tx.Commit()
+			}
+			if err != nil {
+				faulted(err)
 				return
 			}
 			recordLoginAttempt(app.DB, ipKey, true)
@@ -818,7 +847,7 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 		if !otpLoginEnabled(app) {
 			needsEnrollment, err := needsMFAEnrollmentWith(app, tx, userID)
 			if err != nil {
-				fail()
+				faulted(err)
 				return
 			}
 			if !needsEnrollment {
@@ -826,13 +855,13 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 					err = auditSignIn(tx, app, "passkey", userID, email)
 				}
 				if err != nil {
-					fail()
+					faulted(err)
 					return
 				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
-			fail()
+			faulted(err)
 			return
 		}
 		recordLoginAttempt(app.DB, ipKey, true)
