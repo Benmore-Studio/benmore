@@ -124,6 +124,9 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 	if err := adoptDataKey(dir, db, nextEnv, !opts.checkOnly); err != nil {
 		return nil, errors.Join(fmt.Errorf("encryption: %w", err), db.Close())
 	}
+	if err := useRetiredKeys(db, nextEnv["ENCRYPTION_KEY"]); err != nil {
+		return nil, errors.Join(fmt.Errorf("encryption: %w", err), db.Close())
+	}
 	app.DB = db
 	app.dbVerifiedAt, app.dbLocalSQLite = dbCheck.verifiedAt, dbCheck.local
 	if dbCheck.openedKnown {

@@ -211,6 +211,9 @@ func reloadAppConfig(app *App) error {
 	if err := adoptDataKey(app.Dir, app.DB, nextEnv, false); err != nil {
 		return fmt.Errorf("encryption: %w", err)
 	}
+	if err := useRetiredKeys(app.DB, nextEnv["ENCRYPTION_KEY"]); err != nil {
+		return fmt.Errorf("encryption: %w", err)
+	}
 	return reloadAppConfigStaged(app, config, nextEnv)
 }
 

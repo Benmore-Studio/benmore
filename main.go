@@ -11,7 +11,7 @@ import (
 
 // version is the release version. It defaults to the value baked here and is
 // overridden at release time via -ldflags "-X main.version=<tag>".
-var version = "2.16.4"
+var version = "2.16.5"
 
 type appMCPCLIUsageError string
 
