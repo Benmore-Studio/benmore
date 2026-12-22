@@ -435,7 +435,8 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT(stripe_subscription_id) DO UPDATE SET user_id
 // a newer one (eventCreated older than stripe_event_created) or the
 // subscription has ended: Stripe never reactivates a canceled or
 // incomplete_expired subscription, so an update from the same second as the
-// cancellation can't revive it either.
+// cancellation can't revive it either. "incomplete" is only a subscription's
+// first status, so it loses to any other event of its second.
 func upsertSubscription(app *App, obj map[string]any, eventCreated int64) error {
 	id, _ := obj["id"].(string)
 	if id == "" {
@@ -477,13 +478,15 @@ ON CONFLICT(stripe_subscription_id) DO UPDATE SET
 	stripe_event_created = excluded.stripe_event_created,
 	updated_at = CURRENT_TIMESTAMP
 WHERE excluded.stripe_event_created >= _benmore_subscriptions.stripe_event_created
-  AND COALESCE(_benmore_subscriptions.status, '') NOT IN ('canceled', 'incomplete_expired')`,
+  AND COALESCE(_benmore_subscriptions.status, '') NOT IN ('canceled', 'incomplete_expired')
+  AND NOT (excluded.status = 'incomplete' AND excluded.stripe_event_created = _benmore_subscriptions.stripe_event_created)`,
 		customerID, id, status, plan, periodEnd, cancelInt, eventCreated)
 	return err
 }
 
 // upsertInvoice applies an invoice event unless the row already holds a newer
-// one, so a late invoice.finalized can't turn a paid invoice back to open.
+// one, so a late invoice.finalized can't turn a paid invoice back to open. Of
+// two events of one second, the payment comes last.
 func upsertInvoice(app *App, obj map[string]any, eventCreated int64) error {
 	id, _ := obj["id"].(string)
 	if id == "" {
@@ -507,7 +510,8 @@ ON CONFLICT(stripe_invoice_id) DO UPDATE SET
 	status = excluded.status, amount_cents = excluded.amount_cents,
 	hosted_invoice_url = excluded.hosted_invoice_url, pdf_url = excluded.pdf_url,
 	paid_at = excluded.paid_at, stripe_event_created = excluded.stripe_event_created
-WHERE excluded.stripe_event_created >= _benmore_invoices.stripe_event_created`,
+WHERE excluded.stripe_event_created >= _benmore_invoices.stripe_event_created
+  AND NOT (_benmore_invoices.status = 'paid' AND excluded.status <> 'paid' AND excluded.stripe_event_created = _benmore_invoices.stripe_event_created)`,
 		customerID, id, subID, status, int64(amount), currency, hostedURL, pdfURL, paidAt, eventCreated)
 	return err
 }

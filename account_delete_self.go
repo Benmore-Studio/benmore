@@ -58,6 +58,15 @@ func purgeOwnAccountWith(app *App, session *Session, extra func(tx *sql.Tx, user
 		return "", err
 	}
 	defer tx.Rollback()
+	// Deleting cannot be undone, so a sign-in that ended while the request
+	// waited deletes nothing. The platform router owns the dashboard's sessions.
+	if !dashboardUsesRouterIdentity(app) {
+		if live, err := credentialLive(tx, session); err != nil {
+			return "", err
+		} else if !live {
+			return "", errSignInCredentialsChanged
+		}
+	}
 	userCols, exists, err := purgeTableColumns(tx, "_benmore_users")
 	if err != nil {
 		return "", err

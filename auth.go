@@ -273,12 +273,12 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
-		res, err := tx.Exec("DELETE FROM _benmore_sessions WHERE id = ? AND user_id = ?", realID, session.UserID)
+		n, err := endSessions(tx, sessionEndedRevoked, "id = ? AND user_id = ?", realID, session.UserID)
 		if err != nil {
 			serverErrorJSON(w, r, app, "sessions", err, "revoke failed")
 			return
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if n == 0 {
 			// Listed a moment ago, gone now: it ended some other way.
 			invalidateRequestSession(r)
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "session not found"})
@@ -404,6 +404,9 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
 		impersonatedSessionID, err := createSessionWith(tx, body.UserID, email, groupID, impersonationDuration)
 		if err == nil && impersonatedSessionID == "" {
 			err = errors.New("the impersonation session could not be created")
@@ -522,12 +525,12 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 		// Both statements must hit exactly their row: a concurrent end (a
 		// double submit) already moved the admin session, and handing out a
 		// second token would replace the first with one that matches nothing.
-		res, err := tx.Exec("DELETE FROM _benmore_sessions WHERE id = ?", impersonationID)
+		n, err := endSessions(tx, sessionEndedByAdmin, "id = ?", impersonationID)
 		if err != nil {
 			serverErrorJSON(w, r, app, "impersonation", err, "could not end impersonation")
 			return
 		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		if n != 1 {
 			httpJSON(w, http.StatusConflict, map[string]any{"error": "impersonation already ended"})
 			return
 		}

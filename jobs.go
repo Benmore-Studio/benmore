@@ -1736,6 +1736,38 @@ func jobPayloadHiddenKey(app *App, key string) bool {
 // Bind appMCPTransferJobType to the first placeholder in this predicate.
 const jobProtectedEffectSQL = "(job_type = ? OR CASE WHEN json_valid(payload) = 1 THEN json_type(payload, '$._mcp_effect') IS NOT NULL ELSE 0 END)"
 
+// Audit actions of the admin job routes: a retry repeats a job's effects and a
+// delete drops them, with the only record of the failure.
+const (
+	auditJobRetried = "job_retried"
+	auditJobDeleted = "job_deleted"
+)
+
+// changeJobAudited runs one guarded UPDATE or DELETE of a single job together
+// with its audit row. False means the guard matched no job. The row names the
+// job and leaves out its payload and error, which can hold an app's data.
+func changeJobAudited(app *App, session *Session, action, guardedSQL string, args ...any) (bool, error) {
+	tx, err := app.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var id int64
+	var jobType, flowName string
+	err = tx.QueryRow(guardedSQL+" RETURNING id, COALESCE(job_type,''), COALESCE(flow_name,'')", args...).Scan(&id, &jobType, &flowName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := LogAuditTx(tx, app, action, "_benmore_jobs", strconv.FormatInt(id, 10), session,
+		map[string]any{"job_type": jobType, "flow_name": flowName}, nil); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // RegisterJobsAPI sets up job visibility and management endpoints.
 func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 	// GET /api/_jobs - list jobs (admin only)
@@ -1890,7 +1922,7 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusConflict, map[string]any{"error": "a connector command effect is never re-run; it was not retried"})
 			return
 		}
-		result, err := app.DB.Exec(
+		changed, err := changeJobAudited(app, session, auditJobRetried,
 			// Clear not_before so an admin-triggered retry runs immediately
 			// rather than inheriting a stale backoff gate.
 			"UPDATE _benmore_jobs SET status = 'pending', run_at = datetime('now'), not_before = NULL, error = NULL, started_at = NULL, completed_at = NULL, lease_expires_at = NULL WHERE id = ? AND status = 'failed' AND NOT "+jobProtectedEffectSQL,
@@ -1905,8 +1937,7 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "_jobs retry", err, "retry failed")
 			return
 		}
-		affected, _ := result.RowsAffected()
-		if affected == 0 {
+		if !changed {
 			httpJSON(w, http.StatusNotFound, map[string]any{"error": "job not found or not in failed state"})
 			return
 		}
@@ -1928,17 +1959,12 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 		// Enforce this in the DELETE itself so a concurrent claim cannot
 		// lose its ordering group or unique key. Pending and failed effects
 		// also carry delivery state used by the original command.
-		result, err := app.DB.Exec("DELETE FROM _benmore_jobs WHERE id = ? AND (status = 'completed' OR (status IN ('pending','failed') AND NOT "+jobProtectedEffectSQL+"))", id, appMCPTransferJobType)
+		changed, err := changeJobAudited(app, session, auditJobDeleted, "DELETE FROM _benmore_jobs WHERE id = ? AND (status = 'completed' OR (status IN ('pending','failed') AND NOT "+jobProtectedEffectSQL+"))", id, appMCPTransferJobType)
 		if err != nil {
 			serverErrorJSON(w, r, app, "_jobs delete", err, "delete failed")
 			return
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			serverErrorJSON(w, r, app, "_jobs delete", err, "delete failed")
-			return
-		}
-		if affected == 0 {
+		if !changed {
 			var exists bool
 			if err := app.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM _benmore_jobs WHERE id=?)", id).Scan(&exists); err != nil {
 				serverErrorJSON(w, r, app, "_jobs delete", err, "delete failed")

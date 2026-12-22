@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -145,7 +144,7 @@ func accountSettingsMFASetupDisabled(w http.ResponseWriter, r *http.Request, app
 	if app.FeatureEnabled("account_settings") {
 		return false
 	}
-	if _, _, fromSetup, err := mfaCallerIdentity(app, r); err == nil && (fromSetup || mfaEnrollmentSession(app, r) != nil) {
+	if _, _, session, err := mfaCallerIdentity(app, r); err == nil && (session == nil || mfaEnrollmentSession(app, r) != nil) {
 		return false // only required enrollment (a setup token or a held session) proceeds while self-service is off
 	}
 	return accountSettingsDisabled(w, r, app)
@@ -506,7 +505,19 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 
 		values = append(values, session.UserID)
 		sqlStr := fmt.Sprintf("UPDATE _benmore_users SET %s WHERE id = ?", strings.Join(setClauses, ", "))
-		if _, err := app.DB.Exec(sqlStr, values...); err != nil {
+		tx, err := app.DB.Begin()
+		if err != nil {
+			serverErrorJSON(w, r, app, "profile update", err, "update failed")
+			return
+		}
+		defer tx.Rollback()
+		if refuseEndedCredential(w, r, app, tx, session) {
+			return
+		}
+		if _, err = tx.Exec(sqlStr, values...); err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
 			serverErrorJSON(w, r, app, "profile update", err, "update failed")
 			return
 		}
@@ -610,11 +621,11 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		revokePasskeys := formFlagTrue(r.FormValue("revoke_passkeys"))
 		userEmail, err := changeSignedInPasswordWith(app, session, proofHash, string(newHash), revokePasskeys)
 		if err != nil {
-			if respondDatabaseBusyText(w, r, "password change", err) {
+			if errors.Is(err, errSignInCredentialsChanged) {
+				settingsRedirect(w, r, app, "Your sign-in ended or your password was changed. Sign in again.")
 				return
 			}
-			log.Printf("settings: password change for user %d: %v", session.UserID, err)
-			settingsRedirect(w, r, app, "Unable to change password")
+			settingsServerError(w, r, app, "password change", err, "Unable to change password")
 			return
 		}
 		invalidateRequestSession(r)
@@ -685,10 +696,8 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		if err := requestEmailChange(app, r, session.UserID, newEmail); err != nil {
 			var failure *emailChangeFailure
 			if errors.As(err, &failure) {
-				if respondDatabaseBusyText(w, r, "email change", failure.cause) {
-					return
-				}
-				noteServerError(r, "email change", failure.cause)
+				settingsServerError(w, r, app, "email change", failure.cause, failure.msg)
+				return
 			}
 			settingsRedirect(w, r, app, err.Error())
 			return
@@ -743,11 +752,11 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 				settingsRedirect(w, r, app, "You are this app's last admin. Make another account an admin first, then delete this one.")
 				return
 			}
-			if respondDatabaseBusyText(w, r, "account deletion", err) {
+			if errors.Is(err, errSignInCredentialsChanged) {
+				settingsRedirect(w, r, app, "Your sign-in ended. Sign in again to delete your account.")
 				return
 			}
-			log.Printf("settings: account deletion for user %d: %v", session.UserID, err)
-			settingsRedirect(w, r, app, "Unable to delete the account")
+			settingsServerError(w, r, app, "account deletion", err, "Unable to delete the account")
 			return
 		}
 		invalidateRequestSession(r)
@@ -974,6 +983,21 @@ func canSeeUser(app *App, session *Session, mode string, targetID int64) bool {
 		return userDirectoryRoleHolder(app, session, mode)
 	}
 	return false
+}
+
+// settingsServerError answers a settings form the server could not store: a
+// caller that asked for JSON gets the status and a request id, a browser goes
+// back to the page with the message. The detail is only logged.
+func settingsServerError(w http.ResponseWriter, r *http.Request, app *App, where string, err error, public string) {
+	if respondDatabaseBusyText(w, r, where, err) {
+		return
+	}
+	if wantsJSON(r) {
+		serverErrorJSONBody(w, r, app, http.StatusInternalServerError, where, err, map[string]any{"ok": false, "error": public})
+		return
+	}
+	w.Header().Set(requestIDHeader, noteServerError(r, where, err))
+	settingsRedirect(w, r, app, public)
 }
 
 // settingsRedirect redirects to the settings page with an error or success message.

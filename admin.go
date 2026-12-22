@@ -310,6 +310,10 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		}
 		session := getSession(app, r)
 		newRole := strings.TrimSpace(strings.ToLower(role))
+		if newRole == "" {
+			httpError(w, "role cannot be empty", http.StatusBadRequest)
+			return
+		}
 		// The primary role is GLOBAL, so it follows the grant API's rule:
 		// user, admin, or a role app.yaml roles: declares - never a typo or a
 		// tenant role name that would pass role: gates in every tenant.
@@ -327,6 +331,9 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		defer tx.Rollback()
+		if refuseLapsedAdmin(w, r, app, tx, session) {
+			return
+		}
 		var stored sql.NullString
 		if err := tx.QueryRow("SELECT role FROM _benmore_users WHERE id = ?", uid).Scan(&stored); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -359,8 +366,8 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 		}
-		if err := SetUserRole(tx, uid, role); err != nil {
-			httpError(w, err.Error(), http.StatusBadRequest)
+		if err := SetUserRole(tx, uid, newRole); err != nil {
+			serverError(w, r, app, "set role", err, "Role change failed")
 			return
 		}
 		// A primary-role change is a grant like any other: its audit row is

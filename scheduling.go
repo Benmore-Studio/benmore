@@ -50,6 +50,9 @@ func EnsureSchedulingTables(db *sql.DB) {
 	// put back; sweepScheduledTasks fails a task that keeps killing its worker
 	// instead of re-firing it forever.
 	db.Exec(`ALTER TABLE _benmore_scheduled_tasks ADD COLUMN recoveries INTEGER NOT NULL DEFAULT 0`)
+	// blocked_at is when the task was last held; a claim clears it. The sweep
+	// fails a task held for schedTaskBlockedMax.
+	db.Exec(`ALTER TABLE _benmore_scheduled_tasks ADD COLUMN blocked_at DATETIME`)
 	db.Exec(`CREATE TABLE IF NOT EXISTS _benmore_approvals (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		table_name TEXT NOT NULL,
@@ -64,6 +67,10 @@ func EnsureSchedulingTables(db *sql.DB) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		decided_at DATETIME
 	)`)
+	// Who decided: the approver, or an admin in their place. NULL and '' on a
+	// request decided before these columns existed.
+	db.Exec(`ALTER TABLE _benmore_approvals ADD COLUMN decided_by INTEGER`)
+	db.Exec(`ALTER TABLE _benmore_approvals ADD COLUMN decided_email TEXT NOT NULL DEFAULT ''`)
 	ensureApprovalPendingUnique(db)
 }
 
@@ -485,7 +492,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 			return
 		}
-		q := "SELECT id, table_name, row_id, requested_by, requested_email, approver_email, title, status, note, created_at, decided_at FROM _benmore_approvals WHERE 1=1"
+		q := "SELECT id, table_name, row_id, requested_by, requested_email, approver_email, title, status, note, created_at, decided_at, decided_by, decided_email FROM _benmore_approvals WHERE 1=1"
 		args := []any{}
 		written, rid := r.URL.Query().Get("table"), r.URL.Query().Get("row_id")
 		// The table in the schema's spelling, as a request stores it, plus the
@@ -580,7 +587,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		var requestedBy int64
 		id := r.PathValue("id")
 		assigned, assignedArgs := approvalApproverSQL(app, session)
-		scanErr := app.DB.QueryRow("SELECT COALESCE("+assigned+", 0), requested_by, requested_email, title, table_name FROM _benmore_approvals WHERE id = ?", append(assignedArgs, id)...).
+		scanErr := app.DB.QueryRow("SELECT COALESCE("+assigned+", 0), requested_by, requested_email, title, table_name FROM _benmore_approvals WHERE id = ?", append(append([]any{}, assignedArgs...), id)...).
 			Scan(&isApprover, &requestedBy, &requestedEmail, &title, &table)
 		if scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
 			serverErrorJSON(w, r, app, "_approvals", scanErr, "query failed")
@@ -608,8 +615,12 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "the requester cannot decide their own request"})
 			return
 		}
-		res, err := app.DB.Exec("UPDATE _benmore_approvals SET status=?, note=?, decided_at=? WHERE id=? AND status='pending'",
-			b.Decision, b.Note, time.Now().UTC().Format(time.RFC3339), id)
+		decision := approvalDecision{id: id, status: b.Decision, note: b.Note, by: session,
+			allowed: assigned, args: assignedArgs, requestedBy: requestedBy, title: title}
+		if session.IsAdminConsole() {
+			decision.allowed, decision.args = "1", nil
+		}
+		decided, err := decision.store(r.Context(), app)
 		if err != nil {
 			serverErrorJSON(w, r, app, "_approvals", err, "update failed")
 			return
@@ -618,31 +629,25 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		// nothing answers with the stored status: repeating the same
 		// decision (with the same note, or none) stays 200 and quiet, anything
 		// else is a 409.
-		if n, _ := res.RowsAffected(); n != 1 {
-			var current string
-			var storedNote sql.NullString
-			if err := app.DB.QueryRow("SELECT status, note FROM _benmore_approvals WHERE id = ?", id).Scan(&current, &storedNote); err != nil {
+		if !decided {
+			current, storedNote, mine, err := decision.stored(r.Context(), app.DB)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
 				// Deleted since the first read (an account purge): the caller
 				// was entitled to know it existed, so it is simply gone now.
-				if errors.Is(err, sql.ErrNoRows) {
-					httpJSON(w, http.StatusNotFound, map[string]any{"error": "approval not found"})
-					return
-				}
+				httpJSON(w, http.StatusNotFound, map[string]any{"error": "approval not found"})
+			case err != nil:
 				serverErrorJSON(w, r, app, "_approvals", err, "query failed")
-				return
-			}
+			case !mine:
+				httpJSON(w, http.StatusForbidden, map[string]any{"error": "not the assigned approver"})
 			// A repeat is a 200 only when it asks for what is stored; a
 			// different note would be dropped silently, so that is a 409 too.
-			if current == b.Decision && (b.Note == "" || b.Note == storedNote.String) {
+			case current == b.Decision && (b.Note == "" || b.Note == storedNote):
 				httpJSON(w, http.StatusOK, map[string]any{"status": current})
-				return
+			default:
+				httpJSON(w, http.StatusConflict, map[string]any{"error": "approval already " + current, "status": current})
 			}
-			httpJSON(w, http.StatusConflict, map[string]any{"error": "approval already " + current, "status": current})
 			return
-		}
-		// The decision is the tenant's: a requester who has left it is not told.
-		if approvalNotifiesRequester(app, id) {
-			CreateNotification(app.DB, requestedBy, "Approval "+b.Decision, approvalNotificationText(title), map[string]string{"approved": "success", "rejected": "warning"}[b.Decision], "")
 		}
 		httpJSON(w, http.StatusOK, map[string]any{"status": b.Decision})
 	})
@@ -714,6 +719,11 @@ var schedTaskHeartbeatInterval = time.Minute
 // before it is failed: a task whose run kills the process every time would
 // otherwise be re-fired forever.
 const schedTaskMaxRecoveries = 3
+
+// schedTaskBlockedMax is how long a task may stay held (its owner's authority
+// or its flow is missing) before it is failed. An action scheduled for one day
+// must not run months later because the owner regained a role.
+const schedTaskBlockedMax = 30 * 24 * time.Hour
 
 // schedTaskStampLayout is the one format of claimed_at: UTC with fixed-width
 // nanoseconds, so the text column orders and compares lexically. A claim
@@ -834,9 +844,20 @@ func sweepScheduledTasks(app *App) {
 		log.Printf("SCHEDULE recovery (re-pend) failed: %v", err)
 	}
 
+	// The read below leaves these out as well, so an expired task gets no
+	// further run even when this write fails.
+	heldSince := now.Add(-schedTaskBlockedMax).Format(schedTaskStampLayout)
+	expired, err := app.DB.Exec("UPDATE _benmore_scheduled_tasks SET status='failed', claimed_at=NULL, fired_at=?, last_error='not run: held for 30 days (' || last_error || ')' WHERE status='blocked' AND blocked_at <= ?",
+		now.Format(time.RFC3339), heldSince)
+	if err != nil {
+		log.Printf("SCHEDULE expiry of held tasks failed: %v", err)
+	} else if n, _ := expired.RowsAffected(); n > 0 {
+		log.Printf("SCHEDULE failed %d task(s) held for %d days", n, int(schedTaskBlockedMax.Hours()/24))
+	}
+
 	rows, err := queryMetadataRows(app.DB,
-		"SELECT id, user_id, kind, title, message, flow, body, authorization, last_error FROM _benmore_scheduled_tasks WHERE status IN ('pending','blocked') AND run_at <= ? ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, COALESCE(claimed_at,''), run_at ASC LIMIT 50",
-		now.Format(time.RFC3339))
+		"SELECT id, user_id, kind, title, message, flow, body, authorization, last_error FROM _benmore_scheduled_tasks WHERE (status='pending' OR status='blocked' AND (blocked_at IS NULL OR blocked_at > ?)) AND run_at <= ? ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, COALESCE(claimed_at,''), run_at ASC LIMIT 50",
+		heldSince, now.Format(time.RFC3339))
 	if err != nil {
 		return
 	}
@@ -851,7 +872,8 @@ func sweepScheduledTasks(app *App) {
 				if old, _ := t["last_error"].(string); old != reason {
 					log.Printf("SCHEDULE blocked task=%v: %s", id, reason)
 				}
-				app.DB.Exec("UPDATE _benmore_scheduled_tasks SET status='blocked', last_error=?, claimed_at=? WHERE id=? AND status IN ('pending','blocked')", reason, schedTaskStamp(), id)
+				held := schedTaskStamp()
+				app.DB.Exec("UPDATE _benmore_scheduled_tasks SET status='blocked', last_error=?, claimed_at=?, blocked_at=COALESCE(blocked_at, ?) WHERE id=? AND status IN ('pending','blocked')", reason, held, held, id)
 				continue
 			}
 			if authorization == "" {
@@ -870,7 +892,7 @@ func sweepScheduledTasks(app *App) {
 		// already old enough for another sweeper to recover.
 		stamp := schedTaskStamp()
 		claim, claimErr := app.DB.Exec(
-			"UPDATE _benmore_scheduled_tasks SET status='running', claimed_at=?, authorization=?, last_error='' WHERE id = ? AND status IN ('pending','blocked')",
+			"UPDATE _benmore_scheduled_tasks SET status='running', claimed_at=?, blocked_at=NULL, authorization=?, last_error='' WHERE id = ? AND status IN ('pending','blocked')",
 			stamp, authorization, id)
 		if claimErr != nil {
 			continue
@@ -920,13 +942,15 @@ func sweepScheduledTasks(app *App) {
 				continue
 			}
 		}
-		var firedAt any
-		if status != scheduledTaskBlocked {
+		var firedAt, blockedAt any
+		if status == scheduledTaskBlocked {
+			blockedAt = schedTaskStamp()
+		} else {
 			firedAt = time.Now().UTC().Format(time.RFC3339)
 		}
 		// Record the result only for the run that still holds the claim; a
 		// stale finisher must not overwrite a recovered, re-claimed run.
-		fin, finErr := app.DB.Exec("UPDATE _benmore_scheduled_tasks SET status=?, fired_at=?, last_error=? WHERE id=? AND status='running' AND claimed_at=?", status, firedAt, lastError, id, stamp)
+		fin, finErr := app.DB.Exec("UPDATE _benmore_scheduled_tasks SET status=?, fired_at=?, blocked_at=?, last_error=? WHERE id=? AND status='running' AND claimed_at=?", status, firedAt, blockedAt, lastError, id, stamp)
 		if finErr != nil {
 			log.Printf("SCHEDULE could not record result task=%v: %v", id, finErr)
 		} else if n, _ := fin.RowsAffected(); n != 1 {

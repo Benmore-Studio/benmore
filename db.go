@@ -1600,11 +1600,26 @@ func registerDeviceRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		if _, err := app.DB.Exec(
+		// The phone outlives this session, so the session must still stand
+		// when it is stored (refuseEndedCredential).
+		tx, err := app.DB.Begin()
+		if err != nil {
+			serverErrorJSON(w, r, app, "_devices", err, "register failed")
+			return
+		}
+		defer tx.Rollback()
+		if refuseEndedCredential(w, r, app, tx, session) {
+			return
+		}
+		_, err = tx.Exec(
 			"INSERT INTO _benmore_devices (user_id, token, platform, app_version) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, token) DO UPDATE SET platform=?, app_version=?, updated_at=datetime('now')",
 			session.UserID, body.Token, body.Platform, body.AppVersion,
 			body.Platform, body.AppVersion,
-		); err != nil {
+		)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
 			serverErrorJSON(w, r, app, "_devices", err, "register failed")
 			return
 		}

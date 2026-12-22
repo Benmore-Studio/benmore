@@ -293,24 +293,8 @@ func runSQLRestore(app *App, sess *importSession) error {
 		}
 		purgeImportStaging(app, sess.ID)
 
-		// Mode B is the most powerful write path in the feature -
-		// arbitrary multi-statement DML across arbitrary tables with no
-		// per-table gate - so it gets an audit entry and a broadcast the
-		// same as Mode A does, not a quieter version of them. table_name
-		// is "" because a script can touch many tables in one restore;
-		// "refresh" (rather than a row-specific action) matches the
-		// fallback broadcastSQLWrite
-		// uses for an opaque, not-attributable-to-one-table SQL
-		// write. Email: sess.CreatedBySubject - Mode B is OWNER-ONLY
-		// (always an owner token, CreatedBy is always the 0 sentinel), so
-		// without this every restore would be audited as user_id=0,
-		// user_email='' - see the matching comment in import_run.go's
-		// runImport.
-		LogAudit(app, "import", "", "",
-			&Session{UserID: sess.CreatedBy, Email: sess.CreatedBySubject},
-			nil,
-			map[string]any{"statements": applied, "bytes": sess.BytesTotal, "sha256": sess.SHA256, "format": "sql"},
-		)
+		// "refresh" rather than a row action, as broadcastSQLWrite does for a
+		// write that belongs to no single table.
 		BroadcastUnscoped(app, "", "refresh")
 		log.Printf("IMPORT %s: SQL restore applied %d statements", sess.ID, applied)
 	}()
@@ -421,7 +405,9 @@ func runSQLRestoreInner(app *App, sess *importSession) (int64, error) {
 		return 0, fmt.Errorf("checksum mismatch: staged data hashes to %s but the session declared %s", got, sess.SHA256)
 	}
 
-	if err := completeImport(tx, sess.ID, applied); err != nil {
+	// The most powerful write path of the feature, so it is recorded like a
+	// table import. The table name is empty: a script can touch many.
+	if err := completeImport(app, tx, sess, applied, map[string]any{"statements": applied, "bytes": sess.BytesTotal, "sha256": sess.SHA256, "format": "sql"}); err != nil {
 		return 0, fmt.Errorf("complete import: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

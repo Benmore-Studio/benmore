@@ -16,6 +16,7 @@ package main
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -45,17 +47,19 @@ var importCreateLimiter = NewRateLimiter(10, time.Minute)
 // Resolution goes through GetTableNames, which already filters _benmore_%
 // and sqlite_% (db.go) - so framework tables are unreachable
 // structurally, with no deny-list to maintain or forget.
-func importTableAllowed(app *App, table string) bool {
+func importTableAllowed(app *App, table string) (bool, error) {
 	names, err := GetTableNames(app.DB)
-	if err != nil {
-		return false
+	return slices.Contains(names, table), err
+}
+
+// refuseImport answers a create the request itself earned a refusal for (400
+// with the reason), or a database fault met while deciding (a server error).
+func refuseImport(w http.ResponseWriter, r *http.Request, app *App, err error) {
+	if databaseFault(err) {
+		serverError(w, r, app, "_import create", err, "Server error")
+		return
 	}
-	for _, n := range names {
-		if n == table {
-			return true
-		}
-	}
-	return false
+	httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 }
 
 // importCallerAuthorized enforces the table-independent half of the Mode A
@@ -254,11 +258,18 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 	// Mode B has no single target table - the script names its own - so
 	// the table gates below only apply to Mode A. importTableAllowed keeps
 	// _benmore_* structurally unreachable regardless of who is asking.
-	if req.Format != "sql" && !importTableAllowed(app, req.Table) {
-		httpJSON(w, http.StatusNotFound, map[string]any{
-			"error": fmt.Sprintf("table %q is not an importable table", req.Table),
-		})
-		return
+	if req.Format != "sql" {
+		allowed, err := importTableAllowed(app, req.Table)
+		if err != nil {
+			serverError(w, r, app, "_import create", err, "Server error")
+			return
+		}
+		if !allowed {
+			httpJSON(w, http.StatusNotFound, map[string]any{
+				"error": fmt.Sprintf("table %q is not an importable table", req.Table),
+			})
+			return
+		}
 	}
 	// An owner token already proved full ownership authority - the same
 	// authority sql(write:true) grants over every table - so the
@@ -289,13 +300,13 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 		var err error
 		ownerID, ownerEmail, err = resolveImportOwner(app.DB, req.Owner)
 		if err != nil {
-			httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			refuseImport(w, r, app, err)
 			return
 		}
 	}
 	if req.Format != "sql" {
 		if err := checkImportOwnerPlan(app.DB, req.Table, session.UserID, ownerID); err != nil {
-			httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			refuseImport(w, r, app, err)
 			return
 		}
 	}
@@ -332,6 +343,10 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 		ORDER BY created_at DESC LIMIT 1`,
 		table, req.Format, gz, req.SHA256, req.Bytes, req.NullAs, req.UncompressedBytes,
 		session.UserID, session.Email, ownerID).Scan(&resumeID)
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		serverError(w, r, app, "_import create", lookupErr, "Server error")
+		return
+	}
 	if lookupErr == nil && resumeID != "" {
 		httpJSON(w, http.StatusOK, map[string]any{
 			"import_id":  resumeID,
@@ -368,7 +383,7 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 		// Fail before the upload if the table has nothing importable.
 		// Mode B has no single target table to check.
 		if _, err := importableColumns(app.DB, req.Table, app); err != nil {
-			httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			refuseImport(w, r, app, err)
 			return
 		}
 		// Fail before the upload if the CALLER'S declared column list
@@ -385,7 +400,7 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 				if respondOwnedField(w, err) {
 					return
 				}
-				httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+				refuseImport(w, r, app, err)
 				return
 			}
 		}
@@ -423,9 +438,8 @@ func importSessionFor(w http.ResponseWriter, r *http.Request, app *App) (*import
 	if !ok {
 		return nil, false
 	}
-	sess, err := loadImportSession(app.DB, r.PathValue("id"))
-	if err != nil {
-		httpJSON(w, http.StatusNotFound, map[string]any{"error": "unknown import"})
+	sess, ok := reloadImportSession(w, r, app, r.PathValue("id"))
+	if !ok {
 		return nil, false
 	}
 	// Mode B has no single target table to authorize against - the owner
@@ -439,7 +453,7 @@ func importSessionFor(w http.ResponseWriter, r *http.Request, app *App) (*import
 			})
 			return nil, false
 		}
-		return lapsedImportChecked(w, app, sess)
+		return lapsedImportChecked(w, r, app, sess)
 	}
 	// An owner token already proved full ownership authority, so the
 	// per-table write-scope/access: check is redundant for it - same as
@@ -447,25 +461,31 @@ func importSessionFor(w http.ResponseWriter, r *http.Request, app *App) (*import
 	if _, viaOwnerToken := importOwnerToken(app, r); !viaOwnerToken && !importTableAuthorized(w, r, app, session, sess.TableName) {
 		return nil, false
 	}
-	return lapsedImportChecked(w, app, sess)
+	return lapsedImportChecked(w, r, app, sess)
 }
 
 // lapsedImportChecked fails a running row whose load's process died once its
 // lease lapses (failLapsedImport), after the caller passed the import's
 // gates, so no caller waits on it forever (cluster mode) or until a restart.
-func lapsedImportChecked(w http.ResponseWriter, app *App, sess *importSession) (*importSession, bool) {
+func lapsedImportChecked(w http.ResponseWriter, r *http.Request, app *App, sess *importSession) (*importSession, bool) {
 	if sess.State == importStateRunning && failLapsedImport(app, sess.ID) {
-		return reloadImportSession(w, app, sess.ID)
+		return reloadImportSession(w, r, app, sess.ID)
 	}
 	return sess, true
 }
 
-// reloadImportSession re-reads an import once its per-import lock is held:
-// the state importSessionFor read may have changed while it waited.
-func reloadImportSession(w http.ResponseWriter, app *App, id string) (*importSession, bool) {
+// reloadImportSession reads an import, first to authorize the caller and
+// again once its per-import lock is held: the state may have changed while it
+// waited. Only an import that is not there is a 404. A client told that after
+// a storage failure would abandon an upload that is still staged.
+func reloadImportSession(w http.ResponseWriter, r *http.Request, app *App, id string) (*importSession, bool) {
 	sess, err := loadImportSession(app.DB, id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "unknown import"})
+		return nil, false
+	}
+	if err != nil {
+		serverError(w, r, app, "_import load", err, "Server error")
 		return nil, false
 	}
 	return sess, true
@@ -482,7 +502,7 @@ func handleImportChunk(w http.ResponseWriter, r *http.Request, app *App) {
 	lock := importLockFor(app, sess.ID)
 	lock.RLock()
 	defer lock.RUnlock()
-	if sess, ok = reloadImportSession(w, app, sess.ID); !ok {
+	if sess, ok = reloadImportSession(w, r, app, sess.ID); !ok {
 		return
 	}
 	if sess.State != importStateStaging {
@@ -520,6 +540,11 @@ func handleImportChunk(w http.ResponseWriter, r *http.Request, app *App) {
 	// The lock covers commits in this process; this re-check still catches a
 	// cluster sibling that committed or cancelled during the write.
 	current, err := loadImportSession(app.DB, sess.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// The part stays: sending it again replaces it.
+		serverError(w, r, app, "_import chunk", err, "Server error")
+		return
+	}
 	if err != nil || current.State != importStateStaging {
 		part := filepath.Join(importStagingDir(app, sess.ID), fmt.Sprintf("part-%d", n))
 		if rmErr := os.Remove(part); rmErr != nil && !os.IsNotExist(rmErr) {
@@ -536,7 +561,12 @@ func handleImportChunk(w http.ResponseWriter, r *http.Request, app *App) {
 	// after the write (rather than before) keeps the idempotent-retry case
 	// correct: re-PUTing an existing chunk replaces it rather than adding
 	// to the total.
-	if staged, serr := stagedBytes(app, sess.ID); serr == nil && staged > sess.BytesTotal {
+	staged, err := stagedBytes(app, sess.ID)
+	if err != nil {
+		serverError(w, r, app, "_import chunk", err, "Server error")
+		return
+	}
+	if staged > sess.BytesTotal {
 		os.Remove(filepath.Join(importStagingDir(app, sess.ID), fmt.Sprintf("part-%d", n)))
 		httpJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": fmt.Sprintf("chunk would bring the staged total to %d bytes, past the %d declared for this import", staged, sess.BytesTotal),
@@ -555,7 +585,7 @@ func handleImportCommit(w http.ResponseWriter, r *http.Request, app *App) {
 	lock := importLockFor(app, sess.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	if sess, ok = reloadImportSession(w, app, sess.ID); !ok {
+	if sess, ok = reloadImportSession(w, r, app, sess.ID); !ok {
 		return
 	}
 	if sess.State != importStateStaging {
@@ -618,7 +648,7 @@ func handleImportCommit(w http.ResponseWriter, r *http.Request, app *App) {
 		// owner of this row's staging->running transition, so nothing else
 		// could have moved it since.
 		rollback()
-		httpJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		serverError(w, r, app, "_import commit", err, "Server error")
 		return
 	}
 	if staged != sess.BytesTotal {
@@ -673,7 +703,11 @@ func handleImportStatus(w http.ResponseWriter, r *http.Request, app *App) {
 	if !ok {
 		return
 	}
-	chunks, _ := receivedChunks(app, sess.ID)
+	chunks, err := receivedChunks(app, sess.ID)
+	if err != nil {
+		serverError(w, r, app, "_import status", err, "Server error")
+		return
+	}
 	if chunks == nil {
 		chunks = []int{}
 	}
@@ -719,7 +753,7 @@ func handleImportCancel(w http.ResponseWriter, r *http.Request, app *App) {
 	lock := importLockFor(app, sess.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	if sess, ok = reloadImportSession(w, app, sess.ID); !ok {
+	if sess, ok = reloadImportSession(w, r, app, sess.ID); !ok {
 		return
 	}
 	// Refuse a cancel on ANY terminal state, not just "running". Two

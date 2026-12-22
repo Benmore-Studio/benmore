@@ -133,12 +133,12 @@ func TestAuditAppendOnlyRefusesMigrationAndSeedStatements(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "seeds.sql"), []byte(`CREATE TRIGGER s BEFORE INSERT ON _benmore_read_audit BEGIN SELECT RAISE(IGNORE); END;`), 0o644)
 	// resetAppDataLocked is the one path that runs seeds.sql (app_reset.go).
-	if _, err := resetAppDataLocked(context.Background(), db, dir); err == nil || !strings.Contains(err.Error(), "append-only") {
+	if _, err := resetAppDataLocked(context.Background(), db, dir, func(sqlExecutor, *appResetResult) error { return nil }); err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("seed naming an audit table: %v", err)
 	}
 	// A seed that only reads an audit table names it too.
 	os.WriteFile(filepath.Join(dir, "seeds.sql"), []byte(`INSERT INTO copies (action) SELECT action FROM _benmore_audit_log;`), 0o644)
-	if _, err := resetAppDataLocked(context.Background(), db, dir); err == nil || !strings.Contains(err.Error(), "append-only") {
+	if _, err := resetAppDataLocked(context.Background(), db, dir, func(sqlExecutor, *appResetResult) error { return nil }); err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("seed reading an audit table: %v", err)
 	}
 	// Without the triggers (an app that is not hipaa) nothing changes.

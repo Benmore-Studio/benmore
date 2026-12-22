@@ -21,6 +21,7 @@ func TestFrameworkMutationEndpointsRequireCSRF(t *testing.T) {
 	EnsureUsersTable(app.DB)
 	EnsureSessionsTable(app.DB)
 	EnsureJobsTable(app.DB)
+	EnsureAuditLogTable(app.DB)
 	mustExec(t, app.DB, `INSERT INTO _benmore_users (id, username, email, role) VALUES (1, 'admin', 'admin@test.com', 'admin')`)
 	sid := CreateSession(app.DB, 1, "admin@test.com", "", time.Hour)
 

@@ -189,7 +189,9 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 	}
 	var userID int64
 	var newEmail, expires string
-	if err := app.DB.QueryRow("SELECT user_id, new_email, expires_at FROM _benmore_email_changes WHERE token_hash = ?", hashResetToken(token)).Scan(&userID, &newEmail, &expires); err != nil {
+	if err := app.DB.QueryRow("SELECT user_id, new_email, expires_at FROM _benmore_email_changes WHERE token_hash = ?", hashResetToken(token)).Scan(&userID, &newEmail, &expires); databaseFault(err) {
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
+	} else if err != nil {
 		return 0, "", "", errors.New("this link is invalid or was already used")
 	}
 	// A link that can never apply is spent now; one that can is spent only
@@ -229,7 +231,7 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 	// group, grants and invites are re-resolved for the new identity.
 	tx, err := app.DB.Begin()
 	if err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
 	defer tx.Rollback()
 	// Re-check uniqueness inside the write transaction before spending the
@@ -241,35 +243,38 @@ func confirmEmailChange(app *App, token string) (int64, string, string, error) {
 	// Single use: the link is spent with the change, by exactly one caller.
 	spent, err := tx.Exec("DELETE FROM _benmore_email_changes WHERE token_hash = ?", hashResetToken(token))
 	if err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
-	if n, err := spent.RowsAffected(); err != nil || n != 1 {
+	if n, err := spent.RowsAffected(); err != nil {
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
+	} else if n != 1 {
 		return 0, "", "", errors.New("this link is invalid or was already used")
 	}
 	if err := revokePasswordCredentials(tx, userID); err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
 	// Recorded under the address the account held when it confirmed, with
 	// both addresses as values; the address read before the transaction is
 	// only what the caller mails.
 	actor, err := accountAuditSelf(tx, userID)
 	if err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
 	res, err := tx.Exec("UPDATE _benmore_users SET email = ?"+setVerified+" WHERE id = ? AND "+accountActiveSQL(""), newEmail, userID)
 	if err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	if n, err := res.RowsAffected(); err != nil {
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
+	} else if n != 1 {
 		return 0, "", "", errors.New("this account is deactivated")
 	}
 	if err := auditAccountEvent(tx, app, accountAuditEmailChanged, strconv.FormatInt(userID, 10), actor,
 		map[string]any{"email": actor.Email}, map[string]any{"email": newEmail}); err != nil {
-		log.Printf("auth: email change of account %d not applied: %v", userID, err)
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, "", "", errors.New("could not update the email")
+		return 0, "", "", &emailChangeFailure{"could not update the email", err}
 	}
 	if setVerified != "" {
 		// The change is committed; a failed invite write is logged, and a
@@ -350,6 +355,20 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 		_, oldEmail, newEmail, err := confirmEmailChange(app, token)
+		var failure *emailChangeFailure
+		if errors.As(err, &failure) {
+			// The link was not spent, so the same form can be sent again.
+			if respondDatabaseBusyText(w, r, "email change", failure.cause) {
+				return
+			}
+			if wantsJSON(r) {
+				serverErrorJSONBody(w, r, app, http.StatusInternalServerError, "email change", failure.cause, map[string]any{"ok": false, "error": failure.msg})
+				return
+			}
+			w.Header().Set(requestIDHeader, noteServerError(r, "email change", failure.cause))
+			renderEmailChangeConfirm(w, r, app, token, pendingEmail, "We could not update your email. Try again.", http.StatusInternalServerError, askPassword)
+			return
+		}
 		if err != nil {
 			authRedirect(w, r, loginPath(), err.Error())
 			return

@@ -279,6 +279,9 @@ func TestAccountPurgeClearsAStaleApproverIDWithTheAddress(t *testing.T) {
 		(4, 'wire', '4', 1, 'alice@example.com', 2, 'eve@elsewhere.example', 'another address'),
 		(5, 'wire', '5', 1, 'alice@example.com', 3, 'treasurer@corp.example', 'bound to the erased id, addressed elsewhere')`)
 
+	mustExec(t, app.DB, `INSERT INTO _benmore_approvals (id, table_name, row_id, requested_by, status, decided_by, decided_email) VALUES
+		(6, 'wire', '6', 1, 'approved', 3, 'cfo@corp.example'), (7, 'wire', '7', 1, 'approved', 2, 'eve@elsewhere.example')`)
+
 	flow := &Flow{
 		Name:        "account-delete",
 		Trigger:     FlowTrigger{Type: "http", Method: http.MethodPost, Path: "/api/account-delete"},
@@ -309,6 +312,11 @@ func TestAccountPurgeClearsAStaleApproverIDWithTheAddress(t *testing.T) {
 		if got := approvalRowText(t, app, id); got != want {
 			t.Errorf("approval %d after the purge:\n got %s\nwant %s", id, got, want)
 		}
+	}
+
+	// A decision outlives the account that made it, without its address.
+	if got := gateScalar(t, app, "SELECT group_concat(status || ' ' || decided_by || ' ' || decided_email, ';') FROM _benmore_approvals WHERE id > 5"); got != "approved 3 ;approved 2 eve@elsewhere.example" {
+		t.Errorf("decisions after the purge: %q", got)
 	}
 
 	// What the stale id would have bought: the request addressed to the

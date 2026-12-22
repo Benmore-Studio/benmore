@@ -104,9 +104,11 @@ func TestAppMCPRevokeSessionsEndsRemovedMembersCredentialsAfterCommit(t *testing
 	if !h.victimIntact(v) {
 		t.Fatal("fixture victim is not signed in")
 	}
+	EnsureDevicesTable(h.app.DB)
+	mustExecArgs(t, h.app.DB, "INSERT INTO _benmore_devices (user_id,token,platform) VALUES (?,'removed','ios'),(?,'actor','ios')", v.id, h.actorID)
 	id := h.prepare()
 	_, body, _ := h.review(h.cookie, id)
-	if !strings.Contains(body, "End every sign-in, API token and connector grant") {
+	if !strings.Contains(body, "End every sign-in, API token, connector grant and registered phone") {
 		t.Fatalf("review page does not disclose the revocation: %s", body)
 	}
 	h.approveOK(id)
@@ -121,6 +123,9 @@ func TestAppMCPRevokeSessionsEndsRemovedMembersCredentialsAfterCommit(t *testing
 		h.count("SELECT count(*) FROM _benmore_mcp_grants WHERE user_id=? AND revoked=0", v.id) != 0 ||
 		h.count("SELECT count(*) FROM members WHERE user_id=?", v.id) != 0 {
 		t.Fatal("removed member kept a credential or the membership")
+	}
+	if got := gateScalar(t, h.app, "SELECT group_concat(token) FROM _benmore_devices"); got != "actor" {
+		t.Fatalf("phones left: %s", got)
 	}
 	if !h.sessionLive(h.cookie) || h.count("SELECT count(*) FROM _benmore_mcp_grants WHERE user_id=? AND revoked=0", h.actorID) != 1 {
 		t.Fatal("the actor's own credentials must be untouched")

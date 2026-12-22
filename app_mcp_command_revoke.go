@@ -268,7 +268,7 @@ func authorizeCommandRevoke(action int, arg1, arg2, database string) int {
 			return sqlite3.SQLITE_OK
 		}
 	case sqlite3.SQLITE_DELETE:
-		if db == "main" && (table == "_benmore_sessions" || table == "_benmore_signin_challenges" || table == "_benmore_api_tokens" || table == "_benmore_oauth_codes" || table == "_benmore_mcp_authorizations") {
+		if db == "main" && (table == "_benmore_sessions" || table == "_benmore_signin_challenges" || table == "_benmore_api_tokens" || table == "_benmore_oauth_codes" || table == "_benmore_devices" || table == "_benmore_mcp_authorizations") {
 			return sqlite3.SQLITE_OK
 		}
 	case sqlite3.SQLITE_UPDATE:

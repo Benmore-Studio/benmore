@@ -27,6 +27,7 @@ func TestJobRetryRefusesConnectorEffectJobs(t *testing.T) {
 	EnsureUsersTable(db)
 	EnsureSessionsTable(db)
 	EnsureJobsTable(db)
+	EnsureAuditLogTable(db)
 	mustExec(t, db, `INSERT INTO _benmore_users (id, username, email, role) VALUES (1, 'admin', 'admin@test.com', 'admin')`)
 	sid := CreateSession(db, 1, "admin@test.com", "", time.Hour)
 	mustExec(t, db, `INSERT INTO _benmore_jobs (id, job_type, flow_name, status, error, payload) VALUES

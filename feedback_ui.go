@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -213,32 +214,31 @@ type demoAttemptTracker struct {
 
 var demoTracker = &demoAttemptTracker{attempts: make(map[string][]time.Time)}
 
-func (t *demoAttemptTracker) isLocked(ip string) bool {
+// demoMaxAttempts wrong passwords within demoAttemptWindow lock an address.
+const (
+	demoMaxAttempts   = 3
+	demoAttemptWindow = 15 * time.Minute
+)
+
+// try records one guess from ip and returns whether it opens the gate and how
+// many guesses are left. The check and the record are one step, so guesses
+// sent at once share the same limit; a locked address is refused even with
+// the right password.
+func (t *demoAttemptTracker) try(ip string, right bool) (opened bool, left int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	attempts := t.attempts[ip]
-	// Clean old attempts (older than 15 min)
-	cutoff := time.Now().Add(-15 * time.Minute)
-	var recent []time.Time
-	for _, a := range attempts {
-		if a.After(cutoff) {
-			recent = append(recent, a)
-		}
+	cutoff := time.Now().Add(-demoAttemptWindow)
+	recent := slices.DeleteFunc(t.attempts[ip], func(at time.Time) bool { return !at.After(cutoff) })
+	switch {
+	case len(recent) >= demoMaxAttempts:
+	case right:
+		delete(t.attempts, ip)
+		return true, demoMaxAttempts
+	default:
+		recent = append(recent, time.Now())
 	}
 	t.attempts[ip] = recent
-	return len(recent) >= 3
-}
-
-func (t *demoAttemptTracker) recordFail(ip string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.attempts[ip] = append(t.attempts[ip], time.Now())
-}
-
-func (t *demoAttemptTracker) clearAttempts(ip string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.attempts, ip)
+	return false, demoMaxAttempts - len(recent)
 }
 
 // demoSessionToken generates a deterministic token from the password so all
@@ -351,28 +351,17 @@ func RegisterDemoLoginRoute(mux appRouteRegistrar, app *App, password string) {
 		// from anyone lock every visitor out.
 		ip := clientIP(r)
 
-		if demoTracker.isLocked(ip) {
-			serveDemoGate(w, r, "Too many attempts. Please try again in 15 minutes.")
-			return
-		}
-
-		pw := r.FormValue("password")
 		// Constant-time comparison to prevent timing attacks
-		if !hmac.Equal([]byte(pw), []byte(password)) {
-			demoTracker.recordFail(ip)
-			remaining := 3 - len(demoTracker.attempts[ip])
-			if remaining < 0 {
-				remaining = 0
-			}
+		opened, left := demoTracker.try(ip, hmac.Equal([]byte(r.FormValue("password")), []byte(password)))
+		if !opened {
 			msg := "Incorrect password."
-			if remaining == 0 {
+			if left == 0 {
 				msg = "Too many attempts. Please try again in 15 minutes."
 			}
 			serveDemoGate(w, r, msg)
 			return
 		}
 
-		demoTracker.clearAttempts(ip)
 		// protoOf for proxy-correct Secure flag.
 		http.SetCookie(w, &http.Cookie{
 			Name:     "demo_session",
@@ -565,7 +554,10 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF"})
 			return
 		}
-		reset, err := resetAppDataLocked(r.Context(), app.DB, app.Dir)
+		reset, err := resetAppDataLocked(r.Context(), app.DB, app.Dir, func(tx sqlExecutor, reset *appResetResult) error {
+			values, _ := json.Marshal(map[string]any{"surface": "testing_reset", "tables_cleared": reset.Deletions, "seeds_run": reset.SeedsRun})
+			return insertAuditRowChecked(tx, "data_reset_seed", "", "", session, "", string(values))
+		})
 		var seedsErr *appResetSeedsError
 		if errors.As(err, &seedsErr) {
 			// The caller is the app's admin and seeds.sql the app's own
@@ -578,8 +570,7 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			serverError(w, r, app, "testing reset", err, "the reset could not run")
 			return
 		}
-		values, _ := json.Marshal(map[string]any{"surface": "testing_reset", "tables_cleared": reset.Deletions, "seeds_run": reset.SeedsRun})
-		insertAuditRow(app.DB, "data_reset_seed", "", "", session, "", string(values))
+		announceAppReset(app, reset)
 		answer := map[string]any{"status": "reset", "seeds": true, "tables_cleared": len(reset.Deletions), "seeds_run": reset.SeedsRun}
 		if reset.SeedsRun == 0 {
 			answer["status"], answer["seeds"] = "cleared", false

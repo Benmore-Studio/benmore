@@ -301,8 +301,10 @@ func changeSignedInPasswordWith(app *App, session *Session, proofHash, newHash s
 	if err != nil {
 		return "", err
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return "", fmt.Errorf("login expired or credentials changed; sign in again")
+	if n, err := result.RowsAffected(); err != nil {
+		return "", err
+	} else if n != 1 {
+		return "", errSignInCredentialsChanged
 	}
 	if err := revokePasswordCredentialsExcept(tx, session.UserID, session.ID); err != nil {
 		return "", err
@@ -341,11 +343,14 @@ func revokePasswordCredentialsExcept(tx *sql.Tx, userID int64, keepSessionID str
 
 // revokeUserAccessExcept ends every way the account can act in this app: its
 // sessions (but keepSessionID), the support sessions it started as an admin,
-// API tokens, OAuth codes and MCP connector grants. An approved command that
+// API tokens, OAuth codes, MCP connector grants, and the phones registered from
+// any of them, which would go on receiving its notifications. A phone's row
+// does not name its session, so the kept session's phone goes too; the app
+// registers it again. An approved command that
 // removes a member uses it as is (app_mcp_command_revoke.go); a password
 // change adds the recovery cleanup.
 func revokeUserAccessExcept(tx *sql.Tx, userID int64, keepSessionID string) error {
-	for _, table := range []string{"_benmore_sessions", "_benmore_signin_challenges", "_benmore_api_tokens", "_benmore_oauth_codes"} {
+	for _, table := range []string{"_benmore_sessions", "_benmore_signin_challenges", "_benmore_api_tokens", "_benmore_oauth_codes", "_benmore_devices"} {
 		var exists int
 		if err := tx.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); err != nil {
 			return err
@@ -353,15 +358,19 @@ func revokeUserAccessExcept(tx *sql.Tx, userID int64, keepSessionID string) erro
 		if exists == 0 {
 			continue
 		}
-		query, args := "DELETE FROM "+table+" WHERE user_id=?", []any{userID}
+		where, args := "user_id=?", []any{userID}
 		if table == "_benmore_sessions" && keepSessionID != "" {
-			query += " AND id<>?"
+			where += " AND id<>?"
 			args = append(args, keepSessionID)
 		}
-		if _, err := tx.Exec(query, args...); err != nil {
-			return err
-		}
-		if table == "_benmore_sessions" {
+		if table != "_benmore_sessions" {
+			if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+where, args...); err != nil {
+				return err
+			}
+		} else {
+			if _, err := endSessions(tx, sessionEndedCredentials, where, args...); err != nil {
+				return err
+			}
 			if err := endSupportSessionsStartedBy(tx, userID, keepSessionID); err != nil {
 				return err
 			}
@@ -379,13 +388,13 @@ func revokeUserAccessExcept(tx *sql.Tx, userID int64, keepSessionID string) erro
 // keepSessionID stays with that session; one that names no starting session
 // (an API-token start, a row from before the column) always goes.
 func endSupportSessionsStartedBy(tx *sql.Tx, adminID int64, keepSessionID string) error {
-	query, args := "DELETE FROM _benmore_sessions WHERE is_impersonation = 1 AND impersonator_user_id = ?", []any{adminID}
+	where, args := "is_impersonation = 1 AND impersonator_user_id = ?", []any{adminID}
 	if keepSessionID != "" {
-		query += " AND COALESCE(started_by_session_id, '') <> ?"
+		where += " AND COALESCE(started_by_session_id, '') <> ?"
 		args = append(args, keepSessionID)
 	}
 	// A session table from before these columns holds no support session.
-	if _, err := tx.Exec(query, args...); err != nil && !strings.Contains(err.Error(), "no such column") {
+	if _, err := endSessions(tx, sessionEndedCredentials, where, args...); err != nil && !strings.Contains(err.Error(), "no such column") {
 		return err
 	}
 	return nil

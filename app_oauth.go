@@ -28,6 +28,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -431,7 +432,11 @@ func appOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Request, app *App)
 		http.Redirect(w, r, ru.String(), http.StatusFound)
 		return
 	}
-	code, err := issueAppOAuthCode(app.DB, session.UserID, p)
+	code, err := approveAppOAuthCode(app, session, p)
+	if errors.Is(err, errSignInCredentialsChanged) {
+		http.Error(w, "you were signed out - start the connection again from your tool", http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		serverError(w, r, app, "oauth authorize", err, "failed to issue code")
 		return
@@ -439,6 +444,27 @@ func appOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Request, app *App)
 	rq.Set("code", code)
 	ru.RawQuery = rq.Encode()
 	http.Redirect(w, r, ru.String(), http.StatusFound)
+}
+
+// approveAppOAuthCode stores the approved code while the approving sign-in is
+// still live, in one transaction: a code written after a password reset would
+// become an API token the reset never saw.
+func approveAppOAuthCode(app *App, session *Session, p oauthAuthorizeParams) (string, error) {
+	tx, err := signInWriteTx(app.DB)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if live, err := credentialLive(tx, session); err != nil {
+		return "", err
+	} else if !live {
+		return "", errSignInCredentialsChanged
+	}
+	code, err := issueAppOAuthCode(tx, session.UserID, p)
+	if err != nil {
+		return "", err
+	}
+	return code, tx.Commit()
 }
 
 func issueAppOAuthCode(db apiTokenExecer, userID int64, p oauthAuthorizeParams) (string, error) {

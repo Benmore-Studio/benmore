@@ -551,8 +551,7 @@ func registerWebPushRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if err := storeWebPushSubscription(r.Context(), app.DB, session, body.Endpoint, body.Keys.P256dh, body.Keys.Auth, requestOrigin(r)); err != nil {
-			log.Printf("web push: subscribe user=%d: %v", session.UserID, err)
-			httpJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not store the subscription"})
+			serverErrorJSON(w, r, app, "web push subscribe", err, "could not store the subscription")
 			return
 		}
 		httpJSON(w, http.StatusOK, map[string]any{"status": "subscribed"})
@@ -571,7 +570,7 @@ func registerWebPushRoutes(mux appRouteRegistrar, app *App) {
 		res, err := app.DB.ExecContext(r.Context(),
 			"DELETE FROM _benmore_push_subscriptions WHERE endpoint = ? AND user_id = ?", body.Endpoint, session.UserID)
 		if err != nil {
-			httpJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not remove the subscription"})
+			serverErrorJSON(w, r, app, "web push unsubscribe", err, "could not remove the subscription")
 			return
 		}
 		n, _ := res.RowsAffected()

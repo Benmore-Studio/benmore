@@ -71,6 +71,13 @@ func isDatabaseBusyError(err error) bool {
 	return errors.As(err, &se) && (se.Code == sqlite3.ErrBusy || se.Code == sqlite3.ErrLocked)
 }
 
+// databaseFault reports an error of the database itself, as opposed to a
+// refusal the caller's input or state earned.
+func databaseFault(err error) bool {
+	var se sqlite3.Error
+	return errors.As(err, &se)
+}
+
 // respondDatabaseBusy answers a busy error (503, Retry-After, database_busy)
 // and reports whether it did. where names the table or route, as for
 // noteServerError.

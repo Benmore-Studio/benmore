@@ -279,7 +279,7 @@ func TestAdminAccountEventRowsKeepTheirShape(t *testing.T) {
 		r.new != `{"expires_at":null,"granted_by":`+admin+`,"group_id":null,"role":"editor","user_id":`+member+`}` {
 		t.Fatalf("role_granted values = %s / %s", r.old, r.new)
 	}
-	if r := f.one("role_expiry_updated", "_benmore_user_roles", member); r.new != `{"expires_at":"2999-01-01 00:00:00","role":"editor","user_id":`+member+`}` {
+	if r := f.one("role_expiry_updated", "_benmore_user_roles", member); r.new != `{"expires_at":"2999-01-01 00:00:00","group_id":null,"role":"editor","user_id":`+member+`}` {
 		t.Fatalf("role_expiry_updated values = %s", r.new)
 	}
 	if r := f.one("role_revoked", "_benmore_user_roles", member); r.old != `{"group_id":"","role":"editor","user_id":`+member+`}` ||

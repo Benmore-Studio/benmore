@@ -181,3 +181,33 @@ func TestBillingTablesUpgradeIdempotently(t *testing.T) {
 		}
 	}
 }
+
+// Stripe stamps events to the second, so a checkout's events share one. The
+// result is the same whichever arrives first.
+func TestBillingEventsOfOneSecondEndTheSameInEitherOrder(t *testing.T) {
+	t.Parallel()
+	at := time.Now().Unix() - 600
+	invoice := func(id, typ, status string) string {
+		return fmt.Sprintf(`{"id":%q,"type":%q,"created":%d,"data":{"object":{"id":"in_order","customer":"cus_order","subscription":"sub_order","status":%q,"amount_paid":500,"currency":"usd"}}}`, id, typ, at, status)
+	}
+	for name, tc := range map[string]struct{ first, last, read, want string }{
+		"a subscription created, then active": {
+			subscriptionEvent("evt_1", "customer.subscription.created", at, "incomplete"),
+			subscriptionEvent("evt_2", "customer.subscription.updated", at, "active"),
+			"SELECT status FROM _benmore_subscriptions", "active"},
+		"an invoice finalized, then paid": {
+			invoice("evt_1", "invoice.finalized", "open"), invoice("evt_2", "invoice.payment_succeeded", "paid"),
+			"SELECT status||(paid_at IS NOT NULL) FROM _benmore_invoices", "paid1"},
+	} {
+		for order, events := range map[string][]string{"in order": {tc.first, tc.last}, "reversed": {tc.last, tc.first}} {
+			app, _, send := newBillingEventTestApp(t)
+			for _, event := range events {
+				send(event)
+			}
+			var got string
+			if err := app.DB.QueryRow(tc.read).Scan(&got); err != nil || got != tc.want {
+				t.Errorf("%s, %s: %q %v, want %q", name, order, got, err, tc.want)
+			}
+		}
+	}
+}

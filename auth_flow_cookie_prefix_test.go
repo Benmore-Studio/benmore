@@ -101,7 +101,7 @@ func TestFlowCookiesAreHostPrefixedAndTossedOnesIgnored(t *testing.T) {
 	}
 	mfaReq = https(httptest.NewRequest(http.MethodPost, "/api/_auth/mfa/setup", nil))
 	mfaReq.AddCookie(&http.Cookie{Name: "__Host-_benmore_mfa_setup", Value: mintMFASetupToken(app, 7, "a@example.com")})
-	if uid, _, fromSetup, err := mfaCallerIdentity(app, mfaReq); err != nil || uid != 7 || !fromSetup {
+	if uid, _, session, err := mfaCallerIdentity(app, mfaReq); err != nil || uid != 7 || session != nil {
 		t.Fatalf("control: prefixed setup cookie: %d %v", uid, err)
 	}
 }

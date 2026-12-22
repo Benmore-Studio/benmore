@@ -292,16 +292,8 @@ func registerErrorCaptureRoute(mux appRouteRegistrar, app *App) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		// A same-site page (an app on a sibling subdomain) can make a signed-in
-		// visitor's browser post here with the session cookie; the report
-		// would then be filed and exported under that visitor. bm.js posts
-		// from the page's own origin, so the origin gate refuses only
-		// forgeries.
-		if _, err := requestSessionCookie(r); err == nil {
-			if _, ok := csrfOriginReason(r); !ok {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
+		if refuseForeignBeacon(w, r) {
+			return
 		}
 		var body clientErrorBody
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -354,6 +346,22 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		reportError(app, errorEvent{clientBody: &exportBody})
 		w.WriteHeader(204)
 	})
+}
+
+// refuseForeignBeacon answers a page report (a visit, a script error) that
+// another site sent with a visitor's session cookie, and reports whether it
+// did. A same-site page (an app on a sibling subdomain) can make a signed-in
+// visitor's browser do that, and the report would be filed under the visitor.
+// The app's own pages post from its own origin, so only forgeries are refused.
+func refuseForeignBeacon(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := requestSessionCookie(r); err != nil {
+		return false
+	}
+	if _, ok := csrfOriginReason(r); ok {
+		return false
+	}
+	w.WriteHeader(http.StatusForbidden)
+	return true
 }
 
 // clientErrorLocation reduces a reported page or script URL to origin and

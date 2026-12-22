@@ -2221,7 +2221,7 @@ export async function Approval(target, opts) {
         (amApprover || (me && !mine && me.role === 'admin') ? `<div class="flex gap-2 mt-2"><button data-decide="approved" class="px-3 py-1.5 rounded-md bg-green-600 text-white text-sm">Approve</button><button data-decide="rejected" class="px-3 py-1.5 rounded-md border border-red-300 text-red-600 text-sm">Reject</button></div>` : '');
     } else {
       const last = rows[0];
-      inner = (last ? `<div class="text-sm mb-3">Last decision: ${Badge(last.status, { variant: last.status === 'approved' ? 'success' : 'error' })} ${esc(last.note || '')}</div>` : '') +
+      inner = (last ? `<div class="text-sm mb-3">Last decision: ${Badge(last.status, { variant: last.status === 'approved' ? 'success' : 'error' })}${last.decided_email ? ' by ' + esc(last.decided_email) : ''} ${esc(last.note || '')}</div>` : '') +
         `<form data-bm-form class="space-y-2">${skin.error('')}${skinField('approver_email', 'Approver email', { type: 'email', required: true })}${skinField('title', 'What needs approval?', {})}${skin.button({ label: 'Request approval' })}</form>`;
     }
     el.innerHTML = `<div data-bm-approval>${inner}</div>`;

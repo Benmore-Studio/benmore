@@ -75,6 +75,9 @@ func TestPurgeCurrentUserScrubsAccountEmailFromAuditRowsOthersWrote(t *testing.T
 	if err := app.DB.QueryRow(`SELECT COUNT(*) FROM _benmore_audit_log`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
+	// The erased admin is inside a support session, which ends with them.
+	support := CreateSession(app.DB, vid, victim, "", time.Hour)
+	mustExecArgs(t, app.DB, `UPDATE _benmore_sessions SET is_impersonation=1, impersonator_user_id=?, impersonator_email=? WHERE id=?`, uid, owner, sessionStorageKey(support))
 	mustExec(t, app.DB, `CREATE TABLE purge_probe(x INTEGER)`)
 	sessionID := CreateSession(app.DB, uid, owner, "", time.Hour)
 	req := httptest.NewRequest(http.MethodPost, "/api/account-delete", strings.NewReader(`{"confirm":"DELETE"}`))
@@ -91,7 +94,8 @@ func TestPurgeCurrentUserScrubsAccountEmailFromAuditRowsOthersWrote(t *testing.T
 	assertCount(t, app, leftover, 0)
 	// Governance rows are kept (plus the purge marker), with their actors
 	// and stable ids.
-	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log`, before+1)
+	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log`, before+2)
+	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log WHERE action='impersonate_end' AND row_id='`+victimRow+`' AND user_id=`+ownerRow+` AND user_email='' AND json_extract(new_values,'$.reason')='account_deleted' AND json_extract(new_values,'$.impersonated_by')='' AND json_extract(new_values,'$.target_user')='`+victim+`'`, 1)
 	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log WHERE action IN ('app_user_created','superuser_password_reset') AND user_id=0 AND user_email='`+operator+`' AND row_id='`+ownerRow+`' AND old_values IS NULL AND new_values IS NULL`, 2)
 	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log WHERE action='impersonate' AND row_id='`+ownerRow+`' AND user_id=`+victimRow+` AND user_email='`+victim+`' AND new_values IS NULL`, 1)
 	assertCount(t, app, `SELECT COUNT(*) FROM _benmore_audit_log WHERE action='import' AND user_email='`+operator+`' AND json_extract(new_values,'$.owner_email')='' AND json_extract(new_values,'$.owner_user_id')=`+ownerRow, 1)

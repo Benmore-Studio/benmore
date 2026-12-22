@@ -183,6 +183,69 @@ func adminConsoleSession(w http.ResponseWriter, r *http.Request, app *App, forbi
 	return session
 }
 
+// refuseEndedCredential answers a caller whose session or API token ended
+// after the request was let in, and reports whether it did. The request body
+// arrives after that check and the write then waits its turn, so a stolen
+// session could outlive the password reset or sign-out meant to end it. A
+// route that stores something lasting for the account, such as a passkey, a
+// second factor or an API token, calls this through the transaction that
+// stores it: the transaction holds the write lock, so nothing can end the
+// credential between the two.
+func refuseEndedCredential(w http.ResponseWriter, r *http.Request, app *App, tx rowQuerier, session *Session) bool {
+	// The platform router owns this app's sessions and roles.
+	if dashboardUsesRouterIdentity(app) {
+		return false
+	}
+	live, err := credentialLive(tx, session)
+	if err != nil {
+		serverErrorJSON(w, r, app, "credential check", err, "could not check your access")
+		return true
+	}
+	if !live {
+		httpError(w, "authentication required", http.StatusUnauthorized)
+	}
+	return !live
+}
+
+// refuseLapsedAdmin is refuseEndedCredential for a route that hands out
+// authority over other accounts: the caller must also still be an active
+// admin, or one demoted meanwhile could make a new admin. The answers are
+// adminConsoleSession's.
+func refuseLapsedAdmin(w http.ResponseWriter, r *http.Request, app *App, tx rowQuerier, session *Session) bool {
+	if dashboardUsesRouterIdentity(app) {
+		return false
+	}
+	if refuseEndedCredential(w, r, app, tx, session) {
+		return true
+	}
+	admin, err := accountIsActiveAdmin(tx, session.UserID)
+	if err != nil {
+		serverErrorJSON(w, r, app, "admin check", err, "could not check your access")
+		return true
+	}
+	if !admin {
+		httpError(w, "admin required", http.StatusForbidden)
+	}
+	return !admin
+}
+
+// credentialLive reports whether the session row or API token behind
+// session is still stored and unexpired.
+func credentialLive(q rowQuerier, session *Session) (live bool, err error) {
+	if session == nil {
+		return false, nil
+	}
+	query := "SELECT EXISTS(SELECT 1 FROM main._benmore_sessions WHERE id = ? AND user_id = ? AND datetime(expires_at) > datetime('now'))"
+	key := session.ID
+	if prefix, ok := strings.CutPrefix(session.ID, "apitoken:"); ok {
+		query = `SELECT EXISTS(SELECT 1 FROM main._benmore_api_tokens WHERE substr(token_hash, 1, 16) = ? AND user_id = ?
+			AND (COALESCE(expires_at, '') = '' OR datetime(expires_at) > datetime('now')))`
+		key = prefix
+	}
+	err = q.QueryRow(query, key, session.UserID).Scan(&live)
+	return live, err
+}
+
 // accountManagementSession reports whether session may manage the account
 // itself: profile edits, sessions, API tokens, MFA, password. A scoped
 // credential (an API token or Bearer session narrowed to, say, notes:read)
@@ -358,25 +421,38 @@ func handleCreateAPIToken(w http.ResponseWriter, r *http.Request, app *App) {
 		t := time.Now().Add(dur).UTC().Format(time.RFC3339)
 		expiresAt = &t
 	}
+	tx, err := app.DB.Begin()
+	if err != nil {
+		serverErrorJSON(w, r, app, "api tokens", err, "failed to create token")
+		return
+	}
+	defer tx.Rollback()
+	if refuseEndedCredential(w, r, app, tx, session) {
+		return
+	}
 	// A token minted from a narrowed session (app scopes, embed) or from a
 	// password-for-Bearer exchange session expires no later than that
 	// session. Those sessions are not a person's interactive sign-in, and a
 	// token without an expiry would turn one bounded credential into a
 	// permanent one. Ordinary sign-in sessions keep the caller's expiry.
-	capped, err := apiTokenExpiryForSession(app.DB, session, expiresAt)
+	capped, err := apiTokenExpiryForSession(tx, session, expiresAt)
 	if err != nil {
 		serverErrorJSON(w, r, app, "api tokens", err, "failed to create token")
 		return
 	}
 	expiresAt = capped
 
-	stored, err := storeAPITokenAudited(app, session, body.Name, tokenHash, body.Scopes, expiresAt)
+	stored, err := storeAPITokenAudited(tx, app, session, body.Name, tokenHash, body.Scopes, expiresAt)
 	if err != nil {
 		serverErrorJSON(w, r, app, "api tokens", err, "failed to create token")
 		return
 	}
 	if !stored {
 		httpJSON(w, http.StatusConflict, withRefusalDocs(map[string]any{"error": "api_token_limit", "message": apiTokenCapMessage, "limit": maxAPITokensPerUser}, "api_token_limit"))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		serverErrorJSON(w, r, app, "api tokens", err, "failed to create token")
 		return
 	}
 
@@ -395,22 +471,14 @@ func handleCreateAPIToken(w http.ResponseWriter, r *http.Request, app *App) {
 }
 
 // storeAPITokenAudited stores a token the account mints for itself, with its
-// audit row, in one transaction. It reports false, with no error and nothing
-// written, when the account is at its token cap.
-func storeAPITokenAudited(app *App, session *Session, name, tokenHash, scopes string, expiresAt *string) (bool, error) {
-	tx, err := app.DB.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
+// audit row, through tx. It reports false, with no error and nothing written,
+// when the account is at its token cap.
+func storeAPITokenAudited(tx *sql.Tx, app *App, session *Session, name, tokenHash, scopes string, expiresAt *string) (bool, error) {
 	stored, err := insertAPITokenWithinCap(tx, session.UserID, name, tokenHash, scopes, expiresAt)
 	if err != nil || !stored {
 		return false, err
 	}
-	if err := auditAPITokenCreated(tx, app, session, tokenHash, name, scopes, expiresAt); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
+	return true, auditAPITokenCreated(tx, app, session, tokenHash, name, scopes, expiresAt)
 }
 
 // auditAPITokenCreated records the token just stored under tokenHash through

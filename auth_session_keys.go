@@ -87,11 +87,7 @@ func revokeSessionByOperatorID(db *sql.DB, id string) (int64, error) {
 	if !isSessionStorageKey(id) {
 		candidates = append(candidates, sessionStorageKey(id))
 	}
-	res, err := db.Exec("DELETE FROM _benmore_sessions WHERE id IN (?"+strings.Repeat(", ?", len(candidates)-1)+")", candidates...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return endSessionsNow(db, sessionEndedRevoked, "id IN (?"+strings.Repeat(", ?", len(candidates)-1)+")", candidates...)
 }
 
 type sessionExecer interface {

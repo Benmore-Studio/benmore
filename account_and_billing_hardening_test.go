@@ -189,9 +189,10 @@ func TestBillingWebhookSignatureWindowOversizeAndDBErrors(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want 500 on DB write failure", rec.Code)
 		}
-		var recorded int
-		app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_billing_events WHERE stripe_event_id = 'evt_db_fail'").Scan(&recorded)
-		if recorded != 0 {
+		if strings.Contains(rec.Body.String(), "simulated db write failure") || !strings.Contains(rec.Body.String(), `"request_id"`) {
+			t.Fatalf("failed write answered %s", rec.Body.String())
+		}
+		if countRows(t, app, "_benmore_billing_events") != 0 {
 			t.Fatal("failed billing event was recorded as processed")
 		}
 	})
