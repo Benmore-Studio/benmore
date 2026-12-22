@@ -58,7 +58,7 @@ func StartAuditRetentionWorker(app *App) {
 	}
 	shipperGated := strings.TrimSpace(os.Getenv("BENMORE_AUDIT_WEBHOOK_URL")) != ""
 	log.Printf("  audit retention: deleting audit rows older than %s (shipped rows only: %v)", formatDuration(ttl), shipperGated)
-	app.startWorker("audit.retention", func(stop <-chan struct{}) {
+	app.startLoop("audit.retention", func(stop <-chan struct{}) {
 		timer := time.NewTimer(time.Minute)
 		defer timer.Stop()
 		for {

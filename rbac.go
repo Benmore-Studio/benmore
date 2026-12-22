@@ -327,7 +327,7 @@ func StartRoleExpirySweeper(app *App) {
 		return
 	}
 	stop := app.workerStopGeneration()
-	safeGo("rbac.roleExpirySweeper", func() {
+	safeLoop("rbac.roleExpirySweeper", stop, func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -346,6 +346,7 @@ func sweepExpiredRoles(app *App) {
 		SELECT user_id, role FROM _benmore_user_roles
 		WHERE expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now')`)
 	if err != nil {
+		log.Printf("rbac: expired grants could not be read: %v", err)
 		return
 	}
 	type expired struct {

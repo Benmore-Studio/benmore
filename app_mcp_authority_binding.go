@@ -9,9 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 )
 
 const (
@@ -670,4 +673,29 @@ func syncAppMCPAuthorityBindingParent(root *appMCPAuthorityBindingRoot, locatorN
 		return err
 	}
 	return validateAppMCPAuthorityBindingDirectory(root)
+}
+
+// rotationFileIdentity names the file behind info by device and inode, or ""
+// where the system reports neither.
+func rotationFileIdentity(info os.FileInfo) string {
+	if info == nil || info.Sys() == nil {
+		return ""
+	}
+	v := reflect.ValueOf(info.Sys())
+	if v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+	if !v.IsValid() || v.Kind() != reflect.Struct {
+		return ""
+	}
+	dev, ino := v.FieldByName("Dev"), v.FieldByName("Ino")
+	if !dev.IsValid() || !ino.IsValid() {
+		return ""
+	}
+	return fmt.Sprintf("%T:%v:%v", info.Sys(), dev, ino)
+}
+
+func validRotationHex(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == 32 && s == strings.ToLower(s) && hex.EncodeToString(b) == s
 }

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -333,31 +332,7 @@ func TestTransactionReferencesDoNotGrantMembership(t *testing.T) {
 	}
 }
 
-func TestSyncFetchCacheAndRedirectPolicy(t *testing.T) {
-	app, _ := auditApp(t)
-	other, _ := auditApp(t)
-	calls := 0
-	client := &http.Client{Transport: auditRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"name":"ok"}`)), Request: r}, nil
-	})}
-	content := `<fetch url="https://93.184.216.34/sync" as="data" cache="1m">{{data.name}}</fetch>`
-	for _, a := range []*App{app, app, other} {
-		ctx := &RenderContext{Data: map[string]any{}}
-		if out := expandFetchTagsWithClient(content, a, ctx, client); out != "ok" {
-			t.Fatalf("sync render: %s", out)
-		}
-	}
-	if calls != 2 {
-		t.Fatalf("cache app isolation/reuse: %d", calls)
-	}
-	for range 2 {
-		ctx := &RenderContext{User: &Session{ID: "session"}, Data: map[string]any{}}
-		expandFetchTagsWithClient(content, app, ctx, client)
-	}
-	if calls != 4 {
-		t.Fatalf("authenticated sync fetch cached: %d", calls)
-	}
+func TestFetchRedirectPolicy(t *testing.T) {
 	original, _ := http.NewRequest("GET", "https://93.184.216.34/start", nil)
 	for _, dest := range []string{"https://1.1.1.1/end", "http://93.184.216.34/end"} {
 		next, _ := http.NewRequest("GET", dest, nil)

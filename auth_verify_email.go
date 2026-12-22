@@ -26,6 +26,8 @@ package main
 // Trade-off: verifying on a second device needs the password once.
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -37,26 +39,29 @@ import (
 // token names. It matches the HASH only: also matching the presented value
 // against the column as it is would make the stored hash itself a working
 // token for anyone who can read the table.
-func verifyEmailToken(app *App, token string) (string, bool) {
+func verifyEmailToken(app *App, token string) (string, error) {
 	if token == "" {
-		return "", false
+		return "", sql.ErrNoRows
 	}
 	var email string
 	err := app.DB.QueryRow(
 		"SELECT email FROM _benmore_password_resets WHERE token = ? AND datetime(expires_at) > datetime('now') AND used = 0 AND type = 'verify'",
 		hashResetToken(token),
 	).Scan(&email)
-	return email, err == nil
+	return email, err
 }
 
-// consumeVerifyEmailToken spends the token exactly once.
-func consumeVerifyEmailToken(app *App, token string) bool {
+// consumeVerifyEmailToken spends the token exactly once: sql.ErrNoRows when
+// it was already spent or has expired.
+func consumeVerifyEmailToken(app *App, token string) error {
 	result, err := app.DB.Exec("UPDATE _benmore_password_resets SET used = 1 WHERE token = ? AND used = 0 AND type = 'verify' AND datetime(expires_at) > datetime('now')", hashResetToken(token))
 	if err != nil {
-		return false
+		return err
 	}
-	n, _ := result.RowsAffected()
-	return n == 1
+	if n, err := result.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	return sql.ErrNoRows
 }
 
 type verifyEmailAccount struct {
@@ -65,15 +70,15 @@ type verifyEmailAccount struct {
 	hasPassword bool
 }
 
-func lookupVerifyEmailAccount(app *App, email string) (verifyEmailAccount, bool) {
+func lookupVerifyEmailAccount(app *App, email string) (verifyEmailAccount, error) {
 	var a verifyEmailAccount
 	var verified int
 	var hash string
 	if err := app.DB.QueryRow("SELECT id, COALESCE(verified, 0), COALESCE(password_hash, '') FROM _benmore_users WHERE email = ? COLLATE NOCASE", email).Scan(&a.userID, &verified, &hash); err != nil {
-		return a, false
+		return a, err
 	}
 	a.verified, a.hasPassword = verified == 1, hash != ""
-	return a, true
+	return a, nil
 }
 
 // restoreVerifyEmailToken makes a spent link usable again. The link is spent
@@ -84,6 +89,18 @@ func restoreVerifyEmailToken(app *App, token string) {
 	if _, err := app.DB.Exec("UPDATE _benmore_password_resets SET used = 0 WHERE token = ? AND used = 1 AND type = 'verify'", hashResetToken(token)); err != nil {
 		log.Printf("auth: a verification link spent on a failed verification could not be restored: %v", err)
 	}
+}
+
+// refuseVerifyEmailLink answers a link that could not be used: to when the
+// link is spent, expired or unknown, a server error when it could not be
+// read. A fault said to be an expired link would make its holder throw away
+// the only link a sign-up gets.
+func refuseVerifyEmailLink(w http.ResponseWriter, r *http.Request, app *App, err error, to string) {
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	serverError(w, r, app, "verify email", err, "Your email could not be verified. Open the link again.")
 }
 
 // failEmailVerification answers a link whose account could not be marked
@@ -125,18 +142,22 @@ func completeEmailVerification(app *App, userID int64, email, keep string) error
 
 func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 	token := r.URL.Query().Get("token")
-	email, ok := verifyEmailToken(app, token)
-	if !ok {
-		http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+	email, err := verifyEmailToken(app, token)
+	if err != nil {
+		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
 		return
 	}
-	account, found := lookupVerifyEmailAccount(app, email)
+	account, err := lookupVerifyEmailAccount(app, email)
+	found := err == nil
 	switch {
+	case !found && !errors.Is(err, sql.ErrNoRows):
+		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		return
 	case !found || account.verified:
 		// Nothing left to unlock: an address with no account, or an
 		// account already verified (marking again only attaches invites).
-		if !consumeVerifyEmailToken(app, token) {
-			http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+		if err := consumeVerifyEmailToken(app, token); err != nil {
+			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
 			return
 		}
 		if found {
@@ -146,8 +167,8 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 			}
 		}
 	case verifyEmailSessionOwner(app, r, account.userID) != "":
-		if !consumeVerifyEmailToken(app, token) {
-			http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+		if err := consumeVerifyEmailToken(app, token); err != nil {
+			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
 			return
 		}
 		if err := completeEmailVerification(app, account.userID, email, verifyEmailSessionOwner(app, r, account.userID)); err != nil {
@@ -155,8 +176,8 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 			return
 		}
 	case !account.hasPassword:
-		if !consumeVerifyEmailToken(app, token) {
-			http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+		if err := consumeVerifyEmailToken(app, token); err != nil {
+			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
 			return
 		}
 		if err := claimUnverifiedAccountAs(app, account.userID, email, "email_claim_unverified"); err != nil {
@@ -165,7 +186,7 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 			failEmailVerification(w, r, app, token, fmt.Errorf("claiming unverified account %d: %w", account.userID, err))
 			return
 		}
-		err := completeEmailVerification(app, account.userID, email, "")
+		err = completeEmailVerification(app, account.userID, email, "")
 		if err != nil {
 			// A busy database is the likely cause; the claim is already in,
 			// so one more try is cheap and spares the reset below.
@@ -212,17 +233,21 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	r.ParseForm()
 	token := r.FormValue("token")
-	email, ok := verifyEmailToken(app, token)
-	if !ok {
-		http.Redirect(w, r, app.Paths.Login+"?error="+url.QueryEscape("This verification link is invalid or has expired."), http.StatusSeeOther)
+	email, err := verifyEmailToken(app, token)
+	if err != nil {
+		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login+"?error="+url.QueryEscape("This verification link is invalid or has expired."))
 		return
 	}
 	if !validateCSRF(r) {
 		renderVerifyEmailConfirm(w, r, app, token, email, "This form expired. Try again.", http.StatusForbidden)
 		return
 	}
-	account, found := lookupVerifyEmailAccount(app, email)
-	if !found || account.verified || !account.hasPassword {
+	account, err := lookupVerifyEmailAccount(app, email)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		return
+	}
+	if err != nil || account.verified || !account.hasPassword {
 		// Those cases need no password; the link itself completes them.
 		http.Redirect(w, r, app.Paths.VerifyEmail+"?token="+url.QueryEscape(token), http.StatusSeeOther)
 		return
@@ -236,8 +261,8 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 		renderVerifyEmailConfirm(w, r, app, token, email, msg, status)
 		return
 	}
-	if !consumeVerifyEmailToken(app, token) {
-		http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+	if err := consumeVerifyEmailToken(app, token); err != nil {
+		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
 		return
 	}
 	if err := completeEmailVerification(app, account.userID, email, ""); err != nil {

@@ -53,7 +53,7 @@ func InitMetering(app *App) {
 	}
 	buffer := app.usage
 	app.mu.Unlock()
-	app.startWorker("metering.flush", func(stop <-chan struct{}) {
+	app.startLoop("metering.flush", func(stop <-chan struct{}) {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		defer buffer.flush()
@@ -112,7 +112,11 @@ func (ub *usageBuffer) flush() {
 			ON CONFLICT(scope, metric, period) DO UPDATE SET count = count + ?`,
 			key.scope, key.metric, count, key.period, count)
 		if err != nil {
+			// Counted again by the next flush.
 			log.Printf("METERING flush error: %s", err)
+			ub.mu.Lock()
+			ub.pending[key] += count
+			ub.mu.Unlock()
 		}
 	}
 }

@@ -100,7 +100,7 @@ func InitReadAudit(app *App, syncMode bool) {
 	if syncMode {
 		log.Printf("  read-audit: synchronous writes enabled")
 	}
-	app.startWorker("readAudit.flush", func(stop <-chan struct{}) {
+	app.startLoop("readAudit.flush", func(stop <-chan struct{}) {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		defer buffer.flush()

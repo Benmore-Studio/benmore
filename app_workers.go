@@ -24,6 +24,30 @@ func (app *App) startWorker(name string, fn func(<-chan struct{})) <-chan struct
 	return app.startTrackedWorker(&app.workerWG, name, fn)
 }
 
+// startLoop is startWorker for a worker that runs until its generation stops:
+// after a panic it is started again (safeLoop).
+func (app *App) startLoop(name string, fn func(<-chan struct{})) <-chan struct{} {
+	return app.startWorker(name, app.restarting(name, fn))
+}
+
+// startJobLoop is startLoop on the job drain group (startJobRunner).
+func (app *App) startJobLoop(name string, fn func(<-chan struct{})) <-chan struct{} {
+	return app.startJobRunner(name, app.restarting(name, fn))
+}
+
+func (app *App) restarting(name string, fn func(<-chan struct{})) func(<-chan struct{}) {
+	return func(stop <-chan struct{}) {
+		runLoop(name, stop, func(rec any) { app.reportWorkerPanic(name, rec) }, func() { fn(stop) })
+	}
+}
+
+func (app *App) reportWorkerPanic(name string, rec any) {
+	if name == "errors.reporter" {
+		return
+	}
+	reportError(app, errorEvent{Level: "fatal", Source: "server", Kind: "worker", Type: "worker_panic", Message: jobErrorText(app, fmt.Sprint(rec)), Mechanism: "panic", Frames: goFrames(1), Tags: map[string]string{"worker": name}})
+}
+
 // startJobRunner is startWorker for workers that run app code of unbounded
 // length; Shutdown waits for them only up to jobDrainTimeout (see App.jobWG).
 func (app *App) startJobRunner(name string, fn func(<-chan struct{})) <-chan struct{} {
@@ -51,9 +75,7 @@ func (app *App) startTrackedWorker(wg *sync.WaitGroup, name string, fn func(<-ch
 		defer close(done)
 		defer func() {
 			if rec := recover(); rec != nil {
-				if name != "errors.reporter" {
-					reportError(app, errorEvent{Level: "fatal", Source: "server", Kind: "worker", Type: "worker_panic", Message: jobErrorText(app, fmt.Sprint(rec)), Mechanism: "panic", Frames: goFrames(1), Tags: map[string]string{"worker": name}})
-				}
+				app.reportWorkerPanic(name, rec)
 				panic(rec)
 			}
 		}()

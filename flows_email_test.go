@@ -229,23 +229,6 @@ func TestBuildEmailOpts_NoFromLeavesItToEmailFrom(t *testing.T) {
 	}
 }
 
-func TestApplyStepProperty_FromAndReplyTo(t *testing.T) {
-	t.Parallel()
-	step := &FlowStep{Type: "email", Email: &FlowEmail{}}
-	applyStepProperty(step, "from", "sender@example.com")
-	applyStepProperty(step, "reply_to", "ar@example.com")
-	if step.Email.From != "sender@example.com" || step.Email.ReplyTo != "ar@example.com" {
-		t.Errorf("from/reply_to not parsed: %+v", step.Email)
-	}
-
-	// `from:` on a respond step falls through to its JSON body.
-	r := &FlowStep{Type: "respond", Respond: &FlowRespond{}}
-	applyStepProperty(r, "from", "x")
-	if r.Respond.JSON["from"] != "x" {
-		t.Errorf("respond from: fallthrough broken: %+v", r.Respond.JSON)
-	}
-}
-
 func TestWithToEmail_FromAndReplyTo(t *testing.T) {
 	t.Parallel()
 	e := withToEmail(map[string]any{

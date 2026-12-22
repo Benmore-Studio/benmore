@@ -111,7 +111,7 @@ func startRealtimeDispatcher(app *App) *realtimeDispatcher {
 	default:
 	}
 	d := &realtimeDispatcher{app: app, stop: stop, queue: make(chan realtimeDispatchItem, realtimeDispatchQueueSize)}
-	safeGo("realtime.dispatch", d.run)
+	safeLoop("realtime.dispatch", stop, d.run)
 	return d
 }
 

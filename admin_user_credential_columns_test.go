@@ -163,10 +163,10 @@ func TestAdminPanelUpdateNeverWritesSignInFactors(t *testing.T) {
 		}
 	}
 	// The stored factor still signs the account in; the caller's does not.
-	if ValidateMFACode(f.db, userColsCy, GenerateTOTP(mine)) {
+	if mfaCodeAccepted(f.db, userColsCy, GenerateTOTP(mine)) {
 		t.Fatal("a code from the caller's secret passed for the other account")
 	}
-	if !ValidateMFACode(f.db, userColsCy, GenerateTOTP(userColsSecret)) {
+	if !mfaCodeAccepted(f.db, userColsCy, GenerateTOTP(userColsSecret)) {
 		t.Fatal("the account's own factor stopped working")
 	}
 }

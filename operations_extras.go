@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -220,7 +221,12 @@ func statusSnapshot(app *App, now time.Time) statusStats {
 		s.SiteName = "App"
 	}
 	since := now.Add(-24 * time.Hour).UTC().Format("2006-01-02 15:04:05")
-	app.DB.QueryRow(`SELECT COUNT(*), SUM(CASE WHEN status < 400 THEN 1 ELSE 0 END) FROM _benmore_request_log WHERE created_at >= ?`, since).Scan(&s.TotalCount, &s.OkCount)
+	if err := app.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status < 400 THEN 1 ELSE 0 END), 0) FROM _benmore_request_log WHERE created_at >= ?`, since).Scan(&s.TotalCount, &s.OkCount); err != nil {
+		// A database that cannot be read is not "available".
+		log.Printf("status: read the request log: %v", err)
+		s.Up, s.ErrorOK, s.LatencyOK = false, false, false
+		return s
+	}
 	if s.TotalCount > 0 {
 		s.ErrorRate = float64(s.TotalCount-s.OkCount) / float64(s.TotalCount)
 	}

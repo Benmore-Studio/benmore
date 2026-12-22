@@ -219,14 +219,14 @@ func TestServerErrorsAreRecordedAndProductionAnswersAreGeneric(t *testing.T) {
 	}
 }
 
-// A single-record read whose query fails answers the read's 404 (a 4xx keeps
-// its text), and the failure is recorded with a request id.
-func TestReadQueryFailureIsRecordedAndStill404(t *testing.T) {
+// A single-record read whose query fails is not answered as a missing record,
+// and the failure is recorded with a request id.
+func TestReadQueryFailureIsNotAMissingRecord(t *testing.T) {
 	f := newServerErrorFixture(t, false)
 	f.breakStorage()
 	w, journal := f.call(func(w http.ResponseWriter, r *http.Request) { handleRead(w, r, f.app, "widgets") }, "GET", "/api/widgets/1", "")
 	var answer map[string]any
-	if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &answer) != nil || answer["error"] != "Not found" {
+	if w.Code != http.StatusInternalServerError || json.Unmarshal(w.Body.Bytes(), &answer) != nil || answer["error"] != "read failed" {
 		t.Fatalf("read answer changed: %d %q", w.Code, w.Body.String())
 	}
 	id := w.Header().Get(requestIDHeader)
@@ -234,7 +234,7 @@ func TestReadQueryFailureIsRecordedAndStill404(t *testing.T) {
 		t.Fatalf("read failure not in the journal (id %q):\n%s", id, journal)
 	}
 	rows := f.rows()
-	if len(rows) != 1 || rows[0].status != http.StatusNotFound || rows[0].requestID != id || !strings.Contains(rows[0].errDetail, "no such table: widgets") {
+	if len(rows) != 1 || rows[0].status != http.StatusInternalServerError || rows[0].requestID != id || !strings.Contains(rows[0].errDetail, "no such table: widgets") {
 		t.Fatalf("read failure not in the request log: %+v", rows)
 	}
 }

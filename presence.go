@@ -299,7 +299,7 @@ func presenceMembers(db *sql.DB, slug string) ([]map[string]any, error) {
 // Stops when app.Stop closes (matches the cron + jobs worker pattern).
 func StartPresenceSweeper(app *App) {
 	stop := app.workerStopGeneration()
-	safeGo("presence.sweep", func() {
+	safeLoop("presence.sweep", stop, func() {
 		ticker := time.NewTicker(presenceSweepEvery)
 		defer ticker.Stop()
 		for {

@@ -65,7 +65,7 @@ func newRateLimiter(rate int, window time.Duration, stop <-chan struct{}) *RateL
 	}
 	// Cleanup stale entries every 5 minutes. A nil stop channel blocks
 	// forever in the select - exactly the process-lifetime case.
-	safeGo("rateLimit.cleanup", func() {
+	safeLoop("rateLimit.cleanup", stop, func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -94,7 +94,7 @@ func NewSharedRateLimiter(db *sql.DB, rate int, window time.Duration, stop <-cha
 		db:       db,
 	}
 	// Cleanup stale entries every 5 minutes, until stop is closed.
-	safeGo("rateLimit.cleanup2", func() {
+	safeLoop("rateLimit.cleanup2", stop, func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {

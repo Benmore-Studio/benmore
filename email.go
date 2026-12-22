@@ -349,17 +349,6 @@ func validatedEmailAttachmentType(a EmailAttachment) (string, error) {
 	return "application/octet-stream", nil
 }
 
-// emailAttachmentType returns the attachment's declared content type,
-// inferring from the filename extension and finally defaulting to
-// application/octet-stream.
-func emailAttachmentType(a EmailAttachment) string {
-	mt, err := validatedEmailAttachmentType(a)
-	if err != nil {
-		return "application/octet-stream"
-	}
-	return mt
-}
-
 // buildRawMIMEMessage assembles a complete RFC 5322 message with a
 // multipart/mixed envelope: an (optional) text+html multipart/alternative
 // sub-part, then one base64 part per attachment. This is the only shape that

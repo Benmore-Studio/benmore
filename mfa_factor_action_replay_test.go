@@ -36,7 +36,7 @@ func TestMFAEnrollmentSpendsActivationCode(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("enrollment failed: %d", w.Code)
 	}
-	if ValidateMFACode(app.DB, uid, code) {
+	if mfaCodeAccepted(app.DB, uid, code) {
 		t.Fatal("enrollment code could be replayed for a second sign-in")
 	}
 }
@@ -49,7 +49,7 @@ func TestMFADisableRefusesSpentSignInCode(t *testing.T) {
 	const secret = "JBSWY3DPEHPK3PXP"
 	passwordChangeExec(t, app.DB, "UPDATE _benmore_users SET totp_secret=? WHERE id=?", secret, uid)
 	code := GenerateTOTP(secret)
-	if !ValidateMFACode(app.DB, uid, code) {
+	if !mfaCodeAccepted(app.DB, uid, code) {
 		t.Fatal("unused sign-in code refused")
 	}
 	w := mfaFactorAction(t, mux, sid, "disable", code)
@@ -112,7 +112,7 @@ func TestMFAEnrollmentFailureRollsBackCodeConsumption(t *testing.T) {
 	if w.Code != http.StatusOK || !CheckMFA(app.DB, uid) {
 		t.Fatalf("enrollment could not retry: %d", w.Code)
 	}
-	if ValidateMFACode(app.DB, uid, code) {
+	if mfaCodeAccepted(app.DB, uid, code) {
 		t.Fatal("committed enrollment left code replayable")
 	}
 	// A different factor's watermark must not carry over across enrollment.

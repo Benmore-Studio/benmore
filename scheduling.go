@@ -331,8 +331,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		// who can read the record may request one. A table name that is not
 		// an app table is a free-form label and stays private to the
 		// requester and approver.
-		if appHasTable(app, b.Table) && !canAccessRow(app, b.Table, string(b.RowID), session) {
-			httpJSON(w, http.StatusNotFound, map[string]any{"error": "record not found"})
+		if appHasTable(app, b.Table) && !requireRowAccess(w, r, app, b.Table, string(b.RowID), session, "record not found") {
 			return
 		}
 		// One address in any letter case, as at sign-in: stored and looked up
@@ -681,7 +680,7 @@ func StartSchedulerSweeper(app *App) {
 	}
 	// Tracked, so a `serve` process's Shutdown lets a sweep in progress (a
 	// scheduled flow mid-run) finish before it closes the database.
-	app.startJobRunner("scheduling.sweeper", func(stop <-chan struct{}) {
+	app.startJobLoop("scheduling.sweeper", func(stop <-chan struct{}) {
 		ticker := time.NewTicker(schedulerSweepInterval.get())
 		defer ticker.Stop()
 		for {
@@ -859,6 +858,7 @@ func sweepScheduledTasks(app *App) {
 		"SELECT id, user_id, kind, title, message, flow, body, authorization, last_error FROM _benmore_scheduled_tasks WHERE (status='pending' OR status='blocked' AND (blocked_at IS NULL OR blocked_at > ?)) AND run_at <= ? ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, COALESCE(claimed_at,''), run_at ASC LIMIT 50",
 		heldSince, now.Format(time.RFC3339))
 	if err != nil {
+		log.Printf("SCHEDULE due tasks could not be read: %v", err)
 		return
 	}
 	for _, t := range rows {

@@ -5,11 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -77,149 +75,6 @@ func fetchCacheStore(key string, data any, size int, ttl time.Duration) {
 		delete(fetchCache.entries, soonestKey)
 	}
 	fetchCache.entries[key] = &cacheEntry{data: data, expiresAt: now.Add(ttl), size: size}
-}
-
-func expandFetchTagsWithClient(content string, app *App, ctx *RenderContext, client *http.Client) string {
-	return fetchTagRe.ReplaceAllStringFunc(content, func(match string) string {
-		m := fetchTagRe.FindStringSubmatch(match)
-		if m == nil {
-			return match
-		}
-
-		attrs := parseAttrs(m[1])
-		inner := m[2]
-
-		rawURL := attrs["url"]
-		as := attrs["as"]
-		cacheDuration := parseDuration(attrs["cache"])
-		headers := attrs["headers"]
-
-		if rawURL == "" {
-			return renderFetchError(app, "fetch: url attribute required")
-		}
-
-		// Interpolate mustache vars from context data (for URLs inside query loops)
-		rawURL = RenderMustache(rawURL, ctx.Data)
-		if headers != "" {
-			headers = RenderMustache(headers, ctx.Data)
-		}
-
-		// No env pass here: RenderTemplate already resolved the author's
-		// {{env.X}} before any data was rendered, and running it now would
-		// expand an env placeholder inside a rendered row value.
-
-		// SSRF protection: block private IPs
-		var err error
-		rawURL, _, err = resolveFetchURL(app, rawURL)
-		if err != nil {
-			return renderFetchError(app, err.Error())
-		}
-		if headers != "" || ctx.User != nil || ctx.Request != nil && (ctx.Request.Header.Get("Cookie") != "" || ctx.Request.Header.Get("Authorization") != "") {
-			cacheDuration = 0
-		}
-
-		// Check cache
-		cacheKey := fetchCacheKey(app, rawURL)
-		if cacheDuration > 0 {
-			fetchCache.RLock()
-			entry, ok := fetchCache.entries[cacheKey]
-			fetchCache.RUnlock()
-			if ok && time.Now().Before(entry.expiresAt) {
-				if as != "" {
-					ctx.Data[as] = entry.data
-				}
-				return renderFetchInner(inner, entry.data, as, ctx)
-			}
-		}
-
-		// Make HTTP request (3s timeout to prevent page hangs)
-		req, err := http.NewRequest("GET", rawURL, nil)
-		if err != nil {
-			return renderFetchError(app, fmt.Sprintf("fetch: %s", err))
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "Benmore/1.0")
-
-		setFetchHeaders(req, headers)
-
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Printf("FETCH request failed")
-			// On timeout, render inner with empty data instead of blocking the page
-			if inner != "" && as != "" {
-				return RenderMustache(inner, ctx.Data)
-			}
-			return renderFetchError(app, "fetch request failed")
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1MB max
-		if err != nil {
-			return renderFetchError(app, fmt.Sprintf("fetch read: %s", err))
-		}
-
-		if resp.StatusCode >= 400 {
-			log.Printf("FETCH error: HTTP %d", resp.StatusCode)
-			return renderFetchError(app, fmt.Sprintf("fetch: HTTP %d", resp.StatusCode))
-		}
-
-		// Parse JSON response
-		var data any
-		if err := json.Unmarshal(body, &data); err != nil {
-			// Not JSON - treat as string
-			data = string(body)
-		}
-
-		// Cache only public responses without caller credentials.
-		if cacheDuration > 0 && cacheableFetchResponse(resp) {
-			fetchCacheStore(cacheKey, data, len(body), cacheDuration)
-		}
-
-		// Store in context
-		if as != "" {
-			ctx.Data[as] = data
-		}
-
-		return renderFetchInner(inner, data, as, ctx)
-	})
-}
-
-func renderFetchInner(inner string, data any, as string, ctx *RenderContext) string {
-	if inner == "" || as == "" {
-		return ""
-	}
-
-	// Make data available under the "as" name
-	merged := make(map[string]any)
-	for k, v := range ctx.Data {
-		merged[k] = v
-	}
-
-	switch d := data.(type) {
-	case map[string]any:
-		merged[as] = d
-		// Also flatten top-level keys for easier access
-		for k, v := range d {
-			merged[as+"."+k] = v
-		}
-	case []any:
-		// Convert to []map[string]any if possible
-		var rows []map[string]any
-		for _, item := range d {
-			if m, ok := item.(map[string]any); ok {
-				rows = append(rows, m)
-			}
-		}
-		if len(rows) > 0 {
-			merged[as] = rows
-		} else {
-			merged[as] = d
-		}
-	default:
-		merged[as] = d
-	}
-
-	return RenderMustache(inner, merged)
 }
 
 func renderFetchError(app *App, msg string) string {

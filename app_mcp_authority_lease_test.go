@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -440,4 +442,60 @@ func TestAppMCPAuthorityReconstructedOwnerCannotUseOrReleaseNativeLease(t *testi
 	if err := fresh.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRotationAuthorityLeaseSerializesCompetingProcess(t *testing.T) {
+	if app := os.Getenv("APP_ROTATION_LOCK_CHILD"); app != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		other, err := acquireAppMCPAuthorityLease(ctx, app)
+		if err == nil {
+			_ = other.Close()
+			t.Fatal("competing process acquired the held lease")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("child refused lease for an unrelated reason: %v", err)
+		}
+		return
+	}
+	app := t.TempDir()
+	authority := t.TempDir()
+	if err := os.Chmod(authority, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BENMORE_MCP_AUTHORITY_DIR", authority)
+	lease, err := acquireAppMCPAuthorityLease(context.Background(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRotationAuthorityLeaseSerializesCompetingProcess$")
+	cmd.Env = rotationChildEnv(map[string]string{"APP_ROTATION_LOCK_CHILD": app, "BENMORE_MCP_AUTHORITY_DIR": authority})
+	if output, err := cmd.CombinedOutput(); err != nil {
+		_ = lease.Close()
+		t.Fatalf("competing child did not prove lock contention: %v (%s)", err, output)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	other, err := acquireAppMCPAuthorityLease(ctx2, app)
+	if err != nil {
+		t.Fatal("serialized writer could not acquire after release")
+	}
+	other.Close()
+}
+
+func rotationChildEnv(overrides map[string]string) []string {
+	env := make([]string, 0, len(os.Environ())+len(overrides))
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, replace := overrides[key]; !replace {
+			env = append(env, entry)
+		}
+	}
+	for key, value := range overrides {
+		env = append(env, key+"="+value)
+	}
+	return env
 }

@@ -50,9 +50,11 @@ package main
 // All defaults are conservative - when ambiguous, fail closed.
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"regexp"
@@ -1756,30 +1758,34 @@ func textAffinityType(declared string) bool {
 // under rowScopeClause for aclAction. The canonical single-row predicate used
 // by every "can this caller touch this specific row" check.
 func canAccessRowScoped(app *App, table, id string, session *Session, aclAction string) bool {
+	found, err := rowInScope(app, table, id, session, aclAction)
+	if err != nil {
+		log.Printf("access: read a row of %s: %v", table, err)
+	}
+	return found
+}
+
+// rowInScope is canAccessRowScoped with the fault. A route that answers "no
+// such row" to false asks here: a client takes that answer as a deletion.
+func rowInScope(app *App, table, id string, session *Session, aclAction string) (bool, error) {
 	if !rowIDCanonical(app, table, id) {
-		return false
+		return false, nil
 	}
-	pred, args, bypass := rowScopeClause(app, table, session, aclAction)
-	if bypass {
-		// Admin (not stepped in): the row is reachable if it exists (+ not soft-deleted).
-		q := "SELECT 1 FROM " + quoteIdent(table) + " WHERE id = ?"
-		if hasColumn(app, table, "deleted_at") {
-			q += " AND deleted_at IS NULL"
-		}
-		var x int
-		return app.DB.QueryRow(q, id).Scan(&x) == nil
-	}
-	q := "SELECT 1 FROM " + quoteIdent(table) + " WHERE id = ?"
-	qargs := []any{id}
+	q, args := "SELECT 1 FROM "+quoteIdent(table)+" WHERE id = ?", []any{id}
 	if hasColumn(app, table, "deleted_at") {
 		q += " AND deleted_at IS NULL"
 	}
-	if pred != "" {
+	// An admin who has not stepped in reaches every live row.
+	if pred, predArgs, bypass := rowScopeClause(app, table, session, aclAction); !bypass && pred != "" {
 		q += " AND " + pred
-		qargs = append(qargs, args...)
+		args = append(args, predArgs...)
 	}
-	var x int
-	return app.DB.QueryRow(q, qargs...).Scan(&x) == nil
+	var one int
+	err := app.DB.QueryRow(q, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // String returns a human-readable dump (for app validation / docs).

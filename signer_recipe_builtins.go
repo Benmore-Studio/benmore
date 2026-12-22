@@ -270,8 +270,7 @@ func parseSignBlock(src string) (*FlowAPISign, error) {
 	// Normalize GHA-style `${{ ... }}` refs into the runtime's
 	// `{{...}}` form across every binding and inline recipe expression.
 	// The withToSign path (flows_gha.go) already pre-normalizes the
-	// whole YAML tree, but the legacy text-parser path (flows_parser.go
-	// parseSignBlock callsite) hands us raw author text, where
+	// whole YAML tree; raw author text reaches here too, where
 	// `token: "${{ env.STRIPE_SECRET_KEY }}"` would otherwise go out to
 	// the API as the literal mustache. Idempotent: a plain `{{...}}`
 	// doesn't match the GHA pattern and survives untouched.

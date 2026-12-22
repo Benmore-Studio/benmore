@@ -310,8 +310,12 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		token := r.URL.Query().Get("token")
-		userID, newEmail, ok := pendingEmailChange(app, token)
-		if !ok {
+		userID, newEmail, err := pendingEmailChange(app, token)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverError(w, r, app, "email change", err, "Your email could not be confirmed. Open the link again.")
+			return
+		}
+		if err != nil {
 			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
 			return
 		}
@@ -328,8 +332,12 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		r.ParseForm()
 		token := r.PostFormValue("token")
-		userID, pendingEmail, ok := pendingEmailChange(app, token)
-		if !ok {
+		userID, pendingEmail, err := pendingEmailChange(app, token)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			serverError(w, r, app, "email change", err, "Your email could not be confirmed. Open the link again.")
+			return
+		}
+		if err != nil {
 			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
 			return
 		}
@@ -377,7 +385,9 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 		if oldEmail != "" && !strings.EqualFold(oldEmail, newEmail) {
 			subject, body := renderAuthEmailChangedNotice(app, r, oldEmail, newEmail)
 			app.startWorker("auth.email-changed", func(<-chan struct{}) {
-				SendEmail(app.Dir, oldEmail, subject, body)
+				if err := SendEmail(app.Dir, oldEmail, subject, body); err != nil {
+					log.Printf("auth: the old address was not told of an email change (to=%s): %s", logAddressRef(oldEmail), logSendError(err, oldEmail))
+				}
 			})
 		}
 		authRedirect(w, r, loginPath(), "Email confirmed. Sign in with your new address.")
@@ -397,21 +407,22 @@ func emailChangeSessionOwner(app *App, r *http.Request, userID int64) bool {
 }
 
 // pendingEmailChange returns the requesting account and the new address of
-// an unexpired pending change for token, without spending it.
-func pendingEmailChange(app *App, token string) (int64, string, bool) {
+// an unexpired pending change for token, without spending it: sql.ErrNoRows
+// when there is none.
+func pendingEmailChange(app *App, token string) (int64, string, error) {
 	if token == "" {
-		return 0, "", false
+		return 0, "", sql.ErrNoRows
 	}
 	ensureEmailChangesTable(app.DB)
 	var userID int64
 	var newEmail, expires string
 	if err := app.DB.QueryRow("SELECT user_id, new_email, expires_at FROM _benmore_email_changes WHERE token_hash = ?", hashResetToken(token)).Scan(&userID, &newEmail, &expires); err != nil {
-		return 0, "", false
+		return 0, "", err
 	}
 	if t, err := time.Parse(time.RFC3339, expires); err != nil || time.Now().After(t) {
-		return 0, "", false
+		return 0, "", sql.ErrNoRows
 	}
-	return userID, newEmail, true
+	return userID, newEmail, nil
 }
 
 func renderEmailChangeConfirm(w http.ResponseWriter, r *http.Request, app *App, token, newEmail, message string, status int, askPassword bool) {

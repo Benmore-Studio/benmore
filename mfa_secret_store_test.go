@@ -3,11 +3,13 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base32"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -75,10 +77,10 @@ func TestTOTPSecretsAreSealedAtRest(t *testing.T) {
 	if strings.Contains(stored, setup.Secret) || !strings.HasPrefix(stored, encPrefixV2) || !CheckMFA(app.DB, uid) {
 		t.Fatalf("active factor stored as %q, want the sealed secret", stored)
 	}
-	if !ValidateMFACode(app.DB, uid, computeHOTP(secretBytes, step)) {
+	if !mfaCodeAccepted(app.DB, uid, computeHOTP(secretBytes, step)) {
 		t.Fatal("login MFA step rejected a valid code for a sealed secret")
 	}
-	if ValidateMFACode(app.DB, uid, stored) {
+	if mfaCodeAccepted(app.DB, uid, stored) {
 		t.Fatal("the stored ciphertext was accepted as a code")
 	}
 
@@ -135,7 +137,7 @@ func TestLegacyTOTPSecretsAreSealedWithoutLockout(t *testing.T) {
 	if storedTOTPSecret(t, app.DB, ids["active@example.com"]) != active {
 		t.Fatal("secret sealed under an ephemeral key")
 	}
-	if !ValidateMFACode(app.DB, ids["used@example.com"], GenerateTOTP(active)) || storedTOTPSecret(t, app.DB, ids["used@example.com"]) != active {
+	if !mfaCodeAccepted(app.DB, ids["used@example.com"], GenerateTOTP(active)) || storedTOTPSecret(t, app.DB, ids["used@example.com"]) != active {
 		t.Fatal("plaintext factor must keep working, unsealed, without a durable key")
 	}
 	if sealed, _ := sealTOTPSecret(app.DB, active); sealed != active {
@@ -145,7 +147,7 @@ func TestLegacyTOTPSecretsAreSealedWithoutLockout(t *testing.T) {
 	// With a durable key, first use seals the row it validated...
 	withTOTPKey(t, app, testKeyBytes(0x62), false)
 	auditExec(t, app.DB, "UPDATE _benmore_users SET mfa_last_totp=NULL WHERE id=?", ids["used@example.com"])
-	if !ValidateMFACode(app.DB, ids["used@example.com"], GenerateTOTP(active)) {
+	if !mfaCodeAccepted(app.DB, ids["used@example.com"], GenerateTOTP(active)) {
 		t.Fatal("legacy plaintext factor rejected")
 	}
 	if got := storedTOTPSecret(t, app.DB, ids["used@example.com"]); !strings.HasPrefix(got, encPrefixV2) {
@@ -166,7 +168,7 @@ func TestLegacyTOTPSecretsAreSealedWithoutLockout(t *testing.T) {
 	if !CheckMFA(app.DB, ids["active@example.com"]) || CheckMFA(app.DB, ids["pending@example.com"]) {
 		t.Fatal("sealing changed enrollment state")
 	}
-	if !ValidateMFACode(app.DB, ids["active@example.com"], GenerateTOTP(active)) {
+	if !mfaCodeAccepted(app.DB, ids["active@example.com"], GenerateTOTP(active)) {
 		t.Fatal("factor lost when sealed at startup")
 	}
 	if open, err := openTOTPSecret(app.DB, gotPending); err != nil || open != pending {
@@ -212,7 +214,7 @@ func TestEncryptionKeyRotationResealsTOTPSecrets(t *testing.T) {
 	if got, err := fieldDecryptCtx(newKey, totpSecretColumn, stored); err != nil || got != secret {
 		t.Fatalf("rotated secret under the new key = %q %v", got, err)
 	}
-	if !ValidateMFACode(app.DB, uid, GenerateTOTP(secret)) {
+	if !mfaCodeAccepted(app.DB, uid, GenerateTOTP(secret)) {
 		t.Fatal("MFA broken after rotation")
 	}
 }
@@ -225,4 +227,107 @@ func dbFilePath(t *testing.T, db *sql.DB) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestRotateTOTPSecretsContextAndWrapperPreserveEnrollmentState(t *testing.T) {
+	db, path := appEncryptionRotationTestDB(t)
+	appEncryptionRotationMustExec(t, db, `CREATE TABLE _benmore_users(id INTEGER PRIMARY KEY,totp_secret TEXT,totp_last_step INTEGER,mfa_backup_codes TEXT)`)
+	oldKey, newKey := bytesKey(0x21), bytesKey(0x42)
+	active, err := fieldEncryptCtx(oldKey, totpSecretTable, totpSecretColumn, "active-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := fieldEncryptCtx(oldKey, totpSecretTable, totpSecretColumn, "pending-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appEncryptionRotationMustExec(t, db, `INSERT INTO _benmore_users VALUES(1,?,71,'a'),(2,?,82,'b'),(3,'plain',93,'c'),(4,NULL,104,'d'),(5,'',115,'e'),(6,?,126,'f')`, active, totpPendingPrefix+pending, active)
+	before := appEncryptionRotationRows(t, db, "SELECT id,totp_secret,totp_last_step,mfa_backup_codes FROM main._benmore_users ORDER BY id")
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := rotateTOTPSecretsContextTx(context.Background(), tx, oldKey, newKey)
+	if err != nil || n != 3 {
+		tx.Rollback()
+		t.Fatalf("context TOTP rotation %d %v", n, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(appEncryptionRotationRows(t, db, "SELECT id,totp_secret,totp_last_step,mfa_backup_codes FROM main._benmore_users ORDER BY id"), before) {
+		t.Fatal("TOTP wrapper transaction rollback changed rows")
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tx, err = db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotateTOTPSecretsContextTx(canceled, tx, oldKey, newKey); err == nil {
+		tx.Rollback()
+		t.Fatal("cancelled TOTP rotation accepted")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	todo, err := collectTOTPSecretRotations(context.Background(), tx, oldKey, newKey)
+	if err != nil || len(todo) != 3 {
+		tx.Rollback()
+		t.Fatalf("TOTP stale-image setup %d %v", len(todo), err)
+	}
+	if _, err := tx.Exec("UPDATE _benmore_users SET totp_secret='concurrent-value' WHERE id=?", todo[0].id); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := applyTOTPSecretRotationsContextTx(context.Background(), tx, todo); err == nil || !strings.Contains(err.Error(), "compare-and-swap missed") {
+		tx.Rollback()
+		t.Fatalf("stale TOTP image error: %v", err)
+	}
+	var stale string
+	if err := tx.QueryRow("SELECT totp_secret FROM _benmore_users WHERE id=?", todo[0].id).Scan(&stale); err != nil || stale != "concurrent-value" {
+		tx.Rollback()
+		t.Fatal("stale TOTP CAS overwrote changed row")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err = rotateTOTPSecretsTx(tx, oldKey, newKey)
+	if err != nil || n != 3 {
+		tx.Rollback()
+		t.Fatalf("compatibility TOTP wrapper %d %v", n, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	RegisterDBEncryptionKey(path, newKey)
+	t.Cleanup(func() { dbCryptoRegistry.Delete(canonicalDBPath(path)) })
+	var got string
+	if err := db.QueryRow("SELECT totp_secret FROM _benmore_users WHERE id=2").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, totpPendingPrefix+encPrefixV2) {
+		t.Fatal("pending marker or v2 encoding changed")
+	}
+	if plain, err := openTOTPSecret(db, got); err != nil || plain != "pending-secret" {
+		t.Fatalf("pending TOTP read %q %v", plain, err)
+	}
+	var replay int
+	var backup string
+	for id, want := range map[int]struct {
+		step   int
+		backup string
+	}{1: {71, "a"}, 2: {82, "b"}, 3: {93, "c"}, 4: {104, "d"}, 5: {115, "e"}, 6: {126, "f"}} {
+		if err := db.QueryRow("SELECT totp_last_step,mfa_backup_codes FROM _benmore_users WHERE id=?", id).Scan(&replay, &backup); err != nil || replay != want.step || backup != want.backup {
+			t.Fatalf("rotation changed replay or backup-code state for row %d", id)
+		}
+	}
 }

@@ -161,7 +161,7 @@ func StartAuditShipper(app *App) {
 	log.Printf("audit-shipper: enabled - dest=%s interval=%s batch=%d", redactURL(url), interval, batch)
 
 	stop := app.workerStopGeneration()
-	safeGo("audit.shipper", func() {
+	safeLoop("audit.shipper", stop, func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

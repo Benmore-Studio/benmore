@@ -139,7 +139,7 @@ func handleLockAcquire(w http.ResponseWriter, r *http.Request, app *App, table s
 	// lock the owner out of their own record.
 	// A row the caller cannot READ answers 404 exactly like a missing one, so
 	// the lock endpoints are no oracle for which ids exist in other tenants.
-	if !lockRowReadable(w, app, table, id, session) {
+	if !lockRowReadable(w, r, app, table, id, session) {
 		return
 	}
 	if !SessionCanAccessTable(app, table, OpUpdate, session) || !canAccessRowScoped(app, table, id, session, "edit") || membershipRowControlDenied(app, table, id, session) {
@@ -269,7 +269,7 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 	// would tell a caller in another tenant which of that tenant's rows are
 	// being edited right now. The row's read gate runs first, and a row the
 	// caller cannot read gets the same 404 whether or not it is locked.
-	if !lockRowReadable(w, app, table, id, session) {
+	if !lockRowReadable(w, r, app, table, id, session) {
 		return
 	}
 	// Releasing a lock mutates edit state for this table, so a read-only
@@ -346,7 +346,7 @@ func handleLockStatus(w http.ResponseWriter, r *http.Request, app *App, table st
 		httpJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 		return
 	}
-	if !lockRowReadable(w, app, table, id, session) {
+	if !lockRowReadable(w, r, app, table, id, session) {
 		return
 	}
 
@@ -381,20 +381,16 @@ func handleLockStatus(w http.ResponseWriter, r *http.Request, app *App, table st
 
 // lockRowReadable is the read gate every lock endpoint applies first: the
 // table's read mode + token scope, then the canonical row scope
-// (rowScopeClause via canAccessRowScoped). It writes the refusal itself: a
+// (requireRowAccess). It writes the refusal itself: a
 // table the caller may not read answers exactly like an unmatched /api path,
 // so the lock routes are no oracle for which tables exist; an unreadable row
 // on a readable table answers 404 like a missing row.
-func lockRowReadable(w http.ResponseWriter, app *App, table, id string, session *Session) bool {
+func lockRowReadable(w http.ResponseWriter, r *http.Request, app *App, table, id string, session *Session) bool {
 	if !SessionCanAccessTable(app, table, OpRead, session) {
 		writeUnmatchedAPINotFound(w)
 		return false
 	}
-	if !canAccessRowScoped(app, table, id, session, "view") {
-		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
-		return false
-	}
-	return true
+	return requireRowAccess(w, r, app, table, id, session, "not found")
 }
 
 // CheckLock checks if a record is locked by another user.
@@ -430,7 +426,7 @@ func CheckLock(db *sql.DB, table, rowID string, userID int64) (bool, string) {
 // doesn't leak and spam errors against a closed DB handle.
 func StartLockCleanupWorker(app *App) {
 	stop := app.workerStopGeneration()
-	safeGo("locks.cleanup", func() {
+	safeLoop("locks.cleanup", stop, func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {

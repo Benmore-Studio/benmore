@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -334,7 +335,13 @@ func (p flowCodeRequest) finish(ctx *FlowContext, id int64, email string) error 
 		if locked {
 			return sql.ErrNoRows
 		}
-		if p.mfa == "" || !validateMFACodeWith(tx, id, p.mfa) {
+		if p.mfa == "" {
+			return errFlowMFAGuess
+		}
+		if ok, err := validateMFACodeWith(tx, id, p.mfa); !ok {
+			if err != nil {
+				log.Printf("auth: the second factor of user %d could not be checked: %v", id, err)
+			}
 			return errFlowMFAGuess
 		}
 	}

@@ -323,7 +323,7 @@ func TestExpiredGrantsRejected(t *testing.T) {
 	if _, err := app.DB.Exec("INSERT INTO _benmore_permissions(resource_type,resource_id,grant_type,grantee_id,permission,expires_at) VALUES ('notes','1','user','expired@example.com','admin',?)", expired); err != nil {
 		t.Fatal(err)
 	}
-	if hasPermission(app.DB, "notes", "1", "expired@example.com", "view") {
+	if held, err := hasPermission(app.DB, "notes", "1", "expired@example.com", "view"); held || err != nil {
 		t.Fatal("expired RFC3339 ACL accepted")
 	}
 	if err := EnsureUserRolesTable(app.DB); err != nil {

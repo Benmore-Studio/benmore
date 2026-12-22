@@ -214,46 +214,7 @@ func TestEmailCopiesRejectedBeforeDeliveryUserStory(t *testing.T) {
 	}
 }
 
-func TestEmailCopiesLegacyFlowUserStory(t *testing.T) {
-	app, cleanup := newTestApp(t)
-	defer cleanup()
-	receipt := captureSMTP(t, app)
-	flows := parseFlows(`notice:
-  trigger: POST /api/notice
-  steps:
-    - email:
-      to: reader@fixturemail.alt
-      cc: colleague@fixturemail.alt
-      bcc: private@fixturemail.alt
-      subject: Workflow notice
-      text: Review is ready.
-      unsubscribe_url: https://app.fixturemail.alt/u
-      unsubscribe_one_click: false
-    - respond:
-      status: 200
-      body: accepted
-`)
-	if len(flows) != 1 {
-		t.Fatalf("legacy flow parse returned %d", len(flows))
-	}
-	req := httptest.NewRequest("POST", "/api/notice", strings.NewReader(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-	executeFlowHTTP(app, &flows[0], rr, req)
-	if rr.Code != 200 {
-		t.Fatalf("legacy flow %d: %s", rr.Code, rr.Body.String())
-	}
-	got := <-receipt
-	if got.err != nil {
-		t.Fatal(got.err)
-	}
-	if len(got.recipients) != 3 || strings.Contains(string(got.message), "List-Unsubscribe-Post: List-Unsubscribe=One-Click") || strings.Contains(string(got.message), "private@fixturemail.alt") {
-		t.Fatalf("legacy transport lost fields: %v", got.recipients)
-	}
-}
-
-// Existing root flows use the typed compatibility loader, distinct from the old
-// line parser. Exercise the file that production loads through actual SMTP.
+// Existing root flows use the typed compatibility loader. Exercise the file that production loads through actual SMTP.
 func TestEmailCopiesLoadedLegacyUserStory(t *testing.T) {
 	app, cleanup := newTestApp(t)
 	defer cleanup()
@@ -296,13 +257,11 @@ func TestEmailCopiesLoadedLegacyUserStory(t *testing.T) {
 	}
 }
 
-func TestEmailOneClickLegacyLoadersUserStory(t *testing.T) {
-	for _, loaded := range []bool{false, true} {
-		t.Run(fmt.Sprintf("typed_file=%v", loaded), func(t *testing.T) {
-			app, cleanup := newTestApp(t)
-			defer cleanup()
-			receipt := captureSMTP(t, app)
-			source := `notice:
+func TestEmailOneClickLegacyUserStory(t *testing.T) {
+	app, cleanup := newTestApp(t)
+	defer cleanup()
+	receipt := captureSMTP(t, app)
+	source := `notice:
   trigger: POST /api/notice
   steps:
     - email:
@@ -315,37 +274,29 @@ func TestEmailOneClickLegacyLoadersUserStory(t *testing.T) {
       status: 200
       body: accepted
 `
-			var flows []Flow
-			if loaded {
-				source = strings.ReplaceAll(source, "      ", "        ")
-				if err := os.WriteFile(filepath.Join(app.Dir, "flows.yaml"), []byte(source), 0600); err != nil {
-					t.Fatal(err)
-				}
-				var err error
-				flows, err = loadFlowsChecked(app.Dir, true)
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				flows = parseFlows(source)
-			}
-			if len(flows) != 1 {
-				t.Fatalf("flow count %d", len(flows))
-			}
-			req := httptest.NewRequest("POST", "/api/notice", strings.NewReader(`{}`))
-			req.Header.Set("Content-Type", "application/json")
-			rr := httptest.NewRecorder()
-			executeFlowHTTP(app, &flows[0], rr, req)
-			if rr.Code != 200 {
-				t.Fatalf("flow %d: %s", rr.Code, rr.Body.String())
-			}
-			got := <-receipt
-			if got.err != nil {
-				t.Fatal(got.err)
-			}
-			if len(got.recipients) != 1 || !strings.Contains(string(got.message), "List-Unsubscribe-Post: List-Unsubscribe=One-Click") {
-				t.Fatalf("single-recipient one-click lost: %v", got.recipients)
-			}
-		})
+	source = strings.ReplaceAll(source, "      ", "        ")
+	if err := os.WriteFile(filepath.Join(app.Dir, "flows.yaml"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	flows, err := loadFlowsChecked(app.Dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(flows) != 1 {
+		t.Fatalf("flow count %d", len(flows))
+	}
+	req := httptest.NewRequest("POST", "/api/notice", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	executeFlowHTTP(app, &flows[0], rr, req)
+	if rr.Code != 200 {
+		t.Fatalf("flow %d: %s", rr.Code, rr.Body.String())
+	}
+	got := <-receipt
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if len(got.recipients) != 1 || !strings.Contains(string(got.message), "List-Unsubscribe-Post: List-Unsubscribe=One-Click") {
+		t.Fatalf("single-recipient one-click lost: %v", got.recipients)
 	}
 }

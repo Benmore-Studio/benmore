@@ -42,10 +42,10 @@ func EnsurePermissionsTable(db *sql.DB) {
 
 // hasPermission is the legacy ranked lookup used for the admin-sharing check.
 // CRUD action authority comes from rowScopeClause/aclFilter, not these ranks.
-func hasPermission(db *sql.DB, resourceType string, resourceID string, email string, requiredPermission string) bool {
+func hasPermission(db *sql.DB, resourceType string, resourceID string, email string, requiredPermission string) (bool, error) {
 	requiredLevel, ok := permissionLevel[requiredPermission]
 	if !ok || email == "" {
-		return false
+		return false, nil
 	}
 
 	var permission string
@@ -57,25 +57,28 @@ func hasPermission(db *sql.DB, resourceType string, resourceID string, email str
 		LIMIT 1
 	`, resourceType, resourceID, email).Scan(&permission)
 
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 
 	grantedLevel, ok := permissionLevel[permission]
 	if !ok {
-		return false
+		return false, nil
 	}
 
-	return grantedLevel >= requiredLevel
+	return grantedLevel >= requiredLevel, nil
 }
 
 // canShareResource checks if the session user can share a resource.
 // Owner (user_id), admin permission holder, or platform admin can share.
-func canShareResource(app *App, table string, id string, session *Session) bool {
+func canShareResource(app *App, table string, id string, session *Session) (bool, error) {
 	// Grants are keyed by the id text: only the row's canonical id names it
 	// (rowIDCanonical), for admins too.
 	if session == nil || !rowIDCanonical(app, table, id) {
-		return false
+		return false, nil
 	}
 	// IsAdminBypass, not IsAdmin: a stepped-in admin acts AS the tenant, so it
 	// can only share rows the tenant could (owner / admin-grant), not anything.
@@ -84,27 +87,36 @@ func canShareResource(app *App, table string, id string, session *Session) bool 
 	// say notes:write for an integration) gets only what the owner and
 	// admin-grant checks below give any other caller.
 	if session.IsAdminBypass() && session.IsAdminConsole() {
-		return true
+		return true, nil
 	}
 	// Sharing hands out access, so the caller must STILL be able to edit the
 	// row under the table's access mode and the canonical row scope (tenant,
 	// membership, ownership). Owning user_id alone is not enough: a creator
 	// who left the tenant or lost membership could re-grant themselves
 	// access.
-	if !SessionCanAccessTable(app, table, OpUpdate, session) || !canAccessRowScoped(app, table, id, session, "edit") || membershipRowControlDenied(app, table, id, session) {
-		return false
+	if !SessionCanAccessTable(app, table, OpUpdate, session) {
+		return false, nil
+	}
+	if found, err := rowInScope(app, table, id, session, "edit"); !found || membershipRowControlDenied(app, table, id, session) {
+		return false, err
 	}
 	// Check if user is the owner
 	if hasColumn(app, table, "user_id") {
-		var ownerID int64
+		var ownerID sql.NullInt64
 		err := app.DB.QueryRow("SELECT user_id FROM "+quoteIdent(table)+" WHERE id = ?", id).Scan(&ownerID)
-		if err == nil && ownerID == session.UserID {
-			return true
+		if databaseFault(err) {
+			return false, err
+		}
+		if err == nil && ownerID.Int64 == session.UserID {
+			return true, nil
 		}
 	}
 	// Check if user has admin permission on the resource. With record sharing
 	// off for the table no grant is in force, an admin grant included.
-	return recordSharingEnabled(app, table) && hasPermission(app.DB, table, id, sessionGrantEmail(session), "admin")
+	if !recordSharingEnabled(app, table) {
+		return false, nil
+	}
+	return hasPermission(app.DB, table, id, sessionGrantEmail(session), "admin")
 }
 
 // sharingDisabledCode is the stable `error` value of a share refused because
@@ -219,7 +231,10 @@ func handleShare(w http.ResponseWriter, r *http.Request, app *App, table string)
 
 	id := r.PathValue("id")
 
-	if !canShareResource(app, table, id, session) {
+	if ok, err := canShareResource(app, table, id, session); err != nil {
+		serverErrorJSON(w, r, app, table+" permissions", err, "query failed")
+		return
+	} else if !ok {
 		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "only the owner or an admin can share this resource"})
 		return
 	}
@@ -351,7 +366,10 @@ func handleListPermissions(w http.ResponseWriter, r *http.Request, app *App, tab
 	id := r.PathValue("id")
 
 	// Must be owner, admin, or have admin permission on the resource to view permissions
-	if !canShareResource(app, table, id, session) {
+	if ok, err := canShareResource(app, table, id, session); err != nil {
+		serverErrorJSON(w, r, app, table+" permissions", err, "query failed")
+		return
+	} else if !ok {
 		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "not authorized to view permissions"})
 		return
 	}
@@ -410,7 +428,10 @@ func handleRevokePermission(w http.ResponseWriter, r *http.Request, app *App, ta
 	id := r.PathValue("id")
 	permissionId := r.PathValue("permissionId")
 
-	if !canShareResource(app, table, id, session) {
+	if ok, err := canShareResource(app, table, id, session); err != nil {
+		serverErrorJSON(w, r, app, table+" permissions", err, "query failed")
+		return
+	} else if !ok {
 		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "not authorized to revoke"})
 		return
 	}

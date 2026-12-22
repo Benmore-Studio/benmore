@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"time"
 )
 
 // recoverMiddleware catches panics from any inner HTTP handler and returns
@@ -52,9 +53,8 @@ func recoverMiddleware(next http.Handler) http.Handler {
 }
 
 // safeGo spawns a background goroutine that recovers from panics, logs them,
-// and prevents the process from crashing. Use for ANY long-lived background
-// worker - jobs queue, SSE broadcaster, retention sweep, scheduled backups,
-// aggregate refresh, lock cleanup, analytics flush, metering flush, etc.
+// and prevents the process from crashing. Use for work that is done once; a
+// worker that runs until it is stopped uses safeLoop.
 //
 // `name` appears in panic logs so we can identify which worker died.
 func safeGo(name string, fn func()) {
@@ -66,4 +66,44 @@ func safeGo(name string, fn func()) {
 		}()
 		fn()
 	}()
+}
+
+// workerRestartDelay is how long a worker that panicked waits before it runs
+// again.
+var workerRestartDelay = newTunableDuration(time.Minute)
+
+// safeLoop is safeGo for a worker that runs until stop closes (nil: for the
+// life of the process): sweeps, queues, scheduled backups, retention. One bad
+// row must not end the sweep of every other row until the next restart, so
+// after a panic fn is called again. fn returning is the worker ending. fn
+// must release what it holds when it panics (a deferred unlock).
+func safeLoop(name string, stop <-chan struct{}, fn func()) {
+	safeGo(name, func() { runLoop(name, stop, nil, fn) })
+}
+
+// runLoop calls fn until it returns without a panic or stop closes. onPanic,
+// when given, hears of each panic.
+func runLoop(name string, stop <-chan struct{}, onPanic func(any), fn func()) {
+	for !finishedWithoutPanic(name, onPanic, fn) {
+		restart := time.NewTimer(workerRestartDelay.get())
+		select {
+		case <-stop:
+			restart.Stop()
+			return
+		case <-restart.C:
+		}
+	}
+}
+
+func finishedWithoutPanic(name string, onPanic func(any), fn func()) (finished bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("PANIC in worker %q, started again in %s: %v\n%s", name, workerRestartDelay.get(), rec, debug.Stack())
+			if onPanic != nil {
+				onPanic(rec)
+			}
+		}
+	}()
+	fn()
+	return true
 }

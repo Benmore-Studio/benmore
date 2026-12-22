@@ -1976,7 +1976,7 @@ func truncate(s string, n int) string {
 // database/sidecar files outside that protocol remains unsafe.
 func StartAppWALMaintenance(app *App) {
 	stop := app.workerStopGeneration()
-	safeGo("db.walMaintenance", func() {
+	safeLoop("db.walMaintenance", stop, func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {

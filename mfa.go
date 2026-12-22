@@ -583,9 +583,13 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		}
 		// Keep TOTP-only removal, but share sign-in's consumed-step guard.
 		// Spending the code and removing the factor must roll back together.
-		if !consumeMFATOTPWith(tx, session.UserID, body.Code) {
+		if ok, err := consumeMFATOTPWith(tx, session.UserID, body.Code); !ok {
 			tx.Rollback()
 			recordLoginAttempt(app.DB, mfaKey, false)
+			if err != nil {
+				serverErrorJSON(w, r, app, "mfa disable", err, mfaUncheckedText)
+				return
+			}
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid code"})
 			return
 		}
@@ -685,9 +689,13 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 			refuseSignInChallenge(w, r, app, app.Paths.Login, err)
 			return
 		}
-		if !validateMFACodeWith(tx, userID, code) {
+		if ok, err := validateMFACodeWith(tx, userID, code); !ok {
 			tx.Rollback()
 			recordLoginAttempt(app.DB, mfaKey, false)
+			if err != nil {
+				serverErrorJSON(w, r, app, "MFA sign-in", err, mfaUncheckedText)
+				return
+			}
 			auditSignInRefused(app, "totp", "invalid_code", userID, email)
 			authRedirect(w, r, mfaPath, "Invalid MFA code")
 			return
@@ -764,6 +772,9 @@ func mfaLockKey(userID int64) string {
 	return fmt.Sprintf("mfa:%d", userID)
 }
 
+// mfaUncheckedText answers a code that could not be checked.
+const mfaUncheckedText = "Your code could not be checked. Try again"
+
 // ValidateMFACode checks a TOTP code OR a backup code for a user.
 // Returns true if valid. Backup codes are single-use - consumed on success.
 //
@@ -775,20 +786,32 @@ func mfaLockKey(userID int64) string {
 // Replay protection: the last accepted time step is stored in
 // `mfa_last_totp` ("s:<step>") and a code for that step or an earlier one
 // is refused, so a code can't be replayed inside the drift window.
-func ValidateMFACode(db *sql.DB, userID int64, code string) bool {
+//
+// An error means the stored factor could not be read or the code not spent.
+// The code is then not accepted, and "invalid code" would be a guess. A caller
+// still counts the attempt: a backup code may have been compared.
+func ValidateMFACode(db *sql.DB, userID int64, code string) (bool, error) {
 	// One transaction: a spent backup code and its audit row are written
 	// together or not at all.
 	tx, err := signInWriteTx(db)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer tx.Rollback()
-	return validateMFACodeWith(tx, userID, code) && tx.Commit() == nil
+	if ok, err := validateMFACodeWith(tx, userID, code); !ok {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-func validateMFACodeWith(db mutationTx, userID int64, code string) bool {
-	if consumeMFATOTPWith(db, userID, code) {
-		return true
+func validateMFACodeWith(db mutationTx, userID int64, code string) (bool, error) {
+	// A backup code still works while the authenticator secret cannot be read.
+	ok, totpErr := consumeMFATOTPWith(db, userID, code)
+	if ok {
+		return true, nil
 	}
 
 	// Try backup codes. Atomic compare-and-swap on the JSON column
@@ -796,10 +819,12 @@ func validateMFACodeWith(db mutationTx, userID int64, code string) bool {
 	// same code could both pass bcrypt before either consumes it.
 	var backupJSON string
 	if err := db.QueryRow("SELECT COALESCE(backup_codes, '[]') FROM _benmore_users WHERE id = ?", userID).Scan(&backupJSON); err != nil {
-		return false
+		return false, err
 	}
 	var hashedCodes []string
-	json.Unmarshal([]byte(backupJSON), &hashedCodes)
+	if err := json.Unmarshal([]byte(backupJSON), &hashedCodes); err != nil && backupJSON != "" {
+		return false, fmt.Errorf("read the backup codes of user %d: %w", userID, err)
+	}
 	for i, hashed := range hashedCodes {
 		if bcrypt.CompareHashAndPassword([]byte(hashed), []byte(code)) == nil {
 			remaining := make([]string, 0, len(hashedCodes)-1)
@@ -811,11 +836,11 @@ func validateMFACodeWith(db mutationTx, userID int64, code string) bool {
 				string(updated), userID, backupJSON,
 			)
 			if err != nil {
-				return false
+				return false, err
 			}
 			n, _ := res.RowsAffected()
 			if n != 1 {
-				return false // Another request consumed this code first.
+				return false, nil // Another request consumed this code first.
 			}
 			// Recorded where the code is spent: every caller holds a
 			// transaction, so a row that cannot be written leaves the code
@@ -826,31 +851,34 @@ func validateMFACodeWith(db mutationTx, userID int64, code string) bool {
 			}
 			if err != nil {
 				log.Printf("MFA: backup code of user %d refused: %v", userID, err)
-				return false
+				return false, err
 			}
 			log.Printf("MFA: backup code used for user %d (%d remaining)", userID, len(remaining))
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, totpErr
 }
 
 // consumeMFATOTPWith is the TOTP-only proof shared by sign-in and factor
 // removal. The caller may bind consumption to a larger transaction.
-func consumeMFATOTPWith(db mutationTx, userID int64, code string) bool {
+func consumeMFATOTPWith(db mutationTx, userID int64, code string) (bool, error) {
 	var stored, lastTOTP, lastTOTPAtStr string
 	if err := db.QueryRow(`SELECT COALESCE(totp_secret, ''),
 		COALESCE(mfa_last_totp, ''), COALESCE(mfa_last_totp_at, '')
 		FROM _benmore_users WHERE id = ?`, userID).
 		Scan(&stored, &lastTOTP, &lastTOTPAtStr); err != nil {
-		return false
+		return false, err
 	}
 
 	// Try TOTP first. An unverified enrollment is not a factor, and a
 	// sealed secret this app's key can't open validates nothing.
 	secretB32 := ""
 	if stored != "" && !strings.HasPrefix(stored, totpPendingPrefix) {
-		secretB32, _ = openTOTPSecret(db, stored)
+		var err error
+		if secretB32, err = openTOTPSecret(db, stored); err != nil {
+			return false, err
+		}
 	}
 	if secretB32 != "" {
 		if step, ok := matchTOTPStep(secretB32, code, time.Now()); ok {
@@ -861,11 +889,11 @@ func consumeMFATOTPWith(db mutationTx, userID int64, code string) bool {
 			// prefix is the code itself (90s rule).
 			if last, isStep := strings.CutPrefix(lastTOTP, "s:"); isStep {
 				if n, err := strconv.ParseUint(last, 10, 64); err == nil && step <= n {
-					return false
+					return false, nil
 				}
 			} else if lastTOTP == code && lastTOTPAtStr != "" {
 				if ts, err := time.Parse(time.RFC3339, lastTOTPAtStr); err == nil && time.Since(ts) < 90*time.Second {
-					return false
+					return false, nil
 				}
 			}
 			// Compare-and-swap on the value read above, so two concurrent
@@ -874,18 +902,18 @@ func consumeMFATOTPWith(db mutationTx, userID int64, code string) bool {
 				WHERE id = ? AND COALESCE(mfa_last_totp, '') = ? AND totp_secret = ?`,
 				"s:"+strconv.FormatUint(step, 10), time.Now().UTC().Format(time.RFC3339), userID, lastTOTP, stored)
 			if err != nil {
-				return false
+				return false, err
 			}
 			if n, _ := res.RowsAffected(); n != 1 {
-				return false
+				return false, nil
 			}
 			// An unsealed secret is sealed on its first use.
 			resealTOTPSecret(db, userID, stored)
-			return true
+			return true, nil
 		}
 	}
 
-	return false
+	return false, nil
 }
 
 // ===== TOTP Implementation (RFC 6238) =====

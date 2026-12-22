@@ -316,7 +316,7 @@ func StartCronScheduler(app *App) {
 	cronStop := make(chan struct{})
 	app.CronStop = cronStop
 	appStop := app.workerStopGeneration()
-	safeGo("cron.scheduler", func() {
+	safeLoop("cron.scheduler", appStop, func() {
 		t := time.NewTicker(cronTickInterval.get())
 		defer t.Stop()
 		// First tick: run any job that was scheduled in the last minute

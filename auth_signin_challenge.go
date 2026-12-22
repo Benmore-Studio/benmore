@@ -234,7 +234,8 @@ func passwordIsEnough(app *App, tx *sql.Tx, id int64) error {
 // tokenExchangeSessionTx is createPasswordSignInSession for POST
 // /api/_auth/token. One writer transaction re-checks the generation captured
 // before bcrypt, spends the MFA code when one is given (badCode reports a
-// refused code, with nothing committed), re-checks that no enrollment is due
+// refused code, with nothing committed, and an error beside it a code that
+// could not be checked), re-checks that no enrollment is due
 // and inserts the exchange session (login_at = loginAtTokenExchange). Doing
 // all of it in one transaction means a reset landing between the password
 // check and the INSERT cannot leave a Bearer session its revocation never
@@ -249,8 +250,8 @@ func tokenExchangeSessionTx(app *App, id int64, email, groupID, scopes, binding,
 		return "", false, err
 	}
 	if mfaCode != "" {
-		if !validateMFACodeWith(tx, id, mfaCode) {
-			return "", true, nil
+		if ok, err := validateMFACodeWith(tx, id, mfaCode); !ok {
+			return "", true, err
 		}
 	} else if err := passwordIsEnough(app, tx, id); err != nil {
 		return "", false, err
@@ -293,9 +294,13 @@ func completeInlineMFALogin(w http.ResponseWriter, r *http.Request, app *App, id
 		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
 		return
 	}
-	if !validateMFACodeWith(tx, id, code) {
+	if ok, err := validateMFACodeWith(tx, id, code); !ok {
 		tx.Rollback()
 		recordLoginAttempt(app.DB, mfaKey, false)
+		if err != nil {
+			serverErrorJSON(w, r, app, "MFA sign-in", err, mfaUncheckedText)
+			return
+		}
 		auditSignInRefused(app, "totp", "invalid_code", id, email)
 		authRedirect(w, r, app.Paths.Login, "Invalid MFA code")
 		return
