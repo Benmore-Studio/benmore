@@ -350,7 +350,18 @@ func revokePasswordCredentialsExcept(tx *sql.Tx, userID int64, keepSessionID str
 // removes a member uses it as is (app_mcp_command_revoke.go); a password
 // change adds the recovery cleanup.
 func revokeUserAccessExcept(tx *sql.Tx, userID int64, keepSessionID string) error {
-	for _, table := range []string{"_benmore_sessions", "_benmore_signin_challenges", "_benmore_api_tokens", "_benmore_oauth_codes", "_benmore_devices"} {
+	return revokeAccountRows(tx, userID, keepSessionID, "_benmore_sessions", "_benmore_signin_challenges", "_benmore_api_tokens", "_benmore_oauth_codes", "_benmore_devices")
+}
+
+// revokeOtherSignIns is revokeUserAccessExcept without the phones, for a
+// verified address: the session kept is the account's own, nothing it proved
+// is replaced, and its app would lose notifications on every sign-up.
+func revokeOtherSignIns(tx *sql.Tx, userID int64, keepSessionID string) error {
+	return revokeAccountRows(tx, userID, keepSessionID, "_benmore_sessions", "_benmore_signin_challenges", "_benmore_api_tokens", "_benmore_oauth_codes")
+}
+
+func revokeAccountRows(tx *sql.Tx, userID int64, keepSessionID string, tables ...string) error {
+	for _, table := range tables {
 		var exists int
 		if err := tx.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); err != nil {
 			return err

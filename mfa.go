@@ -652,7 +652,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		}
 		challenge, err := signInChallengeIdentity(app, app.DB, cookie.Value, tempCookieMFA)
 		if err != nil {
-			authRedirect(w, r, app.Paths.Login, "Invalid session. Please log in again.")
+			refuseSignInChallenge(w, r, app, app.Paths.Login, err)
 			return
 		}
 		userID, email, otpKey := challenge.UserID, challenge.Email, challenge.OTPKey
@@ -682,7 +682,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		defer tx.Rollback()
 		challenge, err = signInChallengeIdentity(app, tx, cookie.Value, tempCookieMFA)
 		if err != nil {
-			authRedirect(w, r, app.Paths.Login, "Invalid session. Please log in again.")
+			refuseSignInChallenge(w, r, app, app.Paths.Login, err)
 			return
 		}
 		if !validateMFACodeWith(tx, userID, code) {
@@ -750,10 +750,11 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 }
 
 // CheckMFA returns true if the user has MFA enabled (active secret, not pending).
+// An unreadable account reads as false, so a sign-in asks accountMFAEnrolled,
+// which reports the error, instead.
 func CheckMFA(db *sql.DB, userID int64) bool {
-	var secret string
-	db.QueryRow("SELECT COALESCE(totp_secret, '') FROM _benmore_users WHERE id = ?", userID).Scan(&secret)
-	return secret != "" && !strings.HasPrefix(secret, "pending:")
+	enrolled, err := accountMFAEnrolled(db, userID)
+	return err == nil && enrolled
 }
 
 // mfaLockKey is the _benmore_login_attempts key used for MFA brute-force

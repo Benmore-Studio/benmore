@@ -197,18 +197,6 @@ func idempotencyTablePresent(q rowQuerier) (bool, error) {
 	return n > 0, err
 }
 
-// countSealedIdempotencyResponses counts the sealed stored responses a
-// rotation moves.
-func countSealedIdempotencyResponses(db *sql.DB) (int, error) {
-	present, err := idempotencyTablePresent(db)
-	if err != nil || !present {
-		return 0, err
-	}
-	var n int
-	err = db.QueryRow("SELECT count(*) " + idempotencySealedSQL).Scan(&n)
-	return n, err
-}
-
 // rotateSealedIdempotencyResponsesTx re-seals, in the rotation's transaction,
 // every sealed stored response still inside the replay window under newKey
 // with the same binding; entries past the window are deleted, as a start

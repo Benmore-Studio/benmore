@@ -578,7 +578,7 @@ func rebuildBlindColumn(q mutationTx, table, col string, key []byte, dryRun bool
 // column under the database's current key, in one transaction (dryRun only
 // counts). Rows already carrying the right index are left untouched, so a
 // repeat run writes nothing.
-func backfillBlindIndexOne(app *App, table, col string, dryRun bool) (blindIndexRebuild, error) {
+func backfillBlindIndexOne(app *App, table, col string, dryRun bool, caller rotationCaller) (blindIndexRebuild, error) {
 	var out blindIndexRebuild
 	if app == nil || app.DB == nil {
 		return out, &blindBackfillRefusal{"app not initialised"}
@@ -608,9 +608,18 @@ func backfillBlindIndexOne(app *App, table, col string, dryRun bool) (blindIndex
 		return rebuildBlindColumn(tx, table, col, key, true)
 	}
 	err = withRowMaintenanceTx(app.DB, "blind index backfill", func(tx *sql.Tx) error {
-		var err error
-		out, err = rebuildBlindColumn(tx, table, col, key, false)
-		return err
+		err := caller.admit(tx)
+		if err == nil {
+			out, err = rebuildBlindColumn(tx, table, col, key, false)
+		}
+		if err != nil {
+			return err
+		}
+		values, err := json.Marshal(map[string]any{"table": table, "column": col, "rows": out.Indexed, "changed": out.Changed})
+		if err != nil {
+			return err
+		}
+		return insertAuditRowChecked(tx, "blind_index_backfilled", "_benmore_blind_index", table, caller.session, "", string(values))
 	})
 	return out, err
 }
@@ -658,7 +667,10 @@ func RegisterBlindIndexRoutes(mux appRouteRegistrar, app *App) {
 			})
 			return
 		}
-		n, err := backfillBlindIndexOne(app, body.Table, body.Column, !body.Confirm)
+		n, err := backfillBlindIndexOne(app, body.Table, body.Column, !body.Confirm, lapsedAdminCheck(w, r, app, session))
+		if errors.Is(err, errCallerRefused) {
+			return
+		}
 		var refusal *blindBackfillRefusal
 		if errors.As(err, &refusal) {
 			httpJSON(w, http.StatusInternalServerError, map[string]any{"error": refusal.Error()})
@@ -667,16 +679,6 @@ func RegisterBlindIndexRoutes(mux appRouteRegistrar, app *App) {
 		if err != nil {
 			serverErrorJSON(w, r, app, "blind index backfill", err, "backfill failed")
 			return
-		}
-		// Audit only on real writes - dry-run is read-only.
-		if body.Confirm {
-			LogAudit(app, "blind_index_backfilled", "_benmore_blind_index", body.Table,
-				session, nil, map[string]any{
-					"table":   body.Table,
-					"column":  body.Column,
-					"rows":    n.Indexed,
-					"changed": n.Changed,
-				})
 		}
 		// rows: rows holding a value, each indexed once this commits;
 		// changed: those whose index was missing or stale.

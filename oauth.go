@@ -979,14 +979,23 @@ func microsoftDomainInOrg(domain string, orgs []struct {
 // MFA step can finish it; that value's format ("cli|…") can never parse as
 // the MFA step cookie, and it is signed for its own purpose.
 func oauthMFAGate(w http.ResponseWriter, r *http.Request, app *App, userID int64, email, cliPort string) bool {
-	if !CheckMFA(app.DB, userID) {
+	enrolled, err := accountMFAEnrolled(app.DB, userID)
+	needsEnrollment := false
+	if err == nil && !enrolled {
+		needsEnrollment, err = needsMFAEnrollmentWith(app, app.DB, userID)
+	}
+	if err != nil { // unknown is not "none": no session without the factor
+		serverError(w, r, app, "social sign-in", err, "authentication failed")
+		return true
+	}
+	if !enrolled {
 		// No factor yet. A role listed in auth.require_mfa_for_roles must
 		// enroll before any session, exactly as after a password login:
 		// the setup-token cookie authorises /api/_auth/mfa/setup + /verify,
 		// and verify issues the session. A pending platform CLI login is not
 		// carried through enrollment; the CLI retries and then meets the
 		// ordinary second-factor step.
-		if userRequiresMFAEnrollment(app, userID) {
+		if needsEnrollment {
 			redirectToMFAEnrollment(w, r, app, userID, email)
 			return true
 		}

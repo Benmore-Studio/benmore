@@ -65,6 +65,7 @@ func TestAuthSelfServiceOptOutDefaultsKeepSignupAndPasswordLogin(t *testing.T) {
 		t.Fatalf("default signup did not create account: email=%q err=%v", email, err)
 	}
 
+	EnsureMFAColumns(app.DB)
 	recoveryUser(t, app, "login@example.com", fixturePassword, 1)
 	login := url.Values{"email": {"login@example.com"}, "password": {fixturePassword}, "_csrf": {authMintCSRFToken("")}}
 	r = httptest.NewRequest(http.MethodPost, app.Paths.Login, strings.NewReader(login.Encode()))

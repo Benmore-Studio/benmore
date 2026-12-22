@@ -196,6 +196,7 @@ func TestVersionHistoryRotationIncludesRetainedSnapshots(t *testing.T) {
 	crudScopeMustExec(t, db, `UPDATE records SET secret='current secret' WHERE id=1`)
 	app := &App{DB: db, Dir: filepath.Dir(path), Encrypted: enc}
 	newSource := strings.Repeat("new-source-", 5)
+	EnsureAuditLogTable(app.DB)
 	if count, err := RotateEncryptionKey(app, newSource, true); err != nil || count != 2 {
 		t.Fatalf("dry run count=%d err=%v", count, err)
 	}
@@ -299,6 +300,7 @@ func TestVersionHistoryIgnoresBlindIndexMaintenance(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM records_history`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("blind maintenance created extra update versions: %d %v", count, err)
 	}
+	EnsureAuditLogTable(db)
 	if _, err := RotateEncryptionKey(&App{DB: db, Dir: filepath.Dir(path), Encrypted: enc}, strings.Repeat("rotated-key-", 6), false); err != nil {
 		t.Fatal(err)
 	}

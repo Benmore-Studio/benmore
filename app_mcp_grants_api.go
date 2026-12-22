@@ -119,7 +119,22 @@ func serveAppMCPGrantRevoke(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	root.Close()
-	revoked, err := revokeAppMCPOwnGrant(app.DB, key, id, session.UserID)
+	tx, err := app.DB.Begin()
+	if err != nil {
+		serverErrorJSON(w, r, app, "_mcp grants", err, "revoke failed")
+		return
+	}
+	defer tx.Rollback()
+	if refuseEndedCredential(w, r, app, tx, session) {
+		return
+	}
+	revoked, err := revokeAppMCPOwnGrant(tx, key, id, session.UserID)
+	if err == nil && revoked {
+		err = auditAccountEvent(tx, app, accountAuditGrantRevoked, id, session, nil, nil)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		serverErrorJSON(w, r, app, "_mcp grants", err, "revoke failed")
 		return
@@ -128,21 +143,15 @@ func serveAppMCPGrantRevoke(w http.ResponseWriter, r *http.Request, app *App) {
 		httpJSON(w, http.StatusNotFound, map[string]any{"error": "grant not found"})
 		return
 	}
-	LogAudit(app, "mcp_grant_revoke", "_benmore_mcp_grants", id, session, nil, nil)
 	httpJSON(w, http.StatusOK, map[string]any{"status": "revoked"})
 }
 
 // revokeAppMCPOwnGrant ends one live grant of userID and deletes its access and
-// refresh credentials in one transaction; the grant row stays as history.
-func revokeAppMCPOwnGrant(db *sql.DB, appKey, id string, userID int64) (bool, error) {
+// refresh credentials; the grant row stays as history.
+func revokeAppMCPOwnGrant(tx *sql.Tx, appKey, id string, userID int64) (bool, error) {
 	if id == "" || strings.ContainsAny(id, "/%") {
 		return false, nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
 	res, err := tx.Exec("UPDATE main._benmore_mcp_grants SET revoked=1 WHERE id=? AND app=? AND user_id=? AND revoked=0", id, appKey, userID)
 	if err != nil {
 		return false, err
@@ -153,5 +162,5 @@ func revokeAppMCPOwnGrant(db *sql.DB, appKey, id string, userID int64) (bool, er
 	if _, err := tx.Exec("DELETE FROM main._benmore_mcp_credentials WHERE grant_id=?", id); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, nil
 }

@@ -97,15 +97,29 @@ func failEmailVerification(w http.ResponseWriter, r *http.Request, app *App, tok
 
 // completeEmailVerification marks the account verified (attaching invites
 // waiting on the address) and ends every session and token other than keep,
-// as the other credential changes do. On an error the account is not
-// verified and nothing was revoked.
+// as the other credential changes do, in one transaction: a verified account
+// has none of the sign-ins made before its address was proven. On an error
+// the account is not verified and nothing was revoked.
 func completeEmailVerification(app *App, userID int64, email, keep string) error {
-	if err := markEmailVerified(app, userID, email); err != nil {
+	tx, err := app.DB.Begin()
+	if err != nil {
 		return err
 	}
-	if err := revokeOtherCredentials(app.DB, userID, keep); err != nil {
-		log.Printf("auth: revoking credentials after email verification failed (user %d): %v", userID, err)
+	defer tx.Rollback()
+	if err := storeEmailVerified(tx, userID, email); err != nil {
+		return err
 	}
+	revoke := revokeUserAccessExcept
+	if keep != "" {
+		revoke = revokeOtherSignIns
+	}
+	if err := revoke(tx, userID, keep); err != nil {
+		return fmt.Errorf("end the account's other sign-ins: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	attachEmailInvites(app, userID, email)
 	return nil
 }
 

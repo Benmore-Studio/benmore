@@ -230,17 +230,6 @@ func jobSealedRowTableName(data map[string]any) string {
 // Completed jobs are never run again; their values stay under the old key.
 const jobSealedRowsDeliverableSQL = "FROM main._benmore_jobs WHERE job_type IN ('hook','webhook_subscription') AND status IN ('pending','running','failed') AND json_valid(payload) AND json_type(payload, '$." + jobSealedRowField + "') = 'array'"
 
-// countSealedJobRows counts the jobs rotateSealedJobRowsTx would visit.
-func countSealedJobRows(db *sql.DB) (int, error) {
-	present, err := jobsTablePresent(db)
-	if err != nil || !present {
-		return 0, err
-	}
-	var n int
-	err = db.QueryRow("SELECT count(*) " + jobSealedRowsDeliverableSQL).Scan(&n)
-	return n, err
-}
-
 // jobsTablePresent reports whether the database has a jobs table.
 func jobsTablePresent(q rowQuerier) (bool, error) {
 	var n int

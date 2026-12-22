@@ -214,8 +214,14 @@ func serveAppMCPOperationBatch(w http.ResponseWriter, r *http.Request, app *App,
 			}
 			if _, err := appMCPReviewOperation(r.Context(), request(op.Command), op.ID, challenge); err != nil {
 				// Each is its own transaction: one refusal (already approved,
-				// expired, source changed) leaves the others to go ahead.
-				appMCPLogCommandError("batch", op.ID, err)
+				// expired, source changed) leaves the others to go ahead. A
+				// fault is the server's and stops here: the page, loaded
+				// again, shows what is still waiting.
+				switch class := appMCPLogCommandError("batch", op.ID, err); class {
+				case "unavailable_provider", "incomplete_result", "unknown_execution":
+					serverSide(class)
+					return
+				}
 				continue
 			}
 			approved++

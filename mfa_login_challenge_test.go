@@ -136,6 +136,9 @@ func TestMFALoginChallengeSessionFailureRollsBackFactor(t *testing.T) {
 	if stepCookieValue(w, sessionCookieName) != "" {
 		t.Error("failed session insert returned a credential")
 	}
+	if w.Code != http.StatusInternalServerError || w.Header().Get(requestIDHeader) == "" || strings.Contains(w.Body.String(), "fixture session failure") {
+		t.Errorf("a failed session insert answered %d %s", w.Code, w.Body.String())
+	}
 	if after := challengeFactorState(t, app, uid); after != before {
 		t.Error("failed sign-in consumed the backup factor")
 	}

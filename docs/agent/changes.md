@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.1 (2026-12-21)
+
+- `POST /api/_internal/encryption/rotate` answers `rotated` with a `warning` when the new key could not be saved, refuses a body it cannot read, and its audit rows name the admin: `api(at:"encryption.gotchas")`.
+
 ## 2.16.0 (2026-12-21)
 
 - `GET /api/_approvals` lists who decided each request (`decided_by`, `decided_email`), which readers of the record can see. Topic: `scheduling` (`approvals`).
