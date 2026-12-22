@@ -13,6 +13,7 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,11 +157,11 @@ func feedbackWebhookPayload(app *App, id int64, b feedbackSubmission, originHost
 // fireFeedbackWebhook delivers payload to webhookURL best-effort: SSRF-guarded,
 // bounded concurrency (submitFeedbackWebhook's semaphore), 10s timeout. No-op
 // when webhookURL is empty or resolves to a private/internal address.
-func fireFeedbackWebhook(webhookURL, webhookToken, name string, payload map[string]any) {
+func fireFeedbackWebhook(webhookURL, webhookToken string, payload map[string]any) {
 	if webhookURL == "" || isPrivateURL(webhookURL) {
 		return
 	}
-	submitFeedbackWebhook(name, func() {
+	submitFeedbackWebhook(fmt.Sprintf("feedback.webhook:%v", payload["id"]), func() {
 		jsonData, _ := json.Marshal(payload)
 		req, err := http.NewRequest("POST", webhookURL, strings.NewReader(string(jsonData)))
 		if err != nil {
@@ -171,8 +172,18 @@ func fireFeedbackWebhook(webhookURL, webhookToken, name string, payload map[stri
 			req.Header.Set("Authorization", "Bearer "+webhookToken)
 		}
 		client := safeHTTPClientStrict(10 * time.Second)
-		if resp, err := client.Do(req); err == nil && resp != nil {
-			resp.Body.Close()
+		resp, err := client.Do(req)
+		if err != nil {
+			var sent *url.Error
+			if errors.As(err, &sent) {
+				err = sent.Err // without the address, which can carry a token
+			}
+			log.Printf("feedback: notice of entry %v not delivered: %v", payload["id"], err)
+			return
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			log.Printf("feedback: notice of entry %v refused with status %d", payload["id"], resp.StatusCode)
 		}
 	})
 }
@@ -419,7 +430,7 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 		if !ok {
 			return
 		}
-		fireFeedbackWebhook(webhookURL, webhookToken, fmt.Sprintf("feedback.webhook:%d", id),
+		fireFeedbackWebhook(webhookURL, webhookToken,
 			feedbackWebhookPayload(app, id, body, host, r.Host))
 	})
 
@@ -631,7 +642,7 @@ func RegisterFeedbackAPI(mux appRouteRegistrar, app *App) {
 		if !ok {
 			return
 		}
-		fireFeedbackWebhook(webhookURL, webhookToken, fmt.Sprintf("feedback.webhook:%d", id),
+		fireFeedbackWebhook(webhookURL, webhookToken,
 			feedbackWebhookPayload(app, id, body, host, r.Host))
 	})
 

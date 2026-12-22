@@ -821,7 +821,7 @@ func CleanExpiredSessions(app *App) {
 		return
 	}
 	stop := app.workerStopGeneration()
-	safeGo("auth.cleanExpiredSessions", func() {
+	safeLoop("auth.cleanExpiredSessions", stop, func() {
 		ticker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
 		for {

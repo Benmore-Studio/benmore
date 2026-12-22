@@ -318,3 +318,27 @@ func checkConvertedSteps(steps []FlowStep) error {
 	}
 	return nil
 }
+
+// parseTrigger reads the `trigger:` line of a flow in the older flows.yaml shape.
+func parseTrigger(val string) FlowTrigger {
+	val = strings.TrimSpace(val)
+
+	if strings.HasPrefix(val, "POST ") || strings.HasPrefix(val, "GET ") {
+		parts := strings.SplitN(val, " ", 2)
+		return FlowTrigger{Type: "http", Method: parts[0], Path: parts[1]}
+	}
+	if strings.HasPrefix(val, "cron ") {
+		return FlowTrigger{Type: "cron", Cron: strings.TrimPrefix(val, "cron ")}
+	}
+	if strings.HasPrefix(val, "on_insert ") {
+		return FlowTrigger{Type: "on_insert", Table: strings.TrimPrefix(val, "on_insert ")}
+	}
+	if strings.HasPrefix(val, "on_update ") {
+		return FlowTrigger{Type: "on_update", Table: strings.TrimPrefix(val, "on_update ")}
+	}
+	if strings.HasPrefix(val, "on_delete ") {
+		return FlowTrigger{Type: "on_delete", Table: strings.TrimPrefix(val, "on_delete ")}
+	}
+
+	return FlowTrigger{}
+}

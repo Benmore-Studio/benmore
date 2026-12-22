@@ -996,9 +996,9 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 			return
 		}
 		for _, name := range faviconFiles {
-			path := filepath.Join(app.Dir, name)
-			if _, err := os.Stat(path); err == nil {
-				http.ServeFile(w, r, path)
+			if file, ok := openServableFile(app.Dir, filepath.Join(app.Dir, name)); ok {
+				defer file.Close()
+				file.serveHTTP(w, r)
 				return
 			}
 		}

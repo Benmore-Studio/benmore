@@ -29,13 +29,13 @@ func TestTOTPOlderStepNotReplayable(t *testing.T) {
 	if previous == current {
 		t.Skip("adjacent steps produced the same code")
 	}
-	if !ValidateMFACode(app.DB, uid, previous) {
+	if !mfaCodeAccepted(app.DB, uid, previous) {
 		t.Fatal("previous-step code rejected on first use")
 	}
-	if !ValidateMFACode(app.DB, uid, current) {
+	if !mfaCodeAccepted(app.DB, uid, current) {
 		t.Fatal("current-step code rejected on first use")
 	}
-	if ValidateMFACode(app.DB, uid, previous) {
+	if mfaCodeAccepted(app.DB, uid, previous) {
 		t.Fatal("previous-step code accepted a second time after a later code was used")
 	}
 }

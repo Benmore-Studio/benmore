@@ -158,10 +158,10 @@ func announceNotification(db *sql.DB, id, userID int64, notifType, title string)
 }
 
 // GetUnreadNotificationCount returns the number of unread notifications for a user.
-func GetUnreadNotificationCount(db *sql.DB, userID int64) int64 {
+func GetUnreadNotificationCount(db *sql.DB, userID int64) (int64, error) {
 	var count int64
-	db.QueryRow("SELECT COUNT(*) FROM _benmore_notifications WHERE user_id = ? AND read = 0", userID).Scan(&count)
-	return count
+	err := db.QueryRow("SELECT COUNT(*) FROM _benmore_notifications WHERE user_id = ? AND read = 0", userID).Scan(&count)
+	return count, err
 }
 
 // RegisterNotificationRoutes sets up notification API endpoints.
@@ -258,7 +258,11 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		unread := GetUnreadNotificationCount(app.DB, session.UserID)
+		unread, err := GetUnreadNotificationCount(app.DB, session.UserID)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_notifications", err, "query failed")
+			return
+		}
 
 		httpJSON(w, http.StatusOK, map[string]any{
 			"notifications": rows,
@@ -280,7 +284,11 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 		if !requireNotificationScope(w, session, "read") {
 			return
 		}
-		unread := GetUnreadNotificationCount(app.DB, session.UserID)
+		unread, err := GetUnreadNotificationCount(app.DB, session.UserID)
+		if err != nil {
+			serverErrorJSON(w, r, app, "_notifications", err, "query failed")
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"unread": unread})
 	})
 
@@ -443,7 +451,10 @@ func InjectNotificationCount(ctx *RenderContext) {
 	if ctx.App == nil || ctx.App.DB == nil || notificationScopeError(ctx.User, "read") != nil {
 		return
 	}
-	count := GetUnreadNotificationCount(ctx.App.DB, ctx.User.UserID)
+	count, err := GetUnreadNotificationCount(ctx.App.DB, ctx.User.UserID)
+	if err != nil {
+		log.Printf("notifications: count the unread ones of an account: %v", err) // the page still renders
+	}
 	ctx.Data["notification_count"] = count
 }
 

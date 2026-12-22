@@ -358,8 +358,12 @@ func passkeyRegistrationProven(w http.ResponseWriter, r *http.Request, app *App,
 			passkeyJSONError(w, http.StatusTooManyRequests, "too many attempts, try again in 15 minutes")
 			return false
 		}
-		if !ValidateMFACode(app.DB, sess.UserID, code) {
+		if ok, err := ValidateMFACode(app.DB, sess.UserID, code); !ok {
 			recordLoginAttempt(app.DB, key, false)
+			if err != nil {
+				serverErrorJSON(w, r, app, "passkey confirmation", err, mfaUncheckedText)
+				return false
+			}
 			passkeyJSONError(w, http.StatusForbidden, "invalid MFA code")
 			return false
 		}

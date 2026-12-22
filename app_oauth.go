@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -327,7 +328,10 @@ func appParseAuthorizeWith(db rowQuerier, v url.Values, strict bool) (oauthAutho
 	}
 	if err := db.QueryRow(
 		`SELECT name, redirect_uris, scopes FROM `+table+` WHERE client_id = ?`, p.ClientID,
-	).Scan(&name, &redirectJSON, &clientScopes); err != nil {
+	).Scan(&name, &redirectJSON, &clientScopes); databaseFault(err) {
+		log.Printf("oauth: read the client: %v", err)
+		return p, http.StatusServiceUnavailable, "temporarily unavailable, try again"
+	} else if err != nil {
 		return p, http.StatusBadRequest, "unknown client_id"
 	}
 	var uris []string

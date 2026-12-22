@@ -83,18 +83,6 @@ func answerAuthFault(w http.ResponseWriter, r *http.Request, app *App, where, pa
 	authRedirect(w, r, path, public)
 }
 
-// denyFraming forbids every site from framing the response. The app-wide
-// headers can allow other origins to frame an app (a hosting workspace, the
-// desktop app), and an app can widen that to anyone with csp.frame_ancestors
-// (embed pages). The framework's own confirmation pages must not inherit that: a
-// page whose one button approves something can be driven by clickjacking
-// from whatever may frame it. A second Content-Security-Policy header only
-// ever narrows, so the app's other directives stay as they are.
-func denyFraming(w http.ResponseWriter) {
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Add("Content-Security-Policy", "frame-ancestors 'none'")
-}
-
 // authCSRFRefused answers a sign-in or sign-up POST without a valid CSRF
 // token. A JSON caller is told how to get one, because "Invalid request"
 // alone leaves scripted callers guessing; a form whose page went stale gets

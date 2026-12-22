@@ -83,8 +83,8 @@ func StartEventPoller(app *App) *eventPoller {
 		ep.lastID = maxID.Int64
 	}
 
-	safeGo("pubsub.poller", ep.run)
-	safeGo("pubsub.cleanup", ep.cleanup)
+	safeLoop("pubsub.poller", ep.appStop, ep.run)
+	safeLoop("pubsub.cleanup", ep.appStop, ep.cleanup)
 
 	log.Printf("  pubsub: event poller started (cluster mode)")
 	return ep

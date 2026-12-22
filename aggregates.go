@@ -280,7 +280,7 @@ func StartAggregateWorker(app *App, configs []AggregateConfig) {
 	// Start per-aggregate ticker goroutines
 	for _, config := range configs {
 		c := config
-		app.startWorker("aggregates.refresh:"+c.Name, func(stop <-chan struct{}) {
+		app.startLoop("aggregates.refresh:"+c.Name, func(stop <-chan struct{}) {
 			ticker := time.NewTicker(c.Refresh)
 			defer ticker.Stop()
 			for {

@@ -1187,6 +1187,10 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 		token, badCode, err = tokenExchangeSessionTx(app, userID, email, groupID, body.Scopes, proofBinding, body.MFACode)
 		if badCode {
 			recordLoginAttempt(app.DB, mfaKey, false)
+			if err != nil {
+				serverErrorJSON(w, r, app, "token exchange MFA", err, mfaUncheckedText)
+				return
+			}
 			auditSignInRefused(app, "token_exchange", "invalid_code", userID, email)
 			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid MFA code"})
 			return

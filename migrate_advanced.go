@@ -16,15 +16,6 @@ import (
 	"time"
 )
 
-func DropColumn(db *sql.DB, table, column string) error {
-	_, err := db.Exec(fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", quoteIdent(table), quoteIdent(column)))
-	if err != nil {
-		return fmt.Errorf("drop %s.%s (remove dependent indexes or triggers explicitly first): %w", table, column, err)
-	}
-	log.Printf("MIGRATE: dropped %s.%s", table, column)
-	return nil
-}
-
 func AlterColumnType(db *sql.DB, table, column, newType string) error {
 	return rebuildTable(db, table, func(col Column) *Column {
 		if col.Name == column {

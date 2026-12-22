@@ -652,8 +652,7 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 				return
 			}
 		}
-		if session == nil || !canAccessRow(app, table, id, session) {
-			httpError(w, "Not found", http.StatusNotFound)
+		if !requireRowAccess(w, r, app, table, id, session, "Not found") {
 			return
 		}
 		row, err := handlePointInTime(app, r, table, id, asOf, session)
@@ -662,7 +661,11 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 				httpError(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			httpError(w, err.Error(), http.StatusNotFound)
+			if errors.Is(err, errNoVersionThen) || errors.Is(err, errAppMCPGrantDenied) {
+				httpError(w, "no version found at "+asOf, http.StatusNotFound)
+				return
+			}
+			serverError(w, r, app, table+" read", err, "read failed")
 			return
 		}
 		// A historical snapshot is a read of the row like any other: an
@@ -732,9 +735,9 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 
 	rows, err := appMCPReadRows(app, r, table, readSQL, readArgs...)
 	if err != nil && !errors.Is(err, errAppMCPGrantDenied) {
-		// A failed query is kept server-side with a request id; the answer
-		// stays this route's 404.
-		w.Header().Set(requestIDHeader, noteServerError(r, table+" read", err))
+		// Not a 404: a client that keeps a copy takes that as a deletion.
+		serverError(w, r, app, table+" read", err, "read failed")
+		return
 	}
 	if err != nil || len(rows) == 0 {
 		httpError(w, "Not found", http.StatusNotFound)

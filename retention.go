@@ -106,7 +106,7 @@ func StartRetentionWorker(app *App, policies []RetentionPolicy) {
 		log.Printf("  retention: %s → %s (column: %s)", p.Table, formatDuration(p.TTL), p.Column)
 	}
 
-	app.startWorker("retention.sweep", func(stop <-chan struct{}) {
+	app.startLoop("retention.sweep", func(stop <-chan struct{}) {
 		timer := time.NewTimer(retentionFirstSweep.get())
 		defer timer.Stop()
 		for {

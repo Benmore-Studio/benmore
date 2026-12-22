@@ -1471,7 +1471,7 @@ func StartBackupWorker(app *App, config *BackupConfig) {
 	started := time.Now()
 	app.scheduledBackupSince.CompareAndSwap(nil, &started)
 	since := *app.scheduledBackupSince.Load()
-	app.startWorker("backup.scheduled", func(stop <-chan struct{}) {
+	app.startLoop("backup.scheduled", func(stop <-chan struct{}) {
 		wait := scheduledBackupDelay(app.Dir, config.Interval, since, time.Now())
 		timer := time.NewTimer(wait)
 		defer timer.Stop()

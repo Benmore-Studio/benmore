@@ -102,7 +102,7 @@ func TestMFAUnsealedFactorSealedOnUseUnderSavedKey(t *testing.T) {
 	if _, err := app.DB.Exec("UPDATE _benmore_users SET totp_secret = ? WHERE id = ?", secret, uid); err != nil {
 		t.Fatal(err)
 	}
-	if !ValidateMFACode(app.DB, uid, GenerateTOTP(secret)) {
+	if !mfaCodeAccepted(app.DB, uid, GenerateTOTP(secret)) {
 		t.Fatal("the unsealed factor did not verify")
 	}
 	stored := storedTOTPSecret(t, app.DB, uid)

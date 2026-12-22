@@ -229,6 +229,34 @@ func TestConfirmingAnEmailReportsAStorageFaultAsTheServers(t *testing.T) {
 	f.silent(t, "email confirmed")
 }
 
+// Opening a mailed link while the database cannot be read is not an expired
+// link, and it must not use the link up.
+func TestOpeningAnEmailLinkReportsAStorageFault(t *testing.T) {
+	f := newCredentialFixture(t)
+	db := f.app.DB
+	ensureEmailChangesTable(db)
+	const token = "link-token-of-the-confirmation-mail"
+	mustExecArgs(t, db, `INSERT INTO _benmore_email_changes (token_hash, user_id, new_email, expires_at) VALUES (?, ?, 'next@example.com', ?)`,
+		hashResetToken(token), f.uid, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	mustExecArgs(t, db, `INSERT INTO _benmore_password_resets (email, token, expires_at, used, type) VALUES ('writer@example.com', ?, datetime('now', '+1 hour'), 0, 'verify')`, hashResetToken(token))
+	open := func(path, what string) {
+		t.Helper()
+		w := f.browse("GET", path+"?token="+token, "", "", nil)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Open the link again") || strings.Contains(w.Body.String(), "no such") {
+			t.Errorf("%s: %d %s %s", what, w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+	}
+	mustExec(t, db, `ALTER TABLE _benmore_email_changes RENAME COLUMN new_email TO moved`)
+	open("/settings/confirm-email", "email change link")
+	mustExec(t, db, `ALTER TABLE _benmore_users RENAME COLUMN password_hash TO moved`)
+	open(f.app.Paths.VerifyEmail, "account behind the verification link")
+	if used := gateScalar(t, f.app, `SELECT used FROM _benmore_password_resets WHERE type='verify'`); used != "0" {
+		t.Error("the link was used up without verifying the account")
+	}
+	mustExec(t, db, `ALTER TABLE _benmore_password_resets RENAME COLUMN email TO moved`)
+	open(f.app.Paths.VerifyEmail, "verification link")
+}
+
 func (f *credentialFixture) passwordHash() string {
 	f.t.Helper()
 	return gateScalar(f.t, f.app, "SELECT COALESCE(password_hash,'') FROM _benmore_users WHERE id=?", f.uid)

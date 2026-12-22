@@ -515,10 +515,13 @@ func EnqueueHookJob(app *App, hook Hook, table string, row map[string]any) {
 		return
 	}
 	data, _ := json.Marshal(payload)
-	db.Exec(
+	if _, err := db.Exec(
 		"INSERT INTO _benmore_jobs (job_type, flow_name, payload, run_at) VALUES ('hook', 'hook', ?, datetime('now'))",
 		string(data),
-	)
+	); err != nil {
+		log.Printf("HOOK [%s] not queued: %v", table, err)
+		reportError(app, errorEvent{Source: "server", Kind: "hook", Level: "error", Type: "hook_enqueue", Message: jobErrorText(app, err.Error()), Handled: true, Tags: map[string]string{"table": table}})
+	}
 }
 
 // hookJobPayload serializes a Hook + its row into the durable job payload the
@@ -578,7 +581,7 @@ func hookJobPayload(hook Hook, table string, row map[string]any) map[string]any 
 func StartJobWorker(app *App) {
 	EnsureJobsTable(app.DB)
 
-	app.startJobRunner("jobs.worker", func(stop <-chan struct{}) {
+	app.startJobLoop("jobs.worker", func(stop <-chan struct{}) {
 		recoverCheck := time.NewTicker(jobsHeartbeatInterval())
 		defer recoverCheck.Stop()
 		// Sweep stale leases left by a previous crash, once this worker may
@@ -1619,7 +1622,7 @@ func flushWaitForWorker(app *App, deadline time.Time) bool {
 // CleanOldJobs prunes old jobs hourly (pruneOldJobs). Exits on app.Stop
 // so it isn't re-spawned-without-end on every hot reload.
 func CleanOldJobs(app *App) {
-	app.startWorker("jobs.cleanup", func(stop <-chan struct{}) {
+	app.startLoop("jobs.cleanup", func(stop <-chan struct{}) {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for {

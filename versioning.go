@@ -159,8 +159,7 @@ func handleListVersions(w http.ResponseWriter, r *http.Request, app *App, table 
 	}
 
 	// Verify the user can access this row (same scoping as handleRead)
-	if !canAccessRow(app, table, id, session) {
-		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+	if !requireRowAccess(w, r, app, table, id, session, "not found") {
 		return
 	}
 
@@ -212,8 +211,7 @@ func handleGetVersion(w http.ResponseWriter, r *http.Request, app *App, table st
 		return
 	}
 
-	if !canAccessRow(app, table, id, session) {
-		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+	if !requireRowAccess(w, r, app, table, id, session, "not found") {
 		return
 	}
 
@@ -221,7 +219,11 @@ func handleGetVersion(w http.ResponseWriter, r *http.Request, app *App, table st
 	historyTable := table + "_history"
 
 	// Use history table's actual columns - source table may have columns added after history was created
-	historyCols, _ := GetTableColumns(app.DB, historyTable)
+	historyCols, err := GetTableColumns(app.DB, historyTable)
+	if err != nil {
+		serverErrorJSON(w, r, app, table+" versions", err, "version query failed")
+		return
+	}
 	var colNames []string
 	for _, col := range historyCols {
 		colNames = append(colNames, quoteColumn(table, col.Name)) // historyFrom aliases the history table as table
@@ -296,8 +298,7 @@ func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 
-	if !canAccessRow(app, table, id, session) {
-		httpJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+	if !requireRowAccess(w, r, app, table, id, session, "not found") {
 		return
 	}
 	version := r.PathValue("version")
@@ -569,6 +570,23 @@ func canAccessRow(app *App, table string, id string, session *Session) bool {
 	return canAccessRowScoped(app, table, id, session, "view")
 }
 
+// requireRowAccess is canAccessRow for a route: it answers 404 for a row the
+// caller cannot read, and a server error when the row could not be looked up.
+func requireRowAccess(w http.ResponseWriter, r *http.Request, app *App, table, id string, session *Session, missing string) bool {
+	found := false
+	if session != nil && SessionCanAccessTable(app, table, OpRead, session) {
+		var err error
+		if found, err = rowInScope(app, table, id, session, "view"); err != nil {
+			serverErrorJSON(w, r, app, table+" read", err, "read failed")
+			return false
+		}
+	}
+	if !found {
+		httpJSON(w, http.StatusNotFound, map[string]any{"error": missing})
+	}
+	return found
+}
+
 // handlePointInTime returns the state of a row at a specific point in time.
 // GET /api/{table}/{id}?as_of=2026-03-01T00:00:00Z
 // Searches the version history for the version that was active at that timestamp.
@@ -606,8 +624,11 @@ func handlePointInTime(app *App, r *http.Request, table string, id string, asOf 
 		visible, verr := appMCPReadRows(app, r, table,
 			fmt.Sprintf("SELECT * FROM %s WHERE id = ? AND _version = ? AND _valid_from <= ? AND _valid_to > ?%s", historyFrom(table), scope),
 			append([]any{id, rows[0]["_version"], asOf, asOf}, scopeArgs...)...)
-		if verr != nil || len(visible) == 0 {
-			return nil, fmt.Errorf("no version found at %s", asOf)
+		if verr != nil {
+			return nil, verr
+		}
+		if len(visible) == 0 {
+			return nil, errNoVersionThen
 		}
 		rows = visible
 	}
@@ -645,8 +666,11 @@ func handlePointInTime(app *App, r *http.Request, table string, id string, asOf 
 		currentRows, err := appMCPReadRows(app, r, table,
 			fmt.Sprintf("SELECT %s FROM %s WHERE id = ? AND created_at <= ?%s", projection, quoteIdent(table), scope),
 			append([]any{id, asOf}, scopeArgs...)...)
-		if err != nil || len(currentRows) == 0 {
-			return nil, fmt.Errorf("no version found at %s", asOf)
+		if err != nil {
+			return nil, err
+		}
+		if len(currentRows) == 0 {
+			return nil, errNoVersionThen
 		}
 		boundaries := make([]any, len(aliases))
 		for i, alias := range aliases {
@@ -658,18 +682,21 @@ func handlePointInTime(app *App, r *http.Request, table string, id string, asOf 
 				continue
 			}
 			if _, valid := parseUpdateTimestamp(stringifyForCrypto(boundary)); !valid {
-				return nil, fmt.Errorf("no version found at %s", asOf)
+				return nil, errNoVersionThen
 			}
 		}
 		start, known := versionLatestInstant(boundaries...)
 		instant, valid := parseUpdateTimestamp(asOf)
 		if !known || !valid || instant.Before(start) {
-			return nil, fmt.Errorf("no version found at %s", asOf)
+			return nil, errNoVersionThen
 		}
 		return currentRows[0], nil
 	}
 	return rows[0], nil
 }
+
+// errNoVersionThen answers a row that has no known state at as_of.
+var errNoVersionThen = errors.New("no version found at that time")
 
 var errInvalidPointInTime = errors.New("invalid as_of timestamp: use RFC3339 or a SQLite date/time")
 

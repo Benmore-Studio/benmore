@@ -14,6 +14,12 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.2 (2026-12-22)
+
+- A single-record read, and the lock, versions and permissions of a record, answer 500 with a request id when the database cannot be read. A 404 always means that the caller has no such record. See `api(at:"errors.server_errors")`.
+- Rotating the encryption key keeps webhook subscriptions working. If you rotated a key earlier, `GET /api/_webhooks` marks the subscriptions that lost their secret as `secret_unreadable`: delete those and create them again. See `api(at:"webhooks")`.
+- A viewer of an app sees end-user email addresses and IPs masked in analytics, client errors and record ids, as in the logs. Editors and the owner see them. See `api(at:"collaborators.roles")`.
+
 ## 2.16.1 (2026-12-21)
 
 - `POST /api/_internal/encryption/rotate` answers `rotated` with a `warning` when the new key could not be saved, refuses a body it cannot read, and its audit rows name the admin: `api(at:"encryption.gotchas")`.

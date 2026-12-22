@@ -1912,7 +1912,12 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	if err != nil {
 		return 0, fmt.Errorf("count connection credentials: %w", err)
 	}
-	if (app.Encrypted == nil || len(app.Encrypted.Fields) == 0) && totpSealed == 0 && !commandPresent && credentialRows == 0 {
+	// So are webhook signing secrets and the tokens of a social sign-in.
+	storedSecrets, err := countStoredSecrets(app.DB)
+	if err != nil {
+		return 0, fmt.Errorf("count stored secrets: %w", err)
+	}
+	if (app.Encrypted == nil || len(app.Encrypted.Fields) == 0) && totpSealed == 0 && !commandPresent && credentialRows == 0 && storedSecrets == 0 {
 		return 0, &rotationRefusal{"no encrypted fields configured in encrypted.yaml - nothing to rotate"}
 	}
 	currentKey := cryptoKeyForQuerier(app.DB)
@@ -2016,7 +2021,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	}
 
 	log.Printf("encryption-rotate: planned - %d rows across %d (table, column) pairs, plus %d TOTP secret(s)", totalRows, len(plans), totpSealed)
-	totalRows += totpSealed + commandRows + credentialRows
+	totalRows += totpSealed + commandRows + credentialRows + storedSecrets
 
 	if dryRun {
 		return totalRows, nil
@@ -2155,6 +2160,10 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 			return fail(fmt.Errorf("rotate connection credentials: %w", err))
 		}
 	}
+	secretsMoved, err := rotateStoredSecretsTx(tx, oldKey, newKey)
+	if err != nil {
+		return fail(fmt.Errorf("rotate stored secrets: %w", err))
+	}
 	// Queued job rows are re-sealed with everything else, so a job that
 	// is delivered (or retried) after the swap still opens.
 	jobsMoved, err := rotateSealedJobRowsTx(tx, oldKey, newKey)
@@ -2186,7 +2195,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	}
 
 	n += credentialsMoved
-	rotated += n + commandMoved
+	rotated += n + commandMoved + secretsMoved
 	// The audit rows commit with the data they describe.
 	audit := func(action, table string, values map[string]any) error {
 		encoded, err := json.Marshal(values)
@@ -2208,7 +2217,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 		tx.Rollback()
 		return 0, fmt.Errorf("rotation commit failed, nothing changed: %w", err)
 	}
-	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP secret(s), %d command storage row(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, jobsMoved, responsesMoved)
+	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP or connection secret(s), %d command storage row(s), %d stored secret(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, secretsMoved, jobsMoved, responsesMoved)
 
 	report.BlindIndexRows = blindRebuilt
 	// Swap in-memory key BEFORE writing env.yaml - if env.yaml write

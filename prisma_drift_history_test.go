@@ -47,13 +47,6 @@ func TestSchemaDriftPreservesGeneratedHistory(t *testing.T) {
 			t.Errorf("app check recommends dropping history: %+v", d)
 		}
 	}
-	result, err := PrunePrismaDrift(app.DB, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.MigrationFile != "" || len(result.TablesDropped) != 0 || len(result.ColumnsDropped) != 0 {
-		t.Errorf("clean versioned app was pruned: %+v", result)
-	}
 	var title string
 	if err := app.DB.QueryRow(`SELECT title FROM records_history WHERE _version=1`).Scan(&title); err != nil || title != "retained before" {
 		t.Fatalf("retained history lost: %q %v", title, err)
