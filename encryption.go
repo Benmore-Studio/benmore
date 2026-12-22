@@ -758,7 +758,7 @@ func benmoreSQLiteDriver(enforceStorageLimit bool) *sqlite3.SQLiteDriver {
 					return "", fmt.Errorf("benmore_decrypt called but ENCRYPTION_KEY not initialized")
 				}
 				_, column := cryptoCtxArgs(ctx)
-				return fieldDecryptCtx(key, column, s)
+				return openSealedValue(key, column, s)
 			}, true); err != nil {
 				return err
 			}
@@ -1562,7 +1562,7 @@ func DecryptRowFields(row map[string]any, key []byte) {
 		}
 		// Result names may be aliases; SQL functions enforce column AAD when known.
 		if len(key) > 0 {
-			if plain, err := fieldDecryptCtx(key, "", s); err == nil {
+			if plain, err := openSealedValue(key, "", s); err == nil {
 				row[k] = plain
 				continue
 			}
@@ -2239,6 +2239,10 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	if err := recordDataKeyTx(tx, newKey); err != nil {
 		return fail(fmt.Errorf("record the key the data is under: %w", err))
 	}
+	kept, err := retireKeyTx(tx, oldKey, newKey)
+	if err != nil {
+		return fail(fmt.Errorf("keep the old key for what stays under it: %w", err))
+	}
 	if err := stageNextEnvYamlKey(app.Dir, newKeySource); err != nil {
 		tx.Rollback()
 		log.Printf("encryption-rotate: could not write the new key to env.yaml: %v", err)
@@ -2255,6 +2259,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 	// Swap in-memory key BEFORE writing env.yaml - if env.yaml write
 	// fails, the process is still consistent: in-memory and DB both
 	// agree on the new key, and the next start finds it as the staged entry.
+	retiredKeys.Store(dataKeyMark(newKey), kept)
 	RegisterDBEncryptionKey(filepath.Join(app.Dir, "data.db"), newKey)
 	if !isolateAppEnvironment.Load() {
 		appEncryptionKey = newKey

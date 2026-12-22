@@ -356,7 +356,7 @@ func (p *pageQueryPolicy) openCell(column, text string, key []byte, read []*page
 		logDecryptFailureThrottled(column)
 		return decryptFailMask
 	}
-	plain, err := fieldDecryptCtx(key, "", text)
+	plain, err := openSealedValue(key, "", text)
 	if err != nil {
 		logDecryptFailureThrottled(column)
 		return decryptFailMask
