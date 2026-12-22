@@ -80,7 +80,7 @@ func schemaFingerprint(db *sql.DB) (string, error) {
 		}
 		fmt.Fprintf(h, "%q %q %q %q\n", kind, name, table, def)
 	}
-	if err := rows.Close(); err != nil {
+	if err := finishRows(rows); err != nil {
 		return "", err
 	}
 	if exists, err := tableExists(db, "_benmore_migrations"); err != nil {
@@ -99,7 +99,7 @@ func schemaFingerprint(db *sql.DB) (string, error) {
 			}
 			fmt.Fprintf(h, "%q\n", name.String)
 		}
-		if err := rows.Close(); err != nil {
+		if err := finishRows(rows); err != nil {
 			return "", err
 		}
 	}

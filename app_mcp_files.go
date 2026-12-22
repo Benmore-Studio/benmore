@@ -464,7 +464,7 @@ func appMCPFileRecordAuthorizedWithUploadTenantFrom(q appMCPFileSnapshotQueryer,
 		_ = rows.Close()
 		return false
 	}
-	if rows.Close() != nil {
+	if finishRows(rows) != nil {
 		return false
 	}
 	want := uploadRelPath(logical)

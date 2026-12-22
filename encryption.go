@@ -1519,9 +1519,25 @@ func mainDatabasePathForQuerier(db rowQuerier) (string, error) {
 	return path, nil
 }
 
+// inSealingTx runs fn in a write transaction, for a value sealed in Go: sealed
+// earlier, it could wait behind a key rotation for the write lock and then
+// store ciphertext of the old key, which nothing opens again. Resolve the key
+// through tx.
+func inSealingTx(db *sql.DB, fn func(tx *sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // fieldEncryptForDB seals a framework secret the app reads back later
 // (webhook subscription signing secrets, OAuth provider tokens) under db's
-// key. The key must be durable: an app without a configured ENCRYPTION_KEY
+// key. Call it on the transaction that stores the result (inSealingTx). The key must be durable: an app without a configured ENCRYPTION_KEY
 // first saves its generated key to env.yaml, and when that is impossible
 // nothing is sealed (durableSealKey).
 func fieldEncryptForDB(db mutationQuerier, value string) (string, error) {
@@ -2235,9 +2251,7 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 		return 0, fmt.Errorf("rotation commit failed: %w", err)
 	}
 	rotationCommitted()
-	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP or connection secret(s), %d command storage row(s), %d stored secret(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, secretsMoved, jobsMoved, responsesMoved)
-
-	report.BlindIndexRows = blindRebuilt
+	// The commit let waiting writers in, so nothing comes before this swap.
 	// Swap in-memory key BEFORE writing env.yaml - if env.yaml write
 	// fails, the process is still consistent: in-memory and DB both
 	// agree on the new key, and the next start finds it as the staged entry.
@@ -2246,6 +2260,8 @@ func rotateEncryptionKey(app *App, newKeySource string, dryRun bool, caller rota
 		appEncryptionKey = newKey
 		appEncryptionKeyEphemeral = false
 	}
+	log.Printf("encryption-rotate: committed %d row(s) (%d TOTP or connection secret(s), %d command storage row(s), %d stored secret(s)); re-sealed %d queued job(s) and %d idempotent response(s)", rotated, n, commandMoved, secretsMoved, jobsMoved, responsesMoved)
+	report.BlindIndexRows = blindRebuilt
 	// Persist the new key SOURCE STRING to env.yaml right after the commit and
 	// BEFORE any blind-index work, which can return early: the blind index is
 	// derived and rebuildable, the key is not. On the next process start,

@@ -617,7 +617,9 @@ func reconcileDiffAgainstLive(diff MigrationDiff, db sqlQuerier) MigrationDiff {
 		}
 		liveTables[name] = true
 	}
-	tableRows.Close()
+	if finishRows(tableRows) != nil {
+		return diff
+	}
 	for table := range liveTables {
 		cols := map[string]bool{}
 		colRows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
@@ -630,7 +632,9 @@ func reconcileDiffAgainstLive(diff MigrationDiff, db sqlQuerier) MigrationDiff {
 				cols[n] = true
 			}
 		}
-		colRows.Close()
+		if finishRows(colRows) != nil {
+			return diff
+		}
 		liveColumns[table] = cols
 	}
 	liveIndexes := map[string]bool{}
@@ -642,7 +646,9 @@ func reconcileDiffAgainstLive(diff MigrationDiff, db sqlQuerier) MigrationDiff {
 				liveIndexes[n] = true
 			}
 		}
-		idxRows.Close()
+		if finishRows(idxRows) != nil {
+			return diff
+		}
 	}
 
 	// Drop already-present TablesAdded.
@@ -1215,7 +1221,9 @@ func RollbackPrismaMigration(db *sql.DB, dir string, count int, deleteFiles bool
 		}
 		pending = append(pending, m)
 	}
-	rows.Close()
+	if err := finishRows(rows); err != nil {
+		return nil, fmt.Errorf("list migrations: %w", err)
+	}
 	if len(pending) == 0 {
 		return nil, fmt.Errorf("no migrations to roll back")
 	}

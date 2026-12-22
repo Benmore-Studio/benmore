@@ -181,30 +181,16 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 
-		// Encrypt the subscriber secret at rest (parity with OAuth
-		// tokens). The secret is HMAC key material - storing it cleartext on
-		// disk would be a direct compromise path if the DB file leaks. Every
-		// delivery decrypts it, so it is sealed only under a key that
-		// survives a restart: an app without a configured ENCRYPTION_KEY
-		// saves its generated key to env.yaml first, and when it can't the
-		// subscription is refused rather than sealed under a key the next
-		// restart loses (fieldEncryptForDB → durableSealKey).
-		encSecret, encErr := fieldEncryptForDB(app.DB, req.Secret)
-		if encErr != nil {
-			if errors.Is(encErr, errNoDurableEncryptionKey) {
-				serverErrorJSONBody(w, r, app, http.StatusServiceUnavailable, "_webhooks", fmt.Errorf("encrypt secret: %w", encErr), withRefusalDocs(map[string]any{
-					"error": webhookNoDurableKeyMessage,
-					"code":  "encryption_key_not_durable",
-				}, "encryption_key_not_durable"))
-				return
-			}
-			serverErrorJSON(w, r, app, "_webhooks", fmt.Errorf("encrypt secret: %w", encErr), "failed to create webhook")
-			return
-		}
-
-		id, err := createWebhookSubscription(app, session, req.URL, encSecret, req.Tables, req.Events)
+		id, err := createWebhookSubscription(app, session, req.URL, req.Secret, req.Tables, req.Events)
 		if errors.Is(err, errWebhookLimit) {
 			httpJSON(w, http.StatusTooManyRequests, map[string]any{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, errNoDurableEncryptionKey) {
+			serverErrorJSONBody(w, r, app, http.StatusServiceUnavailable, "_webhooks", err, withRefusalDocs(map[string]any{
+				"error": webhookNoDurableKeyMessage,
+				"code":  "encryption_key_not_durable",
+			}, "encryption_key_not_durable"))
 			return
 		}
 		if err != nil {
@@ -327,12 +313,23 @@ func webhookAuditValues(ownerID int64, rawURL, tables, events string) map[string
 // createWebhookSubscription stores a subscription for session's account. The
 // count and the insert are one statement, so requests that arrive together
 // cannot pass the limit.
-func createWebhookSubscription(app *App, session *Session, rawURL, encSecret, tables, events string) (int64, error) {
+//
+// The subscriber secret is encrypted at rest (parity with OAuth tokens): it
+// is HMAC key material, and cleartext on disk would be a direct compromise
+// path if the DB file leaks. Every delivery decrypts it, so it is sealed only
+// under a key that survives a restart: an app without a configured
+// ENCRYPTION_KEY saves its generated key to env.yaml first, and when it can't
+// the subscription is refused (errNoDurableEncryptionKey).
+func createWebhookSubscription(app *App, session *Session, rawURL, secret, tables, events string) (int64, error) {
 	tx, err := app.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	encSecret, err := fieldEncryptForDB(tx, secret)
+	if err != nil {
+		return 0, fmt.Errorf("encrypt secret: %w", err)
+	}
 	var id int64
 	err = tx.QueryRow(`INSERT INTO _benmore_webhooks (user_id, url, secret, tables, events)
 		SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM _benmore_webhooks WHERE user_id = ?) < ? RETURNING id`,

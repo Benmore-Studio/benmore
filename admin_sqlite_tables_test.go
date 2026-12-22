@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -58,11 +59,22 @@ func TestAdminPanelWritesNoSQLiteTable(t *testing.T) {
 	if !strings.Contains(strings.Join(tables, ","), "sqlite_sequence") || !strings.Contains(strings.Join(tables, ","), "sqlite_stat1") {
 		t.Fatalf("fixture: the database's own tables are %v", tables)
 	}
+	// The app's own workers write their _benmore_ tables in the background
+	// (the context graph right after start), which adds rows here.
+	dump := func(name string) string {
+		var kept []string
+		for _, line := range strings.Split(adminTableDump(t, app.DB, name), "\n") {
+			if !strings.HasPrefix(line, fmt.Sprintf("%x", "_benmore_")) {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
 	form := url.Values{"name": {"docs"}, "seq": {"900"}, "tbl": {"docs"}, "idx": {"forged"}, "stat": {"1 1"}, "id": {"1"}}.Encode()
 	for _, name := range append(tables, "sqlite_master", "sqlite_schema", "sqlite_temp_master") {
 		before := ""
 		if !strings.Contains(name, "temp") {
-			before = adminTableDump(t, app.DB, name)
+			before = dump(name)
 		}
 		for _, spelled := range []string{name, strings.ToUpper(name)} {
 			for _, action := range []string{"create", "update/1", "delete/1"} {
@@ -72,7 +84,7 @@ func TestAdminPanelWritesNoSQLiteTable(t *testing.T) {
 				}
 			}
 		}
-		if before != "" && adminTableDump(t, app.DB, name) != before {
+		if before != "" && dump(name) != before {
 			t.Errorf("%s changed through the admin panel", name)
 		}
 	}

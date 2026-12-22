@@ -171,6 +171,10 @@ func RegisterUsageAPI(mux appRouteRegistrar, app *App) {
 			rows.Scan(&metric, &count)
 			metrics[metric] = count
 		}
+		if err := rows.Err(); err != nil {
+			serverErrorJSON(w, r, app, "_usage", err, "query failed")
+			return
+		}
 
 		// App-wide gauges: every row of every table, whoever owns it, and the
 		// database size. They describe all users and tenants (polled, they

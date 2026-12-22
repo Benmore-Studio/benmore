@@ -272,6 +272,10 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 				out = append(out, directoryUserRow(session, id, u))
 			}
 		}
+		if err := rows.Err(); err != nil {
+			serverErrorJSON(w, r, app, "_auth users", err, "query failed")
+			return
+		}
 		httpJSON(w, http.StatusOK, map[string]any{"users": out, "limit": limit, "offset": offset, "mode": mode})
 	})
 
@@ -367,7 +371,10 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 			colRows.Scan(&name)
 			validCols[name] = true
 		}
-		colRows.Close()
+		if err := finishRows(colRows); err != nil {
+			serverErrorJSON(w, r, app, "profile update", err, "failed to read profile schema")
+			return
+		}
 
 		// Only declared profile fields are self-service. Other user
 		// columns (plan, tier, credits, tenant bindings) are authorization
