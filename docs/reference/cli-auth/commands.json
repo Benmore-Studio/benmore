@@ -3,5 +3,6 @@
   "benmore login --device             # no browser here: approve a code on any signed-in device",
   "printf '%s' \"$TOKEN\" | benmore login --token-stdin",
   "printf '%s' \"$TOKEN\" | benmore bootstrap --token-stdin",
-  "BENMORE_TOKEN=TOKEN benmore <command>"
+  "BENMORE_TOKEN=TOKEN benmore <command>",
+  "benmore logout                     # end this device's login; other devices stay signed in"
 ]
