@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.17.0 (2026-12-23)
+
+- `benmore login` on one device leaves your other devices signed in. Account → Sessions lists each one and signs it out; `benmore logout` ends the login itself, so a CI secret copied from your computer's login stops with it: give CI its own login. A login unused for 90 days ends. See `api(at:"cli-auth.token_source")`.
+
 ## 2.16.7 (2026-12-23)
 
 - `benmore push` refuses a file that is a symbolic link to something outside the app folder or to an env or secret file; copy the file in instead (`api(at:"harness")`).

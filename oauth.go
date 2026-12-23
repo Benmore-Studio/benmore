@@ -228,7 +228,7 @@ func handleOAuthRedirect(w http.ResponseWriter, r *http.Request, app *App, provi
 	// callback can redirect. Only the platform dashboard's built-in providers
 	// may finish one (oauthCLIPortAllowed); anywhere else the parameter is
 	// ignored and this is an ordinary sign-in. The CLI's login nonce is
-	// required, so a link without one can't rotate the account's CLI token.
+	// required, so a link without one can't mint a CLI login.
 	cliPort := r.URL.Query().Get("cli_port")
 	stateValue := state
 	if cliPort != "" && oauthCLIPortAllowed(app, name) {
@@ -241,7 +241,7 @@ func handleOAuthRedirect(w http.ResponseWriter, r *http.Request, app *App, provi
 		// this: anyone can put one in a link. A CLI login starts from the
 		// /cli-auth page's button (same-origin); a link from another site,
 		// another app on the same site or the address bar would otherwise
-		// rotate the account's CLI token without a click whenever the
+		// mint a CLI login without a click whenever the
 		// provider remembers the consent. A request that carries no
 		// Sec-Fetch-Site header is not refused here.
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -559,7 +559,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	AttachSessionContext(app.DB, sessionID, r)
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
-	// CLI auth flow (platform only): mint a hosted-platform CLI api_token and
+	// CLI auth flow (platform only): mint a hosted-platform CLI login and
 	// redirect to the caller's localhost callback. This is a hosted-platform
 	// concern - oauthMintCLIToken is a no-op stub in the open-source framework
 	// build, where OAuth just creates the session above and falls through to

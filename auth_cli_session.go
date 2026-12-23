@@ -32,7 +32,7 @@ func cliStateAcceptsPOST(state string) bool {
 // parses (ok, state "") so callers can tell "absent" from "malformed", but
 // nothing mints a CLI token without one: the nonce is what ties the token to
 // the login the person started, and
-// without it a cross-site link could rotate the account's CLI token and hand
+// without it a cross-site link could sign a CLI in to the account and hand
 // the new one to any localhost port.
 func parseCLIPortState(v string) (port, state string, ok bool) {
 	port = v
