@@ -32,7 +32,7 @@ func recoverMiddleware(next http.Handler) http.Handler {
 					panic(rec)
 				}
 				stack := debug.Stack()
-				log.Printf("PANIC %s %s - %v\n%s", r.Method, r.URL.Path, rec, stack)
+				log.Printf("PANIC %s %s - %v\n%s", r.Method, r.URL.EscapedPath(), rec, stack)
 				// Best-effort 500. If headers are already written, this is a
 				// no-op and the client just sees a truncated response - which
 				// is still better than a process crash.
