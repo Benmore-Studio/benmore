@@ -163,7 +163,7 @@ func requireCSRF(w http.ResponseWriter, r *http.Request) bool {
 	hdr := r.Header.Get("X-CSRF-Token")
 	formHas := r.FormValue(csrfTokenName) != ""
 	log.Printf("requireCSRF: REJECT method=%s path=%s header_present=%t header_len=%d form_present=%t referer=%q",
-		r.Method, r.URL.Path, hdr != "", len(hdr), formHas, r.Header.Get("Referer"))
+		r.Method, r.URL.EscapedPath(), hdr != "", len(hdr), formHas, r.Header.Get("Referer"))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
 	w.Write([]byte(`{"error":"invalid csrf token"}`))
@@ -174,7 +174,7 @@ func requireCSRF(w http.ResponseWriter, r *http.Request) bool {
 func validateCSRF(r *http.Request) bool {
 	reason, ok := validateCSRFReason(r)
 	if !ok {
-		log.Printf("validateCSRF: REJECT path=%s reason=%s ua=%q", r.URL.Path, reason, r.UserAgent())
+		log.Printf("validateCSRF: REJECT path=%s reason=%s ua=%q", r.URL.EscapedPath(), reason, r.UserAgent())
 	}
 	return ok
 }
@@ -235,7 +235,7 @@ func validateCSRFReason(r *http.Request) (string, bool) {
 func validateCSRFToken(r *http.Request, token string) bool {
 	reason, ok := csrfTokenReason(r, token)
 	if !ok {
-		log.Printf("validateCSRF: REJECT path=%s reason=%s ua=%q", r.URL.Path, reason, r.UserAgent())
+		log.Printf("validateCSRF: REJECT path=%s reason=%s ua=%q", r.URL.EscapedPath(), reason, r.UserAgent())
 	}
 	return ok
 }

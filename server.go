@@ -1969,7 +1969,7 @@ func servePage(w http.ResponseWriter, r *http.Request, app *App, page *Page, dev
 			}
 		}
 		if hit {
-			log.Printf("AUTH WARNING [%s] %s: form submitted via GET - sensitive params stripped. Check that the form has method=\"POST\".", app.Dir, r.URL.Path)
+			log.Printf("AUTH WARNING [%s] %s: form submitted via GET - sensitive params stripped. Check that the form has method=\"POST\".", app.Dir, r.URL.EscapedPath())
 			clean := r.URL.Path
 			if encoded := q.Encode(); encoded != "" {
 				clean += "?" + encoded
@@ -2202,7 +2202,7 @@ func requestLogger(next http.Handler, dev bool) http.HandlerFunc {
 			start := time.Now()
 			rw := &responseWriter{ResponseWriter: w, status: 200}
 			next.ServeHTTP(rw, r)
-			log.Printf("  %s %s → %d (%s)", r.Method, r.URL.Path, rw.status, time.Since(start).Round(time.Millisecond))
+			log.Printf("  %s %s → %d (%s)", r.Method, r.URL.EscapedPath(), rw.status, time.Since(start).Round(time.Millisecond))
 		} else {
 			next.ServeHTTP(w, r)
 		}

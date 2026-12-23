@@ -122,4 +122,13 @@ func tryLockAuthorityFile(file *os.File) error {
 	return err
 }
 
+// tryShareFileLock takes the lock beside any number of other sharers.
+func tryShareFileLock(file *os.File) error {
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return errAuthorityLockBusy
+	}
+	return err
+}
+
 func unlockAuthorityFile(file *os.File) { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) }

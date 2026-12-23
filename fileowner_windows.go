@@ -43,4 +43,8 @@ func tryLockAuthorityFile(file *os.File) error {
 func lockAuthorityFile(file *os.File) error {
 	return fmt.Errorf("connector authority is unsupported on this platform")
 }
+
+// tryShareFileLock: nothing takes the exclusive side here (tryLockAuthorityFile refuses).
+func tryShareFileLock(file *os.File) error { return nil }
+
 func unlockAuthorityFile(file *os.File) {}

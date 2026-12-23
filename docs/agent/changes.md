@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.16.7 (2026-12-23)
+
+- `benmore push` refuses a file that is a symbolic link to something outside the app folder or to an env or secret file; copy the file in instead (`api(at:"harness")`).
+
 ## 2.16.6 (2026-12-22)
 
 - `:name` and `{{name}}` inside a SQL comment in a flow or hook are text and bind nothing, one inside a longer quoted string in a flow is filled in as text, and one inside a quoted name (`"{{x}}"`) stops the flow step (`api(at:"flows.event_row_params")`).
