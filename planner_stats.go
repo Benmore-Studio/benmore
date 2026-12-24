@@ -67,7 +67,7 @@ func StartPlannerStatsWorker(app *App) {
 // has outgrown (0x02 analyze where useful, 0x10000 look at every table). It
 // answers a busy error at once when another connection holds the write lock.
 func refreshPlannerStats(db *sql.DB) error {
-	ctx, cancel := context.WithTimeout(context.Background(), plannerStatsLimit)
+	ctx, cancel := context.WithTimeout(withExpectedBusy(context.Background()), plannerStatsLimit)
 	defer cancel()
 	conn, release, err := noWaitConn(ctx, db)
 	if err != nil {

@@ -35,12 +35,17 @@ func TestPlannerStatsPickTheAppIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	// A writer that holds the lock is not waited for.
+	// A writer that holds the lock is not waited for, and that is not an error
+	// to log.
+	logged := captureWriteLockLog(t)
 	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
 	if err := refreshPlannerStats(app.DB); !isDatabaseBusyError(err) {
 		t.Errorf("with the write lock held: %v, want a busy error", err)
+	}
+	if strings.Contains(logged.String(), "database is locked") {
+		t.Errorf("giving way was logged as a failure: %s", logged)
 	}
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
 		t.Fatal(err)
