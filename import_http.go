@@ -620,7 +620,7 @@ func handleImportCommit(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	flag := importFlagFor(app)
-	if !flag.CompareAndSwap(false, true) {
+	if !takeImportSlot(app, flag) {
 		httpJSON(w, http.StatusConflict, map[string]any{"error": "an import is already running for this app"})
 		return
 	}

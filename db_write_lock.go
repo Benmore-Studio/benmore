@@ -129,6 +129,14 @@ func durationSetting(name string, fallback time.Duration) time.Duration {
 
 type writeTxLabelKey struct{}
 type writeTxLimitKey struct{}
+type expectedBusyKey struct{}
+
+// withExpectedBusy marks work that takes the write lock only when it is free
+// and handles the busy answer itself, so meeting the lock is not logged as a
+// failure (noWaitConn callers that come back later).
+func withExpectedBusy(ctx context.Context) context.Context {
+	return context.WithValue(ctx, expectedBusyKey{}, true)
+}
 
 // withWriteTxLabel names the work behind a write transaction begun with ctx,
 // for the holder logs ("flow:sync_orders", "cron:digest").
@@ -383,7 +391,7 @@ func (c *benmoreConn) enter() error {
 }
 
 func (c *benmoreConn) noteIfBusy(ctx context.Context, err error, what string) {
-	if c.lock == nil || !isSQLiteBusy(err) {
+	if c.lock == nil || !isSQLiteBusy(err) || (ctx != nil && ctx.Value(expectedBusyKey{}) != nil) {
 		return
 	}
 	c.lock.noteContention(writeTxLabel(ctx), what)

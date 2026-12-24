@@ -133,7 +133,7 @@ func retentionPlan(objs []S3Object, now time.Time, active map[string]bool) (keys
 	// separately, by generation - parseBackupSnapshotKey deliberately ignores
 	// them (they have 4-5 path segments, not 2). Without this they accumulate
 	// forever.
-	keys = append(keys, litestreamKeysToDelete(objs, now)...)
+	keys = append(keys, litestreamKeysToDelete(objs, now, active)...)
 	return keys, litestreamJunkKeys(objs, now)
 }
 
@@ -277,7 +277,7 @@ func retentionKeysToDeleteForApps(objs []S3Object, now time.Time, active map[str
 			if prev, ok := daily[bucket]; !ok || s.t.After(prev.t) {
 				daily[bucket] = s
 			}
-		case age <= 30*24*time.Hour:
+		case age <= backupLongestWindow:
 			year, week := s.t.ISOWeek()
 			bucket := fmt.Sprintf("%s:%04d-W%02d", s.sub, year, week)
 			if prev, ok := weekly[bucket]; !ok || s.t.After(prev.t) {
@@ -315,9 +315,14 @@ func retentionKeysToDeleteForApps(objs []S3Object, now time.Time, active map[str
 // individually: a generation's snapshot and ALL its WAL segments are kept or
 // deleted together. This guarantees a base snapshot is never removed while WAL
 // segments that depend on it remain (which would orphan an unrestorable
-// chain). The newest generation per app is always kept; older generations are
-// dropped once they age past the PITR retention window.
-func litestreamKeysToDelete(objs []S3Object, now time.Time) []string {
+// chain). An active app's newest generation is always kept; older generations
+// are dropped once they age past the PITR retention window. A removed app's
+// newest generation goes when it is older than the longest snapshot window, so
+// nothing of the app outlives the published schedule.
+func litestreamKeysToDelete(objs []S3Object, now time.Time, active map[string]bool) []string {
+	if active == nil {
+		return nil // unknown inventory is never permission to delete
+	}
 	type generation struct {
 		ts   time.Time // recency = max stamp across the generation's objects
 		keys []string
@@ -341,7 +346,6 @@ func litestreamKeysToDelete(objs []S3Object, now time.Time) []string {
 			g.ts = ts
 		}
 	}
-	// Newest generation per sub is never deleted.
 	newest := map[string]string{}
 	for sub, ids := range bySub {
 		best := ""
@@ -356,10 +360,14 @@ func litestreamKeysToDelete(objs []S3Object, now time.Time) []string {
 	var del []string
 	for id, g := range gens {
 		sub := id[:strings.IndexByte(id, '\x00')]
+		keepFor := window
 		if newest[sub] == id {
-			continue
+			if active[sub] {
+				continue
+			}
+			keepFor = max(window, backupLongestWindow)
 		}
-		if now.Sub(g.ts) <= window {
+		if now.Sub(g.ts) <= keepFor {
 			continue
 		}
 		del = append(del, g.keys...)
@@ -367,6 +375,9 @@ func litestreamKeysToDelete(objs []S3Object, now time.Time) []string {
 	sort.Strings(del)
 	return del
 }
+
+// backupLongestWindow is the longest age a snapshot is kept for (one a week).
+const backupLongestWindow = 30 * 24 * time.Hour
 
 // pitrRetentionWindow is how long to retain non-newest PITR generations.
 func pitrRetentionWindow() time.Duration {

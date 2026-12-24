@@ -165,3 +165,27 @@ func TestImportWaitsForTheWriteLock(t *testing.T) {
 	}
 	_ = tx.Rollback()
 }
+
+// An import's row says completed a moment before its slot is free. The next
+// commit waits for the slot then, and is still refused while an import runs.
+func TestImportCommitWaitsForAnEndedImport(t *testing.T) {
+	app, _, _, cleanup := newOwnedImportApp(t)
+	defer cleanup()
+	EnsureImportsTable(app)
+	flag := importFlagFor(app)
+	flag.Store(true)
+	time.AfterFunc(60*time.Millisecond, func() { flag.Store(false) })
+	if !takeImportSlot(app, flag) {
+		t.Fatal("refused, although no import was running and the slot came free")
+	}
+	mustExec(t, app.DB, `INSERT INTO _benmore_imports (id, table_name, format, gzip, bytes_total, sha256, null_as, state, created_by)
+		VALUES ('slot01','products','csv',0,1,'x','','running',1)`)
+	started := time.Now()
+	if takeImportSlot(app, flag) {
+		t.Fatal("took the slot of a running import")
+	}
+	if waited := time.Since(started); waited > importSlotWait/2 {
+		t.Fatalf("a commit beside a running import waited %s to be refused", waited)
+	}
+	flag.Store(false)
+}

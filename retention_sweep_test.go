@@ -48,12 +48,24 @@ func TestLitestreamKeysToDeleteGCsOldGenerationsAtomically(t *testing.T) {
 		{Key: "app/litestream/20260601T100000Z/wal/0000000000000002-0000000000002000-20260601T100020Z.wal.gz"},
 		// lonely: a single very-old generation is still the newest for its app - never deleted.
 		{Key: "lonely/litestream/20260101T100000Z/snapshot.db.gz"},
+		// removed: no such app any more; its newest generation is past 30 days - deleted whole.
+		{Key: "removed/litestream/20260501T100000Z/snapshot.db.gz"},
+		{Key: "removed/litestream/20260501T100000Z/wal/0000000000000001-0000000000001000-20260501T100010Z.wal.gz"},
+		// recent: removed, but its newest generation is inside 30 days - kept; the older one goes.
+		{Key: "recent/litestream/20260601T100000Z/snapshot.db.gz"},
+		{Key: "recent/litestream/20260530T100000Z/snapshot.db.gz"},
 	}
-	got := litestreamKeysToDelete(objs, now)
+	if got := litestreamKeysToDelete(objs, now, nil); got != nil {
+		t.Fatalf("an unknown inventory deleted %v", got)
+	}
+	got := litestreamKeysToDelete(objs, now, map[string]bool{"app": true, "lonely": true})
 	want := []string{
 		"app/litestream/20260601T100000Z/snapshot.db.gz",
 		"app/litestream/20260601T100000Z/wal/0000000000000001-0000000000001000-20260601T100010Z.wal.gz",
 		"app/litestream/20260601T100000Z/wal/0000000000000002-0000000000002000-20260601T100020Z.wal.gz",
+		"recent/litestream/20260530T100000Z/snapshot.db.gz",
+		"removed/litestream/20260501T100000Z/snapshot.db.gz",
+		"removed/litestream/20260501T100000Z/wal/0000000000000001-0000000000001000-20260501T100010Z.wal.gz",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("litestreamKeysToDelete = %#v, want %#v", got, want)

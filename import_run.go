@@ -111,6 +111,28 @@ func importFlagFor(app *App) *atomic.Bool {
 	return v.(*atomic.Bool)
 }
 
+// importSlotWait bounds how long a commit waits for an import that has ended
+// to give its slot back.
+const importSlotWait = 5 * time.Second
+
+// takeImportSlot takes the app's import slot, or reports that an import holds
+// it. An import's row turns completed (or failed) before the runner has removed
+// the staged file and released the slot, so a caller that saw "completed" and
+// commits its next file at once meets a slot that is about to be free: with no
+// import running, the commit waits for it instead of being refused.
+func takeImportSlot(app *App, flag *atomic.Bool) bool {
+	for deadline := time.Now().Add(importSlotWait); ; time.Sleep(5 * time.Millisecond) {
+		if flag.CompareAndSwap(false, true) {
+			return true
+		}
+		var running bool
+		err := app.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM _benmore_imports WHERE state = ?)`, importStateRunning).Scan(&running)
+		if err != nil || running || time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
 // importProgressOf returns the live row count for an in-flight import.
 func importProgressOf(id string) (int64, bool) {
 	v, ok := importProgress.Load(id)
