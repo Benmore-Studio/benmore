@@ -58,12 +58,16 @@ const MAX_ARGUMENT_CHARS = 65536;
 const MIN_REFRESH_MS = 5000;
 
 export class App extends VendorApp {
-  constructor(...args) {
-    super(...args);
+  constructor(info, capabilities, options = { autoResize: true }) { // the vendored default
+    // The vendored App can offer a component's tools to the browser's own agent
+    // (document.modelContext) and the page's tools to the host. Neither passes
+    // the review or the limits below, so the bridge stays off.
+    super(info, capabilities, { ...options, webMcpBridge: false });
     this._calls = [];
     this._arguments = {};
     this._lastRefresh = 0;
     this.onrefresh = null;
+    this.ontoolinput = undefined; // the setter below remembers the arguments even for a component that never listens
     const refresh = () => { void this.refresh(false); };
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
     window.addEventListener("focus", refresh);

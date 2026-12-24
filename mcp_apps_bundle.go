@@ -3,11 +3,11 @@
 package main
 
 // mcp_apps_bundle - the vendored MCP Apps browser bundle
-// (@modelcontextprotocol/ext-apps 2.0.3, the package's own self-contained
+// (@modelcontextprotocol/ext-apps 2.2.0, the package's own self-contained
 // `app-with-deps.js` ES module). It is embedded here only; nothing serves it
 // yet. Provenance, registry integrity, per-file sha256 and the licenses live in
 // embedded/mcp-apps/VENDOR.json and are re-verified by mcp_apps_bundle_test.go.
-// `!cli` keeps the ~410 KB bundle out of CLI-only builds.
+// `!cli` keeps the ~260 KB bundle out of CLI-only builds.
 
 import (
 	"crypto/sha256"

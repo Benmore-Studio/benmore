@@ -22,6 +22,6 @@ permissively licensed. Run `go mod download` and consult each module's LICENSE
 file for the authoritative text.
 
 The embedded MCP Apps browser bundle (embedded/mcp-apps/, vendored from the npm
-package @modelcontextprotocol/ext-apps 2.0.3, bundling @modelcontextprotocol/client,
+package @modelcontextprotocol/ext-apps 2.2.0, bundling @modelcontextprotocol/client,
 @modelcontextprotocol/core, zod and content-type) is used under MIT and Apache-2.0.
 The license texts and exact provenance are in embedded/mcp-apps/.

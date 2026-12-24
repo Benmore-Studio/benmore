@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/benmore-studio/benmark v0.1.1
-	github.com/dlclark/regexp2/v2 v2.14.0
+	github.com/dlclark/regexp2/v2 v2.15.0
 	github.com/dop251/goja v0.0.0-20261023133238-1622cea953df
 	github.com/google/jsonschema-go v0.4.4
 	github.com/mattn/go-sqlite3 v1.14.52
@@ -46,7 +46,7 @@ require (
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
-	github.com/chromedp/cdproto v0.161.9
+	github.com/chromedp/cdproto v0.162.4
 	github.com/chromedp/chromedp v0.24.8
 	github.com/go-json-experiment/json v0.0.0-20260214004413-d219187c3433 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
