@@ -51,13 +51,11 @@ func init() {
 
 // needsStableSecret returns true when the invocation is a long-running
 // server command (serve / host / router) that needs CSRF + signed-URL
-// tokens to survive process restarts. CLI subcommands return false and
-// silence the warning. Default: true - when we can't tell what's being
-// run (no args), assume server mode so we don't accidentally hide a
-// real misconfig.
+// tokens to survive process restarts. CLI subcommands, a request for help and
+// a bare `benmore` (it prints the usage and exits) return false.
 func needsStableSecret(args []string) bool {
-	if len(args) < 2 {
-		return true
+	if len(args) < 2 || cliArgsRequestHelp(args[2:]) {
+		return false
 	}
 	switch args[1] {
 	case "serve", "host", "router", "dev":
@@ -142,6 +140,12 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc(fmt.Sprintf("POST %s", app.Paths.Login), func(w http.ResponseWriter, r *http.Request) {
 		handleLogin(w, r, app)
 	})
+	if login := configuredLoginPath(app.Design); login == app.Paths.Login && login != defaultLoginPath {
+		// The page moved, the address bm.auth.signIn posts to did not.
+		mux.HandleFunc("POST "+defaultLoginPath, func(w http.ResponseWriter, r *http.Request) {
+			handleLogin(w, r, app)
+		})
+	}
 	mux.HandleFunc(fmt.Sprintf("POST %s", app.Paths.Signup), func(w http.ResponseWriter, r *http.Request) {
 		handleSignup(w, r, app)
 	})
@@ -150,6 +154,9 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	})
 	mux.HandleFunc(fmt.Sprintf("POST %s", app.Paths.VerifyOTP), func(w http.ResponseWriter, r *http.Request) {
 		handleVerifyOTP(w, r, app)
+	})
+	mux.HandleFunc(fmt.Sprintf("POST %s"+otpResendSuffix, app.Paths.VerifyOTP), func(w http.ResponseWriter, r *http.Request) {
+		handleResendOTP(w, r, app)
 	})
 
 	// Password reset
@@ -160,12 +167,21 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc(fmt.Sprintf("POST %s", app.Paths.ResetPassword), func(w http.ResponseWriter, r *http.Request) {
 		handleResetPassword(w, r, app)
 	})
+	mux.HandleFunc("GET /api/_auth/reset-password", func(w http.ResponseWriter, r *http.Request) {
+		handleResetLinkCheck(w, r, app)
+	})
 	mux.HandleFunc(fmt.Sprintf("GET %s", app.Paths.VerifyEmail), func(w http.ResponseWriter, r *http.Request) {
 		handleVerifyEmail(w, r, app)
 	})
 	// A link opened outside the account's session proves the password here.
 	mux.HandleFunc(fmt.Sprintf("POST %s", app.Paths.VerifyEmail), func(w http.ResponseWriter, r *http.Request) {
 		handleVerifyEmailConfirm(w, r, app)
+	})
+	mux.HandleFunc("POST /api/_auth/resend-verification", func(w http.ResponseWriter, r *http.Request) {
+		handleResendVerification(w, r, app)
+	})
+	mux.HandleFunc("POST /api/_auth/users", func(w http.ResponseWriter, r *http.Request) {
+		handleCreateAccount(w, r, app)
 	})
 
 	// CSRF token fetch - for vanilla-HTML apps that prefer fetching the
@@ -223,6 +239,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			row["id"] = sessionOpaqueID(storedID)
 			row["current"] = storedID == session.ID
 		}
+		noStorePrivate(w)
 		httpJSON(w, http.StatusOK, map[string]any{"sessions": rows})
 	})
 
@@ -239,7 +256,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		targetHash := r.PathValue("id")
@@ -308,7 +325,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 
@@ -464,7 +481,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc("POST /api/_auth/end-impersonation", func(w http.ResponseWriter, r *http.Request) {
 		// CSRF protection
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// Restore the ORIGINATING admin session recorded on this impersonation
@@ -605,7 +622,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 			if !isBearerAuth(r) && !validateCSRF(r) {
-				httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+				writeCSRFRefused(w, "invalid CSRF token")
 				return
 			}
 			var body struct {
@@ -714,7 +731,7 @@ func registerAuthRoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 			if !isBearerAuth(r) && !validateCSRF(r) {
-				httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+				writeCSRFRefused(w, "invalid CSRF token")
 				return
 			}
 			if session.ActingAsGroup == "" {

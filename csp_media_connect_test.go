@@ -35,6 +35,16 @@ func TestPageCSPConnectSrcAllowsMediaCDN(t *testing.T) {
 		}
 	}
 
+	// A row keeps the URL it was stored with, so an earlier domain still
+	// listed for this deployment loads too.
+	cfg.LegacyCDNDomains = []string{"old-media.example.test"}
+	for _, directive := range []string{"img_src", "media_src", "connect_src"} {
+		got := " " + pageCSPDirectives(&App{Dir: t.TempDir()})[directive] + " "
+		if !strings.Contains(got, " https://media.example.test ") || !strings.Contains(got, " https://old-media.example.test ") {
+			t.Errorf("%s %q lacks a media domain", directive, got)
+		}
+	}
+
 	// Without a media CDN (local-disk uploads are same-origin) nothing changes.
 	withPlatformMedia(t, nil)
 	if got := pageCSPDirectives(&App{Dir: t.TempDir()})["connect_src"]; strings.Contains(got, "media.example.test") {

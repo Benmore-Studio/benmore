@@ -66,7 +66,7 @@ func TestFlowOversizedJSONBodyAnswers413(t *testing.T) {
 		t.Fatalf("a body under the limit must bind: %d %s", under.Code, under.Body.String())
 	}
 	over := runProbeGHAFlow(t, app, bodyLimitFlow, `{"text":"`+strings.Repeat("x", 1100000)+`"}`)
-	bodyTooLargeAnswer(t, "flow JSON body", over, flowVerifyBodyMaxBytes)
+	bodyTooLargeAnswer(t, "flow JSON body", over, flowJSONBodyDefaultBytes)
 	var runs int
 	if err := app.DB.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&runs); err != nil || runs != 1 {
 		t.Fatalf("the oversized request ran a step: runs=%d err=%v", runs, err)
@@ -74,7 +74,7 @@ func TestFlowOversizedJSONBodyAnswers413(t *testing.T) {
 
 	// A flow with declared inputs answers 413 with the limit too.
 	withInputs := strings.Replace(bodyLimitFlow, "    path: /api/big\n", "    path: /api/big\n    inputs:\n      text: { type: string }\n", 1)
-	bodyTooLargeAnswer(t, "flow with inputs", runProbeGHAFlow(t, app, withInputs, `{"text":"`+strings.Repeat("x", 1100000)+`"}`), flowVerifyBodyMaxBytes)
+	bodyTooLargeAnswer(t, "flow with inputs", runProbeGHAFlow(t, app, withInputs, `{"text":"`+strings.Repeat("x", 1100000)+`"}`), flowJSONBodyDefaultBytes)
 }
 
 // A `parse: body` step reads the same 1 MiB, and a form body over net/http's
@@ -114,7 +114,7 @@ jobs:
 	if ok := call("text/plain", `{"a":1}`); ok.Code != http.StatusOK {
 		t.Fatalf("a small body must parse: %d %s", ok.Code, ok.Body.String())
 	}
-	bodyTooLargeAnswer(t, "parse step JSON", call("text/plain", `{"a":"`+strings.Repeat("x", 1100000)+`"}`), flowVerifyBodyMaxBytes)
+	bodyTooLargeAnswer(t, "parse step JSON", call("text/plain", `{"a":"`+strings.Repeat("x", 1100000)+`"}`), flowJSONBodyDefaultBytes)
 	bodyTooLargeAnswer(t, "parse step form", call("application/x-www-form-urlencoded", "a="+strings.Repeat("x", int(netHTTPMaxFormBytes))), netHTTPMaxFormBytes)
 	var runs int
 	if err := app.DB.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&runs); err != nil || runs != 1 {

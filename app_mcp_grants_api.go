@@ -109,7 +109,7 @@ func serveAppMCPGrantRevoke(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	if !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 	id := r.PathValue("id")

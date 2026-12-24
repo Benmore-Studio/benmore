@@ -135,6 +135,13 @@ func authzWarnings(dir string) []CheckFinding {
 	for _, msg := range memberOfReferenceWarnings(dir, access) {
 		warn(msg)
 	}
+	if group != nil && group.ActiveField != "" {
+		if view, ok := sourceMembershipSchemaView(dir); ok {
+			if msg := groupActiveFieldWarning(group, view); msg != "" {
+				warn(msg)
+			}
+		}
+	}
 	for _, msg := range groupKeyedBroadReadWarnings(access, group, models) {
 		warn(msg)
 	}
@@ -148,21 +155,74 @@ func authzWarnings(dir string) []CheckFinding {
 	if msg := rolesWithoutTableScopesWarning(roles, models); msg != "" {
 		warn(msg)
 	}
+	for _, msg := range rolesLeaveOutOpenTablesWarnings(access, roles, models) {
+		warn(msg)
+	}
 	for _, msg := range roleModeOwnerRowsWarnings(access, group, roles, models) {
+		warn(msg)
+	}
+	for _, msg := range writeWithoutUpdateDeleteWarnings(access, group, models) {
+		warn(msg)
+	}
+	for _, msg := range publicReadWhenIgnoredWarnings(access, group, parseScopes(appYAML), models) {
+		warn(msg)
+	}
+	if msg := textActiveFieldWarning(group, models); msg != "" {
 		warn(msg)
 	}
 	wsRooms := parseWSRooms(appYAML)
 	for _, msg := range wsRoomRuleWarnings(dir, wsRooms) {
 		warn(msg)
 	}
-	if msg := dynamicWSRoomWarning(dir, wsRooms); msg != "" {
+	var declared struct {
+		Features map[string]any `yaml:"features"`
+	}
+	_ = yamlUnmarshal(appYAML, &declared) // a file that does not parse is another check's finding
+	wsAnonymous := parseFeaturesConfig(declared.Features).WSAnonymous
+	if msg := dynamicWSRoomWarning(dir, wsRooms, wsAnonymous != nil && *wsAnonymous); msg != "" {
 		findings = append(findings, CheckFinding{Severity: "warning", Source: "security", File: "static/", Message: msg})
 	}
 	findings = append(findings, unmaskOwnerAliasWarnings(dir)...)
 	if msg := mfaSetupPageWarning(dir, appYAML); msg != "" {
 		warn(msg)
 	}
-	return findings
+	return append(findings, authSetupWarnings(dir, appYAML, group, access, roles, wsRooms)...)
+}
+
+// readAuditWarnings flags an auth: block that reads as if it audited reads and
+// records none: auth.read_audit_sync (how an event is written) with no
+// auth.read_audit (whose reads are recorded), and an auth.read_audit entry
+// that is no table's name. Under compliance: hipaa neither can happen
+// (complianceAppYAMLProblem, hipaaReadAuditTablesProblem).
+func readAuditWarnings(appYAML []byte, known func(table string) bool) []string {
+	var doc struct {
+		Compliance string         `yaml:"compliance"`
+		Auth       map[string]any `yaml:"auth"`
+	}
+	if err := decodeConfigYAML(appYAML, &doc); err != nil || doc.Compliance == complianceHIPAA {
+		return nil
+	}
+	list, set := doc.Auth["read_audit"]
+	if !set {
+		if on, _ := doc.Auth["read_audit_sync"].(bool); on {
+			return []string{"app.yaml: auth.read_audit_sync is on and auth.read_audit is not set, so no read is recorded. read_audit_sync only says that an event is written before the read answers. Name the tables whose reads to record: auth.read_audit: \"contacts,deals\", or \"*\" for every table."}
+		}
+		return nil
+	}
+	text, _ := list.(string)
+	if strings.TrimSpace(text) == "*" {
+		return nil
+	}
+	var unknown []string
+	for _, name := range splitComma(text) {
+		if !known(name) {
+			unknown = append(unknown, fmt.Sprintf("%q", name))
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("app.yaml: auth.read_audit names %s, which no schema or migration declares as a table. An entry is a table name as stored (snake_case plural) and nothing else, a role included; one that names no table records no reads.", strings.Join(unknown, ", "))}
 }
 
 // mfaSetupPageWarning flags an app that makes accounts enroll MFA before a
@@ -197,18 +257,9 @@ func mfaSetupPageWarning(dir string, appYAML []byte) string {
 	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
 		return ""
 	}
-	page := strings.Trim(strings.SplitN(strings.SplitN(target, "?", 2)[0], "#", 2)[0], "/")
-	if page == "" {
+	files := authStepPageFiles(target)
+	if len(files) == 0 || authStepPageServed(dir, target) {
 		return ""
-	}
-	candidates := []string{"static/" + page + ".html", "static/" + page + "/index.html", page + ".html"}
-	if filepath.Ext(page) != "" {
-		candidates = append(candidates, "static/"+page, page)
-	}
-	for _, c := range candidates {
-		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(c))); err == nil && st.Mode().IsRegular() {
-			return ""
-		}
 	}
 	// Under the hipaa default the builder never wrote the key: name the line
 	// that is in their app.yaml.
@@ -216,7 +267,7 @@ func mfaSetupPageWarning(dir string, appYAML []byte) string {
 	if hipaaDefault {
 		who, locked = "compliance: hipaa makes every account enroll MFA (under it auth.require_mfa_for_roles defaults to \"*\") and sends each one", "Every account"
 	}
-	return fmt.Sprintf("app.yaml: %s to %s to enroll an authenticator before it gets a session, but no page serves %s (looked for %s). %s is locked out at sign-in. Add the page (the scaffold's static/mfa-setup.html) or point auth.mfa_setup_redirect at the page that enrolls.", who, target, target, strings.Join(candidates, ", "), locked)
+	return fmt.Sprintf("app.yaml: %s to %s to enroll an authenticator before it gets a session, but no page serves %s (looked for %s). %s is locked out at sign-in. Add the page (the scaffold's static/mfa-setup.html) or point auth.mfa_setup_redirect at the page that enrolls.", who, target, target, strings.Join(files, ", "), locked)
 }
 
 // unmaskOwnerAliasWarnings flags `owner` or `self` in an encrypted field's
@@ -404,9 +455,11 @@ func memberOfSelfJoinWarnings(access *AccessConfig, group *GroupConfig, models [
 		return nil
 	}
 	membership := map[string]bool{}
-	for _, ops := range access.rules {
+	for table, ops := range access.rules {
 		for _, mode := range ops {
-			if rule := parseMemberOf(mode); rule != nil {
+			// A table that names itself through its id (the person is in one
+			// of its own columns) gives a new row's creator no other row.
+			if rule := parseMemberOf(mode); rule != nil && !(identIs(table, rule.Table) && identIs(rule.JoinCol, "id")) {
 				membership[rule.Table] = true
 			}
 		}
@@ -598,47 +651,29 @@ var dynamicRoomRe = regexp.MustCompile("\\broom\\(\\s*(`[^`]*\\$\\{|['\"][^'\"]*
 // dynamicWSRoomWarning flags per-entity WebSocket rooms used with no
 // ws_rooms: rule: undeclared rooms are open to any connection that knows
 // (or guesses) the name, so `room(\`chat:${id}\`)` is readable by
-// non-members.
-func dynamicWSRoomWarning(dir string, rules []WSRoomRule) string {
+// non-members. anonymous is features.ws_anonymous: an app that lets visitors
+// connect is also told what a rule does to them.
+func dynamicWSRoomWarning(dir string, rules []WSRoomRule, anonymous bool) string {
 	if len(rules) > 0 {
 		return ""
 	}
 	var hits []string
-	root := filepath.Join(dir, "static")
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".ts", ".tsx", ".js", ".jsx", ".html":
-		default:
-			return nil
-		}
-		if info, err := d.Info(); err != nil || info.Size() > 2<<20 {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
+	walkStaticSource(dir, func(rel string, data []byte) {
 		if dynamicRoomRe.Match(data) {
-			rel, _ := filepath.Rel(dir, path)
 			hits = append(hits, rel)
 		}
-		return nil
 	})
 	if len(hits) == 0 {
 		return ""
 	}
 	sort.Strings(hits)
-	return fmt.Sprintf("%s join WebSocket rooms by a computed name, but app.yaml declares no ws_rooms: rules - any signed-in connection can join an undeclared room and read its messages. Bind the room names to a membership table, e.g. %s for rooms named like chat:42 (the value after `chat:` is checked as room_members.room_id).",
-		strings.Join(hits, ", "), dynamicWSRoomExample)
+	who, visitors := "any signed-in connection", ""
+	if anonymous {
+		who = "any connection"
+		visitors = " A room with a rule refuses visitors who are not signed in. For rooms anonymous visitors must join, leave them without a rule, use names that cannot be guessed, and send no private data through them."
+	}
+	return fmt.Sprintf("%s join WebSocket rooms by a computed name, but app.yaml declares no ws_rooms: rules - %s can join an undeclared room and read its messages. Bind the room names to a membership table, e.g. %s for rooms named like chat:42 (the value after `chat:` is checked as room_members.room_id).%s",
+		strings.Join(hits, ", "), who, dynamicWSRoomExample, visitors)
 }
 
 // dynamicWSRoomExample is the rule dynamicWSRoomWarning tells an author to
@@ -720,6 +755,106 @@ func roleModeOwnerRowsWarnings(access *AccessConfig, group *GroupConfig, roles *
 	return out
 }
 
+// writeWithoutUpdateDeleteWarnings flags a table whose creates are closed to
+// ordinary users (`write:` off, admin, role: or perm:) while its updates or
+// deletes have no rule at all. `write` covers creates only, so those fall to
+// the implicit default, which opens them to the owner or, with the tenant
+// key, to every member of the tenant. The groups membership table is left
+// out: with no rule its changes take a tenant admin.
+func writeWithoutUpdateDeleteWarnings(access *AccessConfig, group *GroupConfig, models []PrismaModel) []string {
+	if access == nil {
+		return nil
+	}
+	var out []string
+	for _, m := range models {
+		if group != nil && identIs(m.Table, group.Table) {
+			continue
+		}
+		mode, declared := access.TableDeclaredModeFor(m.Table, OpWrite)
+		if !declared || !(mode == "off" || mode == "admin" || strings.HasPrefix(mode, "role:") || strings.HasPrefix(mode, "perm:")) {
+			continue
+		}
+		hasUID, hasGroup := modelShape(models, m.Table, group)
+		who, confirm := "the user whose id is in the row's user_id", "self"
+		switch {
+		case hasGroup:
+			who, confirm = fmt.Sprintf("every member of the row's tenant (%s), whoever created the row", group.Key), "group"
+		case !hasUID:
+			continue // the implicit default is admin
+		}
+		var open, closed, confirmed []string
+		for _, op := range []AccessOp{OpUpdate, OpDelete} {
+			if _, ok := access.DeclaredModeFor(m.Table, op); !ok {
+				open = append(open, string(op))
+				closed = append(closed, fmt.Sprintf("`%s: admin`", op))
+				confirmed = append(confirmed, fmt.Sprintf("`%s: %s`", op, confirm))
+			}
+		}
+		if len(open) == 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("access.%s: `write: %s` covers creates only, and %s has no rule: today %s may %s a row. Under access.%s add %s to close it, or %s to say it is meant.",
+			m.Table, mode, strings.Join(open, " and "), who, strings.Join(open, " or "), m.Table, strings.Join(closed, " and "), strings.Join(confirmed, " and ")))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// publicReadWhenIgnoredWarnings flags a scopes.<table>.public_read_when on a
+// table whose read mode is anon or everyone: those modes serve every row, so
+// the condition filters nothing.
+func publicReadWhenIgnoredWarnings(access *AccessConfig, group *GroupConfig, scopes map[string]ScopeConfig, models []PrismaModel) []string {
+	var out []string
+	for table := range scopes {
+		hasUID, hasGroup := modelShape(models, table, group)
+		mode := access.ModeFor(table, OpRead, hasUID, hasGroup)
+		if !access.ReadAllowsBroaderRows(mode) {
+			continue
+		}
+		who := "anyone, signed in or not,"
+		if mode == "everyone" {
+			who = "every signed-in user"
+		}
+		fix := "write `read: admin` and serve the rows it names from a flow whose SQL carries the condition"
+		if hasUID || hasGroup {
+			private := "group"
+			if !hasGroup {
+				private = "self"
+			}
+			fix = fmt.Sprintf("write `read: %s`: signed-in users then read their own scope and the rows it names", private)
+			if mode == "anon" {
+				fix += ", and visitors get them from a flow with `auth: none` whose SQL carries the condition"
+			}
+		}
+		out = append(out, fmt.Sprintf("scopes.%s.public_read_when is not applied: access.%s.read is `%s`, so %s reads every row, the ones the condition leaves out included. To publish only the rows the condition names, %s. If every row is meant to be read, remove public_read_when.",
+			table, table, mode, who, fix))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// textActiveFieldWarning flags a groups.active_field that names a text
+// column. A membership is live unless the value is one of the few words that
+// mean off (membershipLiveConds), so a status word such as `suspended` leaves
+// the member inside the tenant.
+func textActiveFieldWarning(group *GroupConfig, models []PrismaModel) string {
+	if group == nil || group.ActiveField == "" {
+		return ""
+	}
+	for _, m := range models {
+		if !identIs(m.Table, group.Table) {
+			continue
+		}
+		for _, f := range m.Fields {
+			if identIs(f.Column, group.ActiveField) && f.Type == "TEXT" {
+				return fmt.Sprintf("groups.active_field is %s.%s, a text column: every value except empty, 0, false, no and off counts as active, so a member whose %s is `suspended` or `inactive` still gets into the tenant. Add a Boolean column to the model (`active Boolean @default(true)`), write `active_field: active` under groups:, and set it to false when a member is switched off.",
+					m.Table, f.Column, f.Column)
+			}
+		}
+	}
+	return ""
+}
+
 // ownerScopedRoleMode reports a role: or perm: mode that an owner-scoped
 // table narrows for some holder. A mode only `admin` passes is not: on a
 // table without the tenant key only a global admin holds it there, and
@@ -797,4 +932,61 @@ func rolesWithoutTableScopesWarning(roles *RolesConfig, models []PrismaModel) st
 		return "app.yaml: roles: does not declare `user`, the role every new account holds, so those accounts get no scopes and every auto-CRUD call 403s for them. Declare `user` with its table scopes, or add `table_scopes: access` at the top level of app.yaml to let access: alone decide table access."
 	}
 	return ""
+}
+
+// rolesLeaveOutOpenTablesWarnings flags tables an access: rule opens to
+// ordinary users while the `user` role's scopes name other tables and not
+// these: the scope check refuses the call before the access rule is asked, so
+// the two blocks contradict each other. A roles: block that names no table,
+// or does not declare `user`, is rolesWithoutTableScopesWarning's.
+func rolesLeaveOutOpenTablesWarnings(access *AccessConfig, roles *RolesConfig, models []PrismaModel) []string {
+	if access == nil || roles == nil || roles.TablesFromAccess {
+		return nil
+	}
+	if _, declared := roles.Roles["user"]; !declared {
+		return nil
+	}
+	scopes := roles.ResolveRoleScopes("user")
+	user := &Session{Scopes: scopes}
+	namesTable := false
+	var refused []string
+	for _, m := range models {
+		for _, scope := range strings.Fields(scopes) {
+			if resource, _ := parseScope(scope); resource == m.Table || resource == "*" {
+				namesTable = true
+			}
+		}
+		var ops []string
+		for _, op := range describedAccessOps {
+			action := "write"
+			switch op {
+			case OpRead:
+				action = "read"
+			case OpDelete:
+				action = "delete"
+			}
+			if mode, ok := access.TableDeclaredModeFor(m.Table, op); ok && admitsOrdinaryUsers(mode) && !hasScope(user, m.Table, action) {
+				ops = append(ops, fmt.Sprintf("%s (%s)", op, mode))
+			}
+		}
+		if len(ops) > 0 {
+			refused = append(refused, m.Table+": "+strings.Join(ops, ", "))
+		}
+	}
+	if !namesTable || len(refused) == 0 {
+		return nil
+	}
+	sort.Strings(refused)
+	return []string{fmt.Sprintf("app.yaml: roles: and access: disagree. The access rules open these to ordinary users, but the scopes of the `user` role do not allow them, so an account with only that role gets 403 `scope denied`: %s. Add `table_scopes: access` at the top level of app.yaml to let access: alone decide who reaches a table, or add the tables to the `user` scopes; if the 403 is meant, say so in the access rule (`admin` or a role).",
+		strings.Join(refused, "; "))}
+}
+
+// admitsOrdinaryUsers reports an access mode that lets in an account holding
+// no special role.
+func admitsOrdinaryUsers(mode string) bool {
+	switch mode {
+	case "anon", "everyone", "self", "group":
+		return true
+	}
+	return strings.HasPrefix(mode, "member-of:") || strings.HasPrefix(mode, "owner_or_role:")
 }

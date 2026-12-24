@@ -8,6 +8,7 @@
     "ssr_tag",
     "one_per_table",
     "timeout_effects",
+    "heartbeat",
     "encrypted_state",
     "create_null_state",
     "state_column_names",

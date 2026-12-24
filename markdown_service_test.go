@@ -14,7 +14,7 @@ import (
 func markdownTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	registerMarkdownRoutes(mux)
+	registerMarkdownRoutes(mux, &App{})
 	return httptest.NewServer(mux)
 }
 
@@ -53,6 +53,39 @@ func TestMarkdownEndpointRendersRichAndSafe(t *testing.T) {
 	for _, bad := range []string{"<script", "alert(1)"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("XSS leak %q in output: %q", bad, out)
+		}
+	}
+}
+
+// A frame the page policy blocks is a link; one it allows stays a frame.
+func TestMarkdownFramesFollowFrameSrc(t *testing.T) {
+	t.Cleanup(resetMarkdownRateLimiters)
+	render := func(frameSrc, text string) string {
+		t.Helper()
+		app := &App{Design: &DesignConfig{CSP: map[string]string{"frame_src": frameSrc}}}
+		mux := http.NewServeMux()
+		registerMarkdownRoutes(mux, app)
+		body, _ := json.Marshal(markdownReq{Text: text})
+		r := httptest.NewRequest("POST", "/_internal/markdown", strings.NewReader(string(body)))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	const youtube, vimeo = "![Demo](https://www.youtube.com/watch?v=abc_123)", "![Demo](https://vimeo.com/12345)"
+	for _, c := range []struct{ frameSrc, text, want, not string }{
+		{"", youtube, `href="https://www.youtube.com/watch?v=abc_123"`, "<iframe"},
+		{"", vimeo, `href="https://vimeo.com/12345"`, "<iframe"},
+		{"https://player.vimeo.com", youtube, "<a ", "<iframe"},
+		{"https://www.youtube.com https://player.vimeo.com", youtube, "<iframe", "<a "},
+		{"https://*.vimeo.com", vimeo, "<iframe", "<a "},
+		{"https:", vimeo, "<iframe", "<a "},
+		{"", "![Sheet](/files/a.pdf)", "<iframe", "<a "},
+		{"", "![Sheet](https://files.example.net/a.pdf)", `href="https://files.example.net/a.pdf"`, "<iframe"},
+		{"", "![Sheet](https://example.com/a.pdf)", "<iframe", "<a "}, // the app's own host
+	} {
+		if out := render(c.frameSrc, c.text); !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("frame_src %q, %s: %s", c.frameSrc, c.text, out)
 		}
 	}
 }
@@ -373,7 +406,7 @@ func TestMarkdownPOSTRateLimitedWhileStaticGETExempt(t *testing.T) {
 	t.Cleanup(resetMarkdownRateLimiters)
 
 	mux := http.NewServeMux()
-	registerMarkdownRoutes(mux)
+	registerMarkdownRoutes(mux, &App{})
 	outer := NewRateLimiter(3, time.Minute)
 	h := RateLimitMiddleware(outer, mux)
 

@@ -1,0 +1,12 @@
+[
+  "Keep the answer of a slow query for a few minutes: a table with a key, the value and when it expires. The step that computes it writes with an upsert, so two requests at once store one row.",
+  {
+    "file": "schema.prisma",
+    "content": "model SavedResult {\n  key       String @id\n  value     String\n  expiresAt String @map(\"expires_at\")\n  @@map(\"saved_results\")\n}"
+  },
+  {
+    "file": "flows/totals.yaml",
+    "content": "on:\n  request:\n    method: POST\n    path: /api/totals\n    auth: required\njobs:\n  totals:\n    steps:\n      - id: saved\n        run: sql\n        with: { query: \"SELECT value FROM saved_results WHERE key = 'totals' AND expires_at > datetime('now')\" }\n      - if: ${{ !steps.saved.outputs.rows }}\n        run: sql\n        with:\n          query: |\n            INSERT INTO saved_results (key, value, expires_at)\n            SELECT 'totals', json_object('orders', count(*), 'amount', coalesce(sum(total), 0)), datetime('now', '+5 minutes')\n            FROM orders WHERE true\n            ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at\n      - id: answer\n        run: sql\n        with: { query: \"SELECT value FROM saved_results WHERE key = 'totals'\" }\n      - run: respond\n        with: { status: 200, content_type: application/json, body: \"${{ steps.answer.outputs.value }}\" }"
+  },
+  "Everything the answer depends on belongs in the key: with `WHERE user_id = :user_id` in the query, store it as `'totals:' || :user_id`, or one person gets another's numbers. Give the table `{ all: admin }` under access:. To drop a result early, `DELETE FROM saved_results WHERE key = 'totals'` in the flow that changes the data. A page's `<query cache=\"5m\">` does all of this by itself (api({at:\"frontend\"}) query_tags)."
+]

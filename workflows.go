@@ -116,7 +116,7 @@ func handleTransition(w http.ResponseWriter, r *http.Request, app *App, wf *Work
 
 	// 3. Validate CSRF (skip Bearer)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 

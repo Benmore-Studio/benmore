@@ -22,7 +22,7 @@ import (
 const jobErrorRedactToken = "fixture-outbound-token-ABCDEF123456"
 
 // jobErrorRedactApp is an app with the jobs API, an admin session and the
-// partner token in its env. The flow's host is unresolvable, so its api step
+// partner token in its env. The flow's host is a private address, so its api step
 // stops at the SSRF guard with the whole URL in the error, as an upstream
 // 404 does, without reaching the network.
 func jobErrorRedactApp(t *testing.T) (*App, *http.ServeMux, string) {
@@ -55,7 +55,7 @@ func jobErrorSecrets() []string {
 
 func checkJobErrorRedacted(t *testing.T, surface, text string) {
 	t.Helper()
-	checkJobErrorRedactedHost(t, surface, text, "partner.invalid")
+	checkJobErrorRedactedHost(t, surface, text, "127.0.0.1")
 }
 
 func checkJobErrorRedactedHost(t *testing.T, surface, text, host string) {
@@ -197,7 +197,7 @@ func TestJobErrorReadsRedactStoredSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := "SECURITY: blocked API request to private URL: https://partner.invalid/status/404/" + jobErrorRedactToken + "?key=" + jobErrorRedactToken
+	raw := "SECURITY: blocked API request to private URL: https://127.0.0.1/status/404/" + jobErrorRedactToken + "?key=" + jobErrorRedactToken
 	if _, err := app.DB.Exec("UPDATE _benmore_jobs SET status = 'failed', error = ? WHERE id = ?", raw, id); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestJobErrorReadsRedactStoredSecrets(t *testing.T) {
 func TestCronAndEventFlowErrorsAreRedacted(t *testing.T) {
 	app, _, _ := jobErrorRedactApp(t)
 	call := FlowStep{Name: "call", Type: "api", API: &FlowAPICall{Method: "GET",
-		URL: "https://partner.invalid/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}
+		URL: "https://127.0.0.1/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}
 
 	var cronErr error
 	logs := captureLog(t, func() {
@@ -256,7 +256,7 @@ func TestScheduledFlowFailureLogIsRedacted(t *testing.T) {
 	auditExec(t, app.DB, "INSERT INTO members(org_id,email) VALUES ('a','delegate@example.com')")
 	app.Flows = []Flow{{Name: "partner_sync", Auth: "required", Trigger: FlowTrigger{Type: "http", Method: "POST"},
 		Steps: []FlowStep{{Name: "call", Type: "api", API: &FlowAPICall{Method: "GET",
-			URL: "https://partner.invalid/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}}}}
+			URL: "https://127.0.0.1/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}}}}
 	if w := auditPost(mux, sid, "/api/_scheduled", "", `{"kind":"flow","flow":"partner_sync","run_at":"2000-01-01T00:00:00Z"}`, true); w.Code != 200 {
 		t.Fatalf("schedule failed: %d %s", w.Code, w.Body.String())
 	}

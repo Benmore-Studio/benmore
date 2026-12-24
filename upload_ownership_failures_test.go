@@ -35,10 +35,10 @@ func TestPulledFileRefusesOwnershipWriteFailure(t *testing.T) {
 
 func TestPrivateUploadOwnerNeedsDatabaseAndKeepsExistingOwner(t *testing.T) {
 	t.Parallel()
-	if err := recordUploadOwner(&App{}, nil, "uploads/private/fixture.pdf"); err == nil {
+	if err := recordUploadOwner(&App{}, nil, "uploads/private/fixture.pdf", uploadFacts{}); err == nil {
 		t.Fatal("private ownership accepted without a database")
 	}
-	if err := recordUploadOwner(nil, nil, "uploads/public/fixture.pdf"); err != nil {
+	if err := recordUploadOwner(nil, nil, "uploads/public/fixture.pdf", uploadFacts{}); err != nil {
 		t.Fatalf("public upload unexpectedly needs ownership: %v", err)
 	}
 	dir := t.TempDir()

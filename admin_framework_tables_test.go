@@ -280,7 +280,7 @@ func TestAdminPanelStillWritesUsersTable(t *testing.T) {
 	}
 	w, _ = f.post("/_admin/api/_benmore_users/delete/"+fmt.Sprint(newID), url.Values{})
 	var left int
-	f.app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE id = ?", newID).Scan(&left)
+	f.app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_users WHERE id = ? AND deactivated_at IS NULL", newID).Scan(&left)
 	if left != 0 {
 		t.Fatalf("delete a user: %d %s", w.Code, w.Body.String())
 	}

@@ -13,6 +13,8 @@ csp:
 #                                  connect_src: "https://api.mapbox.com https://events.mapbox.com"
 #   Stripe Checkout (iframe)       script_src:  "https://js.stripe.com"
 #                                  frame_src:   "https://js.stripe.com https://hooks.stripe.com"
+#   Audio or video elsewhere       media_src:   "https://video.example.com"
+#   A worker from a blob URL       worker_src:  "blob:"
 #   A stylesheet and its fonts     style_src:   "https://cdn.example.com"   (the <link rel="stylesheet">)
 #   on another origin              font_src:    "https://cdn.example.com"   (the font files its @font-face loads)
 #   Embeddable share pages         frame_ancestors: "*"   (third-party sites / LLM-host widgets may iframe the app)

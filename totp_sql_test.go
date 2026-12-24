@@ -162,3 +162,48 @@ func currentTOTPCode(t *testing.T, secretB32 string) string {
 	}
 	return code
 }
+
+// A flow binds submitted digits as a number unless they begin with a zero, so
+// the check a flow makes must accept both forms of a right code and refuse
+// every other value without an error.
+func TestTOTPSQLInAFlowAcceptsEveryCode(t *testing.T) {
+	app := expectRowsApp(t)
+	mustExec(t, app.DB, `CREATE TABLE factors (id INTEGER PRIMARY KEY, secret TEXT)`)
+	source := responseValueFlow("", `      - id: ok
+        run: sql
+        with:
+          query: "SELECT benmore_totp_valid(secret, :code) AS v FROM factors"
+      - run: respond
+        with: { body: { ok: "${{ steps.ok.outputs.v }}" } }
+`)
+	code := map[bool]string{}
+	secrets := map[bool]string{}
+	for tries := 0; len(code) < 2 && tries < 2000; tries++ {
+		secret := newTOTPSecret(t)
+		current := currentTOTPCode(t, secret)
+		zero := current[0] == '0'
+		code[zero], secrets[zero] = current, secret
+	}
+	for zero, current := range code {
+		mustExec(t, app.DB, `DELETE FROM factors`)
+		mustExec(t, app.DB, `INSERT INTO factors (secret) VALUES ('`+secrets[zero]+`')`)
+		wrong := "1" + current[1:]
+		if wrong == current {
+			wrong = "2" + current[1:]
+		}
+		for _, tc := range []struct {
+			body string
+			want string
+		}{
+			{`{"code":"` + current + `"}`, `{"ok":1}`},
+			{`{"code":"` + wrong + `"}`, `{"ok":0}`},
+			{`{"code":"1.5"}`, `{"ok":0}`},
+			{`{"code":null}`, `{"ok":0}`},
+		} {
+			rr := runProbeGHAFlow(t, app, source, tc.body)
+			if rr.Code != 200 || !jsonEqual(t, rr.Body.String(), tc.want) {
+				t.Errorf("leading zero %v, %s: %d %s, want %s", zero, tc.body, rr.Code, rr.Body.String(), tc.want)
+			}
+		}
+	}
+}

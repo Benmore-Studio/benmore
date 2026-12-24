@@ -137,16 +137,18 @@ func base64CharToInt(c byte) (int, bool) {
 	return 0, false
 }
 
+// inlineSourceMapMarker starts the line esbuild ends a bundle with.
+const inlineSourceMapMarker = "//# sourceMappingURL=data:application/json;base64,"
+
 func inlineSourceMap(bundle []byte) ([]byte, bool) {
 	if len(bundle) > 16<<20 {
 		return nil, false
 	}
-	const marker = "//# sourceMappingURL=data:application/json;base64,"
-	i := bytes.LastIndex(bundle, []byte(marker))
+	i := bytes.LastIndex(bundle, []byte(inlineSourceMapMarker))
 	if i < 0 {
 		return nil, false
 	}
-	encoded := bundle[i+len(marker):]
+	encoded := bundle[i+len(inlineSourceMapMarker):]
 	if end := bytes.IndexByte(encoded, '\n'); end >= 0 {
 		encoded = encoded[:end]
 	}
@@ -203,6 +205,7 @@ func symbolicateFrames(app *App, frames []errorFrame) ([]errorFrame, bool) {
 	type cachedBundle struct {
 		path, version string
 		bundle        []byte
+		compiled      bool
 	}
 	bundles := map[string]cachedBundle{}
 	mapped := 0
@@ -215,12 +218,14 @@ func symbolicateFrames(app *App, frames []errorFrame) ([]errorFrame, bool) {
 		if !seen {
 			if b.path = resolveTSXSource(app.Dir, strings.TrimPrefix(frame.Filename, "/static/")); b.path != "" {
 				var ok bool
+				b.compiled = true
 				if b.bundle, b.version, ok = tsxCachedBundle(b.path); !ok {
 					b.path = ""
 				}
 			}
 			bundles[frame.Filename] = b
 		}
+		out[i].Unmapped = b.compiled
 		if b.path == "" {
 			continue
 		}

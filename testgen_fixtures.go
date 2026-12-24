@@ -393,7 +393,7 @@ func (p *generatedRowPlanner) memberOfParent(table, local string, rule *memberOf
 	}
 	for _, parent := range candidates {
 		pr := memberOfFor(app, parent, OpRead)
-		if pr == nil || !identIs(pr.Table, rule.Table) || !identIs(pr.JoinCol, rule.JoinCol) || !identIs(pr.UserCol, rule.UserCol) || !memberOfAutoJoins(app, parent, pr) {
+		if pr == nil || !identIs(pr.Table, rule.Table) || !identIs(pr.JoinCol, rule.JoinCol) || !identIs(pr.UserCol, rule.UserCol) || !memberOfAutoJoins(app.DB, app, parent, pr) {
 			continue
 		}
 		if !generatedMembershipInsertable(app, rule) {
@@ -651,7 +651,7 @@ func appOwnedPageExpect(app *App, path string, signedIn bool) (expect AppTestExp
 		}
 	}
 	rec := httptest.NewRecorder()
-	if serveStaticHTML(rec, httptest.NewRequest(http.MethodGet, path, nil), app) {
+	if serveStaticHTML(rec, httptest.NewRequest(http.MethodGet, path, nil), app, app.DevMode) {
 		return AppTestExpect{Status: rec.Code}, "", true
 	}
 	return AppTestExpect{}, "", false

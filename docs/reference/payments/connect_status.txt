@@ -1,0 +1,24 @@
+# flows/connect-status.yaml - ask Stripe whether the account can take payments
+on:
+  request: { method: POST, path: /api/connect/status, auth: required }
+jobs:
+  status:
+    steps:
+      - id: org
+        run: sql
+        expect_rows: "=1"
+        with:
+          query: "SELECT o.id, o.stripe_account_id FROM organizations o JOIN org_members m ON m.org_id = o.id WHERE o.id = :org AND m.user_id = :user_id AND m.member_role = 'org_admin' AND o.stripe_account_id <> ''"
+          params: { org: "${{ user.group_id || 0 }}" }
+      - id: account
+        run: api
+        with:
+          url: "https://api.stripe.com/v1/accounts/${{ steps.org.outputs.first.stripe_account_id }}"
+          headers: { Authorization: "Bearer ${{ env.STRIPE_SECRET_KEY }}" }
+      - run: sql
+        expect_rows: "=1"
+        with:
+          query: "UPDATE organizations SET stripe_ready = :ready WHERE id = :org"
+          params: { ready: "${{ steps.account.outputs.json.charges_enabled }}", org: "${{ steps.org.outputs.first.id }}" }
+      - run: respond
+        with: { status: 200, json: { ready: "${{ steps.account.outputs.json.charges_enabled }}", payouts: "${{ steps.account.outputs.json.payouts_enabled }}", submitted: "${{ steps.account.outputs.json.details_submitted }}" } }

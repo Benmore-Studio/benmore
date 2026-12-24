@@ -161,7 +161,7 @@ func TestAppYAMLReadKeysAndValuesAreNotReported(t *testing.T) {
 		}
 		for _, key := range slices.Sorted(maps.Keys(section.Keys)) {
 			value := "\"x\""
-			if section.Section == "recording" || key == "trust_email" {
+			if section.Section == "recording" || section.Section == "request_log" || key == "trust_email" {
 				value = "true" // a switch: a value that is neither true nor false has its own warning or refusal
 			}
 			b.WriteString(indent + key + ": " + value + "\n")
@@ -230,6 +230,7 @@ func TestAppYAMLKeyedSectionsMatchTheLoaders(t *testing.T) {
 		"seo":              {"SEO "},
 		"pwa":              {"PWA "},
 		"recording":        {"Recording ", "rec recorder.go:IsRecordingEnabled"},
+		"request_log":      {"RequestLog "},
 		"roles":            {"val config.go:parseRolesConfig"},
 		"auto_memberships": {"entry config.go:parseAutoMembershipConfig"},
 		"oauth":            {"cfg oauth.go:oauthProvidersForApp"},

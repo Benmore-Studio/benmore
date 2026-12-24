@@ -1,0 +1,11 @@
+`patch(root, html)` in the scaffold's static/lib/dom.ts makes the children of `root` match `html` and touches only what differs, so a view that renders again while someone types keeps the focus, the caret, the scroll place and the listeners of every element that stays. Use it in place of `root.innerHTML = html`.
+
+import bm from 'bm';
+import { patch } from './lib/dom';
+patch(form, String(bm.html`<p role="alert">${error}</p><label>Name <input name="name" value="${tree.name}"></label>`));
+
+- Children are matched by `data-key`, then `id`, then tag in order. Give repeated rows a `data-key`, or a deleted row hands its element to the next one.
+- What a person typed stays until the html names another `value` for that field, and the value of the focused field is never written. To clear a field, set its `.value`.
+- Attributes the html does not have are removed, also ones your script added (an open `<details>`, a class): put that state in the html.
+- `reconcileList` in the same file does this for one keyed list of elements you build yourself.
+- An app without `patch` in its static/lib/dom.ts copies the file from a new scaffold (`benmore new <folder>`).

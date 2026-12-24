@@ -15,8 +15,9 @@ package main
 // `on.request.max_attempts: N` (at most flowJobMaxAttemptsCap). Even then a
 // failed run is repeated only when its failure is one a later run can change
 // (flowFailureRetryable): an outbound call that got no answer, timed out, met
-// an open circuit breaker or was answered 408, 429, 500, 502, 503 or 504, or a
-// busy/locked database. A body that is not JSON, a value missing from scope, a
+// an open circuit breaker or was answered 408, 429, 500, 502, 503 or 504, a
+// mail or text the provider said it did not take (messageStatusError,
+// smtpFailure), or a busy/locked database. A body that is not JSON, a value missing from scope, a
 // refused or failing SQL statement, a 4xx answer: the job fails at once.
 
 import (
@@ -43,31 +44,33 @@ const flowJobMaxAttemptsCap = 5
 const idempotentFlowCrashClaims = 3
 
 // flowMaxAttemptsViolation is the write gate's and `benmore check`'s
-// refusal of an `on.request.max_attempts` the runtime would not honor.
-func flowMaxAttemptsViolation(req *FlowRequestTrigger) string {
-	if req == nil || req.MaxAttempts == nil {
+// refusal of a `max_attempts` the runtime would not honor.
+func flowMaxAttemptsViolation(on FlowTriggerGHA) string {
+	raw, key := on.maxAttempts()
+	if raw == nil {
 		return ""
 	}
-	if n := *req.MaxAttempts; n < 1 || n > flowJobMaxAttemptsCap {
-		return fmt.Sprintf("flows.yaml: on.request.max_attempts %d is not between 1 and %d. It is how many runs a queued job of this flow (its `mode: async` jobs and `run: enqueue` jobs naming it) may take in all, counting the first. A retry re-runs the flow from step 1 and repeats every side effect the failed run committed, so omit it (one run) unless every step is safe to repeat. See api(at:\"async-flows\") → retries.", n, flowJobMaxAttemptsCap)
+	if n := *raw; n < 1 || n > flowJobMaxAttemptsCap {
+		return fmt.Sprintf("flows.yaml: %s %d is not between 1 and %d. It is how many runs a queued job of this flow (its `mode: async` jobs and `run: enqueue` jobs naming it) may take in all, counting the first. A retry re-runs the flow from step 1 and repeats every side effect the failed run committed, so omit it (one run) unless every step is safe to repeat. See api(at:\"async-flows\") → retries.", key, n, flowJobMaxAttemptsCap)
 	}
 	return ""
 }
 
 // flowLoadedMaxAttempts is the run count a deployed file's
-// `on.request.max_attempts` gives: absent means one; a value out of range
+// `max_attempts` gives: absent means one; a value out of range
 // (refused at write time) is clamped and logged so the file keeps loading.
-func flowLoadedMaxAttempts(raw *int, where string, warn flowLoadWarn) int {
+func flowLoadedMaxAttempts(on FlowTriggerGHA, where string, warn flowLoadWarn) int {
+	raw, key := on.maxAttempts()
 	if raw == nil {
 		return 1
 	}
 	n := *raw
 	switch {
 	case n < 1:
-		warn.printf("WARNING: %s: on.request.max_attempts %d is under 1; its jobs run once", where, n)
+		warn.printf("WARNING: %s: %s %d is under 1; its jobs run once", where, key, n)
 		return 1
 	case n > flowJobMaxAttemptsCap:
-		warn.printf("WARNING: %s: on.request.max_attempts %d is over the maximum %d; its jobs run at most %d times", where, n, flowJobMaxAttemptsCap, flowJobMaxAttemptsCap)
+		warn.printf("WARNING: %s: %s %d is over the maximum %d; its jobs run at most %d times", where, key, n, flowJobMaxAttemptsCap, flowJobMaxAttemptsCap)
 		return flowJobMaxAttemptsCap
 	}
 	return n
@@ -126,8 +129,7 @@ func flowFailureRetryable(err error) bool {
 	if errors.As(err, &final) {
 		return false
 	}
-	var transient flowTransientError
-	if errors.As(err, &transient) {
+	if flowErrorTransient(err) {
 		return true
 	}
 	var sqliteErr sqlite3.Error
@@ -174,4 +176,32 @@ func flowOutboundStatusError(status int, err error) error {
 		return flowTransientError{err}
 	}
 	return err
+}
+
+// messageCallError and messageStatusError are the two failures of a call that
+// asks a provider to send a mail or a text. Repeating it could send twice, so
+// it is marked transient only when the provider cannot have taken the message:
+// the connection never opened, or the answer says that nothing was sent. A call
+// that timed out or was cut after it was sent stays as it is.
+func messageCallError(err error) error {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return flowOutboundTransportError(err)
+	}
+	return err
+}
+
+func messageStatusError(status int, err error) error {
+	switch status {
+	case 429, 500, 503:
+		return flowTransientError{err}
+	}
+	return err
+}
+
+// flowErrorTransient reports whether err was marked as one a later run can
+// change.
+func flowErrorTransient(err error) bool {
+	var transient flowTransientError
+	return errors.As(err, &transient)
 }

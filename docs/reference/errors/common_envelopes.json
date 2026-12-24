@@ -10,9 +10,10 @@
     "status": 403,
     "body": {
       "error": "Invalid CSRF token",
+      "code": "csrf_invalid",
       "docs": "csrf.how_to_send"
     },
-    "when": "a cookie-session write without a valid X-CSRF-Token header or _csrf field, on auto-CRUD and flow routes. Other built-in routes spell it `invalid CSRF token`, `invalid csrf token` or `invalid csrf`, and a JSON sign-in or sign-up answers `missing or expired CSRF token: ...`, so test `error` for csrf without regard to case, then fetch a fresh token (GET /api/_csrf) and retry"
+    "when": "a cookie-session write without a valid X-CSRF-Token header or _csrf field, on auto-CRUD and flow routes. The sentence differs between routes and `code` is the same, so branch on `code: csrf_invalid`, then fetch a fresh token (GET /api/_csrf) and retry"
   },
   {
     "status": 404,
@@ -22,6 +23,15 @@
       "docs": "errors.common_envelopes"
     },
     "when": "no route, or a table the caller may not read (the two answers are identical, so a hidden table's existence does not leak; the message names both causes). The side routes answer the same: /api/_transaction and /api/_query for an unknown table, and record locks, share/permissions/revoke and revert for a table the caller may not read"
+  },
+  {
+    "status": 405,
+    "body": {
+      "error": "method_not_allowed",
+      "message": "this route takes POST",
+      "docs": "errors.common_envelopes"
+    },
+    "when": "the path is a flow's and the request's method is none it takes; the `Allow` header lists them. A path whose flow is limited to a role or a permission answers the 404 above instead, so the answer does not say that it exists"
   },
   {
     "status": 403,
@@ -62,7 +72,7 @@
       "error": "rate limit exceeded - retry after 1h0m0s",
       "docs": "flows.gotchas_request_input"
     },
-    "when": "a rate limit refused the request: a flow's `rate_limit` (this body, naming its window), the app-wide per-user/IP limiter, the ingest limit. Branch on the status, not the text, and wait for the Retry-After header when the answer has one"
+    "when": "a rate limit refused the request: a flow's `rate_limit` (this body, naming the time left), the app-wide per-user/IP limiter, the ingest limit. Branch on the status, not the text, and wait for the Retry-After header when the answer has one. `counted_by: \"address\"` is added when a limit per user, email or group counted the caller by address because nobody is signed in"
   },
   {
     "status": 503,

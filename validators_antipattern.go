@@ -35,6 +35,7 @@ var knownAppYAMLKeys = map[string]bool{
 	"groups":           true,
 	"pwa":              true,
 	"recording":        true,
+	"request_log":      true, // client_ip: false stores no address (request_log.go)
 	"backup":           true,
 	"versioned":        true, // table list for history/revert; checked by parseVersionedSection
 	"aggregates":       true,
@@ -45,10 +46,12 @@ var knownAppYAMLKeys = map[string]bool{
 	"scopes":           true, // legacy per-table public_read_when overrides
 	"access":           true, // declarative per-table per-op access control
 	"auto_memberships": true, // shorthand: synthesize on_insert hooks for "every active user → parent's join table"
-	"csp":              true, // per-directive CSP allowlist extensions: script_src, style_src, img_src, font_src, connect_src, frame_src
+	"csp":              true, // per-directive CSP allowlist extensions (knownCSPKeys)
 	"table_scopes":     true, // `access`: auto-CRUD table access comes from access: alone; roles: scopes gate capabilities (bindRoleTableScopes)
+	"audit":            true, // `mask:`: columns the audit log records without their values (audit_mask.go)
 	"compliance":       true, // `hipaa`: opt-in stricter defaults (compliance.go, api(at:"compliance"))
 	"push":             true, // true/generic: notifications on the user's devices (webpush.go, api(at:"push"))
+	"static_fallback":  true, // index (default) or 404: what an unknown page path answers (static_html.go)
 	"push_contact":     true, // contact sent to push services with each message
 	"ws_rooms":         true, // WS room-name patterns bound to membership tables (join-time authorization)
 	// Legacy inline encryption (encryption.go EncryptedYAML): the runtime
@@ -65,9 +68,11 @@ var knownCSPKeys = map[string]bool{
 	"script_src":     true,
 	"style_src":      true,
 	"img_src":        true,
+	"media_src":      true,
 	"font_src":       true,
 	"connect_src":    true,
 	"frame_src":      true,
+	"worker_src":     true,
 	// frame_ancestors widens who may IFRAME the app (embed pages, MCP
 	// host widgets). "*" or a space-separated origin list. Opt-in only.
 	"frame_ancestors": true,
@@ -80,11 +85,15 @@ var knownAuthKeys = map[string]bool{
 	"identifier":            true,
 	"session_duration":      true,
 	"signup_fields":         true,
+	"signup_required":       true, // comma-separated sign-up fields that may not be blank (auth_signup_fields.go)
+	"login_path":            true, // the sign-in page's path (auth_login_path.go)
+	"reset_link_minutes":    true, // how long an emailed reset link works (auth_recovery.go; default 60)
 	"signup":                true, // disable public self-service account creation
 	"password_reset":        true, // disable end-user forgot/reset-password flows
 	"api_tokens":            true, // disable bearer exchange and persistent token minting
 	"profile_fields":        true, // comma-separated extra _benmore_users columns PATCH /api/_auth/profile may write (settings.go)
 	"otp":                   true,
+	"otp_channel":           true, // how auth.otp sends its code: email or sms (auth_phone.go)
 	"passkeys":              true, // passkey sign-in (default on; false turns /api/_auth/passkeys/* off)
 	"domain":                true, // comma-separated allowed email domains (domain-lock)
 	"allow_emails":          true, // comma-separated EXACT allowed addresses (closed allowlist; auth_login.go emailMatchesGate)
@@ -155,6 +164,11 @@ func validateAppYAML(content string) string {
 	// because "own" isn't a real scope. Catch it at write time.
 	if v, ok := doc["table_scopes"]; ok && v != "access" {
 		return fmt.Sprintf("app.yaml: table_scopes must be `access` (auto-CRUD table access follows access: rules; roles: scopes gate only capabilities) or be omitted; got %v.", v)
+	}
+	if v, ok := doc["static_fallback"]; ok {
+		if s := strings.TrimSpace(anyToString(v)); s != "index" && s != "404" {
+			return fmt.Sprintf("app.yaml: static_fallback must be `index` (an address no file serves answers static/index.html, for a client router) or `\"404\"` (it answers 404 with static/404.html); got %s.", writtenValue(v))
+		}
 	}
 	if msg := complianceAppYAMLProblem(doc); msg != "" {
 		return msg
@@ -293,12 +307,23 @@ func validateAppYAML(content string) string {
 				return fmt.Sprintf("app.yaml: auth.signup_rate_limit = %v is malformed. Use \"<count>/<window>\" - e.g. \"100/hour\", \"30/10m\". Windows: s/sec, m/min, h/hour, d/day or a Go duration. It is the number of sign-ups one client address may make per window (default 30/10m).", v)
 			}
 		}
+		if v, present := authRaw["reset_link_minutes"]; present {
+			if _, ok := parseResetLinkMinutes(anyToString(v)); !ok {
+				return fmt.Sprintf("app.yaml: auth.reset_link_minutes = %v is not a whole number of minutes from %d to %d. It is how long an emailed password reset link works (default 60).", v, minResetLinkMinutes, maxResetLinkMinutes)
+			}
+		}
+		if msg := loginPathProblem(anyToString(authRaw["login_path"])); msg != "" {
+			return msg
+		}
 		if msg := idleTimeoutAppYAMLProblem(doc); msg != "" {
 			return msg
 		}
 		// Write gate and `benmore check` only: a deployed file keeps loading
 		// with the lifetime it has had (RegisterAuthRoutes logs it).
 		if msg := sessionDurationAppYAMLProblem(doc); msg != "" {
+			return msg
+		}
+		if msg := otpChannelAppYAMLProblem(doc); msg != "" {
 			return msg
 		}
 		if msg := authIdentifierAppYAMLProblem(doc); msg != "" {
@@ -329,10 +354,13 @@ func validateAppYAML(content string) string {
 				}
 				continue
 			}
-			return fmt.Sprintf("antipattern [unknown-csp-key] in app.yaml: `csp.%s` is not a recognised CSP directive. Use strict_scripts (boolean), script_src, style_src, img_src, font_src, connect_src, frame_src or frame_ancestors. Example: `csp:\\n  script_src: \"https://maps.googleapis.com\"\\n  img_src: \"https://*.tile.openstreetmap.org\"`. Read `help(topic: \"csp\")` for the full schema.", key)
+			return fmt.Sprintf("antipattern [unknown-csp-key] in app.yaml: `csp.%s` is not a recognised CSP directive. Use strict_scripts (true, false or report), script_src, style_src, img_src, media_src, font_src, connect_src, frame_src, worker_src or frame_ancestors. Example: `csp:\\n  script_src: \"https://maps.googleapis.com\"\\n  img_src: \"https://*.tile.openstreetmap.org\"`. Read `help(topic: \"csp\")` for the full schema.", key)
 		}
 	}
 
+	if msg := requestLogAppYAMLProblem(doc); msg != "" {
+		return msg
+	}
 	if msg := trustEmailAppYAMLProblem(doc); msg != "" {
 		return msg
 	}
@@ -376,7 +404,7 @@ func validateAccessMode(table, op, mode string) string {
 		if strings.TrimSpace(strings.TrimPrefix(m, "role:")) == "" {
 			return fmt.Sprintf("app.yaml: access.%s.%s = %q has empty role name. Use `role:<name>` where <name> matches an entry in your `roles:` block.", table, op, mode)
 		}
-		return ""
+		return roleListModeProblem(table, op, mode, strings.TrimPrefix(m, "role:"))
 	}
 	// owner_or_role:<roles> - tiered visibility (owner sees own, role-holders
 	// see their group / all). A row is visible if you own it OR hold a listed
@@ -385,7 +413,7 @@ func validateAccessMode(table, op, mode string) string {
 		if strings.TrimSpace(strings.TrimPrefix(m, "owner_or_role:")) == "" {
 			return fmt.Sprintf("app.yaml: access.%s.%s = %q has an empty role list. Use `owner_or_role:<r1,r2>` where each role matches an entry in your `roles:` block (e.g. `owner_or_role:manager,admin`).", table, op, mode)
 		}
-		return ""
+		return roleListModeProblem(table, op, mode, strings.TrimPrefix(m, "owner_or_role:"))
 	}
 	// perm:<resource>.<action> / perm:<resource>:<action> - granular
 	// permission gates. Without this branch a perfectly valid perm: mode
@@ -410,6 +438,17 @@ func validateAccessMode(table, op, mode string) string {
 		return ""
 	}
 	return fmt.Sprintf("app.yaml: access.%s.%s = %q is not a known access mode.\n\nAllowed modes:\n  anon      - no auth required (truly public)\n  everyone  - any authenticated user\n  self      - owner only (table needs user_id column)\n  group     - same-group only (table needs groups: config + group key column)\n  admin     - only role=admin\n  role:NAME - only users with that named role; admin bypasses\n  owner_or_role:ROLES - the row's owner, plus users with one of the comma-separated roles (their group's rows on a table with the group key, otherwise every row)\n  perm:RESOURCE.ACTION - users whose role scopes include the permission\n  member-of:TABLE(JOIN_COL, USER_COL) - members of the row's room/channel/project (membership table EXISTS)\n  off       - endpoint returns 404 to everyone\n\nMost common typos: `anonn` → `anon`, `every` → `everyone`, `own` → `self`, `groups` → `group`. For chat / public feeds set `read: anon` (anon viewers see history) + `write: everyone` (only authed users post) + `delete: self` (authors delete their own). For private rooms/channels use `member-of:` - it replaces hand-written EXISTS guards in flows.", table, op, mode)
+}
+
+// roleListModeProblem refuses another access mode written inside a role list
+// (`role:staff,member-of:t(a,b)`): the list is split on commas and every part
+// is read as a role name, so the second mode admits nobody. A role name holds
+// no `(`, `)` or `:`.
+func roleListModeProblem(table, op, mode, list string) string {
+	if !strings.ContainsAny(list, ":()") {
+		return ""
+	}
+	return fmt.Sprintf("app.yaml: access.%s.%s = %q puts another access mode inside a list of role names. An operation takes one mode, and every part of this list is read as the name of a role, so the part after the comma admits nobody. To let role holders and members reach the same rows, create a view in migrations/ that lists every (row id, user id) pair and use `member-of:<view>(<row id column>=id, <user id column>)`.", table, op, mode)
 }
 
 // knownYAMLKeysList and knownAuthKeysList are the keys the unknown-key errors

@@ -927,8 +927,8 @@ func appMCPStorePulledFile(app *App, actor Session, path string, content []byte,
 	// Reserve ownership before any storage write, including an ambiguous
 	// remote failure. Retries may reuse their own generated destination,
 	// but must never relabel another uploader's existing bytes.
-	key, group := uploadRelPath(logical), actor.EffectiveGroupID()
-	if _, err := app.DB.Exec(`INSERT INTO _benmore_upload_owners(path,user_id,group_id,uploader_admin) VALUES(?,?,?,0) ON CONFLICT(path) DO NOTHING`, key, actor.UserID, group); err != nil {
+	key, group, facts := uploadRelPath(logical), actor.EffectiveGroupID(), measureUpload(content)
+	if _, err := app.DB.Exec(`INSERT INTO _benmore_upload_owners(path,user_id,group_id,uploader_admin,size_bytes,detected_type) VALUES(?,?,?,0,?,?) ON CONFLICT(path) DO NOTHING`, key, actor.UserID, group, facts.size, facts.detectedType); err != nil {
 		return err
 	}
 	var owned int

@@ -235,6 +235,7 @@ func requestLogMiddleware(app *App, next http.Handler) http.Handler {
 		writer.run(stop, requestLogFlushInterval)
 	})
 
+	keepIP := requestLogKeepsIP(app)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 
@@ -263,7 +264,10 @@ func requestLogMiddleware(app *App, next http.Handler) http.Handler {
 
 			userID := requestLogUser(app, r)
 
-			ip := clientIP(r)
+			ip := ""
+			if keepIP {
+				ip = clientIP(r)
+			}
 			ua := r.UserAgent()
 			if len(ua) > 200 {
 				ua = ua[:200]
@@ -318,6 +322,17 @@ func requestLogMiddleware(app *App, next http.Handler) http.Handler {
 	})
 }
 
+// requestLogKeepsIP reports whether the log stores the client address:
+// always, unless app.yaml says `request_log: { client_ip: false }`. A reload
+// rebuilds the middleware, so the setting is read once per load.
+func requestLogKeepsIP(app *App) bool {
+	if app.Design == nil {
+		return true
+	}
+	v := app.Design.RequestLog["client_ip"]
+	return v == "" || v == "true"
+}
+
 // requestLogErrorKey carries the request log's per-request slot (a
 // *requestLogSlot) to the handler. Production hides a failure's detail from
 // the user, but the request log keeps it so the agent can see what broke. The
@@ -340,6 +355,13 @@ type requestLogSlot struct {
 	panicValue  string
 	where       string
 	reported    bool
+	// culprit is the flow and step that failed (noteFlowFailure);
+	// flowAnswered, that the flow's own handler chose the answer's status.
+	culprit      string
+	flowAnswered bool
+	// ended: the request itself ended before its answer (requestEndedError),
+	// which is no failure to report.
+	ended bool
 }
 
 func (s *requestLogSlot) read() (string, string) {
@@ -349,6 +371,9 @@ func (s *requestLogSlot) read() (string, string) {
 }
 
 func requestLogSlotFor(r *http.Request) *requestLogSlot {
+	if r == nil {
+		return nil
+	}
 	slot, _ := r.Context().Value(requestLogErrorKey{}).(*requestLogSlot)
 	return slot
 }

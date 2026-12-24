@@ -1,0 +1,31 @@
+Test a module through a flow. A small flow that only a global admin can call passes the request's values to the function and answers its result:
+
+    # flows/try-pricing.yaml
+    on:
+      request:
+        method: POST
+        path: /api/try/pricing
+        role: admin
+    jobs:
+      run:
+        steps:
+          - id: out
+            run: compute
+            with:
+              module: pricing
+              function: quote
+              args: { items: "${{ params.items }}", vat: "${{ params.vat }}" }
+          - run: respond
+            with: { json: { result: "${{ steps.out.outputs }}" } }
+
+    # tests/pricing.yaml
+    quote_adds_vat:
+      as_user: { email: "admin@shop.test", role: admin }
+      steps:
+        - api: "POST /api/try/pricing"
+          json: { items: [{ price: 10, qty: 2 }], vat: 0.2 }
+          expect:
+            status: 200
+            json: { result: { total: 24 } }
+
+Run it with `benmore test`. A function that throws answers 500, and the test output names the step and the message. While you work on it, `console.log` in the module writes to the test run's log. A module that needs no `crypto` can also be imported from a page or from your own test runner: it is an ordinary TypeScript file.

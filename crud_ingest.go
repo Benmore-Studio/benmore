@@ -37,7 +37,7 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 
 	// CSRF check (Bearer bypass)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 
@@ -55,8 +55,7 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 	// Rate limit: 5 ingestions per minute per user
 	rateLimitKey := appLimiterKey(app, "ingest", fmt.Sprintf("user:%d", session.UserID))
 	if ok, retry, _ := ingestLimiter.Check(rateLimitKey); !ok {
-		setRetryAfter(w, retry)
-		httpRefusal(w, rateLimitedMessage, http.StatusTooManyRequests, refusalIngestLimit)
+		httpRateLimited(w, limitIngest, rateLimitedMessage, "ingest requests from this account", retry, refusalIngestLimit)
 		return
 	}
 
@@ -101,6 +100,7 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 
 	var ingested, errCount int
+	var dropped droppedFields
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -169,8 +169,8 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 			return
 		}
 
-		// Protected fields are stripped silently (same as handleCreate);
-		// a truly unknown column rejects the row.
+		// Protected fields are left out and named in the answer, as in a
+		// batch; a truly unknown column rejects the row.
 		data := make(map[string]any, len(item))
 		unknown := false
 		for key, val := range item {
@@ -257,6 +257,9 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 			return
 		}
 
+		stripped, _ := bulkCreateDropped(app, table, session, plan, item)
+		dropped.add("", stripped, nil)
+		nameUnsetTenant(w, app, table, session, stored[0])
 		ingested++
 	}
 
@@ -321,6 +324,7 @@ func handleStreamingIngest(w http.ResponseWriter, r *http.Request, app *App, tab
 		"duration_ms": durationMs,
 		"status":      "completed",
 	}
+	dropped.answer(w, result)
 	status := http.StatusOK
 	if readErr != nil {
 		// Say what committed in the message itself: a caller that reads only

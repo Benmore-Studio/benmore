@@ -4,6 +4,11 @@
     "summary",
     "flow_snippet",
     "gotchas",
-    "subscription_sync"
+    "subscription_sync",
+    "connected_accounts",
+    "connect_start",
+    "connect_status",
+    "order_pay",
+    "connect_webhook"
   ]
 }

@@ -1,5 +1,6 @@
 [
   "**Events are NAMED `event: change`, NOT default.** Use `es.addEventListener('change', handler)` - `es.onmessage` ONLY catches events WITHOUT an event: line, so it silently misses every framework broadcast. The js_snippet above wires both.",
+  "The stream has a second named event: `session_changed`, sent only to the account whose role, membership, tenant or standing changed. Listen with `es.addEventListener('session_changed', ...)` and read the profile again (api(at:\"scoping.session_changed_event\")).",
   "Don't open more than ONE EventSource per page - they accumulate connections.",
   "Heartbeats are SSE comment lines (`: keepalive` every 25 s); EventSource never passes them to a handler. Keep the try/catch around JSON.parse for safety.",
   "Events are scoped server-side: clients only receive mutations they're allowed to see (owner / org).",

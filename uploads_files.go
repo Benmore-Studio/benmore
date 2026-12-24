@@ -5,8 +5,9 @@ package main
 // Standalone file uploads for SPA mode.
 //
 // POST /api/_files
-//   Body:    multipart/form-data with a single `file` field
+//   Body:    multipart/form-data with a `file` field
 //   Returns: {"url": "/uploads/_files/<hash>.<ext>", "name": "...", "size": N, "type": "..."}
+//            and, for several `file` parts, `files` (addFurtherUploads)
 //
 // Use case: an SPA needs to let the user pick an image / attachment and
 // only later decide what record to attach it to (avatar before user
@@ -57,7 +58,7 @@ func RegisterFileUploadRoute(mux appRouteRegistrar, app *App) {
 		}
 		defer release()
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "CSRF validation failed", http.StatusForbidden)
+			writeCSRFRefused(w, "CSRF validation failed")
 			return
 		}
 		// A scoped credential stores a file only for a table it may write
@@ -94,19 +95,24 @@ func RegisterFileUploadRoute(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// path is either a site-relative "/uploads/..." or an absolute CDN
-		// URL; never prefix another "/" (that produced a protocol-relative
-		// "//uploads/..." or "/https://..." URL).
-		url := path
-		if !strings.HasPrefix(url, "/") && !strings.HasPrefix(url, "https://") {
-			url = "/" + url
+		describe := func(p uploadedPart) map[string]any {
+			// The reference is either a site-relative "/uploads/..." or an
+			// absolute CDN URL; never prefix another "/" (that produced a
+			// protocol-relative "//uploads/..." or "/https://..." URL).
+			url := p.url
+			if !strings.HasPrefix(url, "/") && !strings.HasPrefix(url, "https://") {
+				url = "/" + url
+			}
+			return map[string]any{
+				"url":  url,
+				"name": p.header.Filename,
+				"size": p.header.Size,
+				"type": p.header.Header.Get("Content-Type"),
+			}
 		}
+		out := describe(uploadedPart{url: path, header: header})
+		addFurtherUploads(app, r, "_files", out, describe)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"url":  url,
-			"name": header.Filename,
-			"size": header.Size,
-			"type": header.Header.Get("Content-Type"),
-		})
+		json.NewEncoder(w).Encode(out)
 	})
 }

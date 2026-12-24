@@ -3,5 +3,6 @@
   "benmore github <app> connect                # prints the browser URL for the OAuth connect",
   "benmore github <app> link [owner/repo]      # create-or-attach (--public, --no-create)",
   "benmore github <app> push [--force]         # mirror now",
-  "benmore github <app> unlink                 # stop mirroring"
+  "benmore github <app> unlink                 # stop mirroring",
+  "benmore git log <app>                       # the history that is mirrored: the hosted app's own commits. remote_git_head in `benmore sync-status --json` is one of these, not a commit of your repository"
 ]

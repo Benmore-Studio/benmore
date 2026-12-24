@@ -5,6 +5,7 @@
     "how_to_send",
     "session_binding",
     "bearer_exemption",
+    "cross_origin",
     "js_snippet",
     "gotchas"
   ]

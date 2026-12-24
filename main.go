@@ -11,7 +11,7 @@ import (
 
 // version is the release version. It defaults to the value baked here and is
 // overridden at release time via -ldflags "-X main.version=<tag>".
-var version = "2.17.0"
+var version = "2.18.0"
 
 type appMCPCLIUsageError string
 
@@ -239,12 +239,19 @@ func usageText() string {
 
   benmore new <dir> [--starter <key>]   Create a Notes web app or a tested API offline
   benmore new --list                    List starters and show a runnable example
-  benmore serve [dir] [--port N]    Run an app from a directory on one port
+  benmore serve [dir] [--port N] [--trace]
+                                    Self-hosted runtime: run an app from a directory on one port
+                                    (a hosted app is tested by pushing to its dev instance). Edits to flows,
+                                    schema and config load on SIGHUP (kill -HUP <pid>) or a
+                                    restart; files under static/ are served as edited. --trace
+                                    logs each flow step: what it gave (types and sizes, never
+                                    values), how long it took and what each if: decided.
   benmore serve [dir] --mcp-local [--mcp-writes]
                                     Also run its reviewed MCP connector at http://localhost:N/api/_mcp
+  benmore serve [dir] --no-cron     Run it without its scheduled jobs (cron.yaml, on.schedule); queued jobs still run
   benmore check --local [dir] [--json]
                                     Check source offline without login, upload, database access or running the app.
-  benmore test [dir] [--app|--framework] [--json]
+  benmore test [dir] [--app|--framework] [--json] [--trace]
 ` + operatorUsageText() + `  benmore mcp inspect <appdir> --json   Inspect source connector candidates
   benmore mcp generate <appdir> --openapi <file> --out <file>
   benmore mcp check <appdir> [--summary]   Validate source connector bindings (JSON; --summary for a short text)
@@ -291,32 +298,18 @@ func hasFlag(name string) bool {
 	return false
 }
 
-// positionalArgs returns the non-flag arguments after the subcommand
-// (os.Args[2:]), so commands can accept --flags in ANY position instead
-// of only after the positionals. `--name value` consumes two tokens
-// unless name is listed in boolFlags (then only one); `--name=value` is
-// always a single token. Without this, `benmore probe <app> --env prod
-// PATCH /api/x` would silently parse "prod" as the method - the request
-// would still fire, just wrong.
-func positionalArgs(boolFlags ...string) []string {
-	boolSet := make(map[string]bool, len(boolFlags))
-	for _, f := range boolFlags {
-		boolSet[f] = true
+// cliPositionalArgs returns the running command's positional arguments (the
+// ones after the command name that are not flags or flag values), read with
+// the command's flag spec. main has run the preflight, so every flag present
+// is declared. Use it instead of indexing os.Args: an index reads a flag
+// written before a positional as that positional (`media <app> --env prod`
+// took --env for the action; `domain <app> --env prod <domain> --remove`
+// removed every domain).
+func cliPositionalArgs() []string {
+	if len(os.Args) < 2 {
+		return nil
 	}
-	var pos []string
-	for i := 2; i < len(os.Args); i++ {
-		arg := os.Args[i]
-		if !strings.HasPrefix(arg, "--") {
-			pos = append(pos, arg)
-			continue
-		}
-		name := strings.TrimPrefix(arg, "--")
-		if strings.Contains(name, "=") || boolSet[name] {
-			continue // self-contained flag token
-		}
-		i++ // skip the flag's value
-	}
-	return pos
+	return cliCommandFlagSpecs[os.Args[1]].positionals(os.Args[2:])
 }
 
 // cmdDocs prints documentation embedded in the binary: a bundled guide, or

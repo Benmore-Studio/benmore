@@ -12,6 +12,8 @@ package main
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -174,4 +176,34 @@ func prismaBlockAttrProblem(line string) string {
 		return ""
 	}
 	return fmt.Sprintf("`%s` is not applied by the schema compiler, so it does nothing. Block attributes it applies: @@id([a, b]), @@index([a, b]), @@unique([a, b]), @@fulltext([a, b]), @@map(\"table\") - columns as a positional list, not `fields: [...]`.", line)
+}
+
+// prismaPartialIndexRe matches `@@unique([a], where: ...)` and the @@index
+// form, up to the argument.
+var prismaPartialIndexRe = regexp.MustCompile(`@@(unique|index)\(\[[^\]]*\][^@}]*?\bwhere\s*:[^\n]*`)
+
+// prismaPartialIndexes returns each index of a schema that carries a `where:`
+// argument, spaces collapsed. applyBlockAttr reads the columns only, so the
+// index covers every row: a unique one refuses rows the author meant to allow.
+func prismaPartialIndexes(src string) []string {
+	var found []string
+	for _, line := range prismaPartialIndexRe.FindAllString(stripPrismaComments(src), -1) {
+		found = append(found, strings.Join(strings.Fields(line), " "))
+	}
+	return found
+}
+
+const prismaPartialIndexAdvice = "`where:` is not supported on @@unique and @@index: the index covers every row, so a unique one refuses rows the condition was meant to leave out. Remove the line and create the index in a migrations/ file: `CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_open_slot ON bookings (slot_id) WHERE cancelled_at IS NULL;`"
+
+// prismaNewPartialIndexRefusal refuses a write that adds such an index. One
+// the app's stored schema already holds is left to the check's warning, so an
+// app that carries it can still be edited.
+func prismaNewPartialIndexRefusal(stored, content string) string {
+	have := prismaPartialIndexes(stored)
+	for _, line := range prismaPartialIndexes(content) {
+		if !slices.Contains(have, line) {
+			return fmt.Sprintf("schema.prisma: `%s`: %s", line, prismaPartialIndexAdvice)
+		}
+	}
+	return ""
 }

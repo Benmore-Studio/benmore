@@ -23,6 +23,7 @@ package main
 //   - hmac_timestamp_dot_body  - hex(hmac_sha256(secret, ts + "." + body))
 //                                 with replay protection via the
 //                                 timestamp_header (default skew 5 min)
+//   - hmac_sha512_body         - hex(hmac_sha512(secret, body))
 //   - hmac_sha1_body           - hex(hmac_sha1(secret, body)), with an
 //                                 optional previous secret for rotation
 //
@@ -38,17 +39,17 @@ import (
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
-
-const flowVerifyBodyMaxBytes int64 = 1 << 20 // matches flow JSON/parse body handling
 
 var errVerifyBodyTooLarge = errors.New("verify: request body too large")
 
@@ -139,6 +140,16 @@ func validateFlowVerifyConfig(v *FlowVerify, routePath string) error {
 		if hasPrevious {
 			return fmt.Errorf("verify: previous_secret is only valid for hmac_sha1_body")
 		}
+	case "hmac_sha512_body":
+		if strings.TrimSpace(v.Header) == "" {
+			return fmt.Errorf("verify: header is required for hmac_sha512_body")
+		}
+		if !verifyEnvReference(v.Secret) {
+			return fmt.Errorf("verify: hmac_sha512_body secret must be one env reference such as {{ env.WEBHOOK_SECRET }}")
+		}
+		if hasPrevious {
+			return fmt.Errorf("verify: previous_secret is only valid for hmac_sha1_body")
+		}
 	case "hmac_timestamp_dot_body":
 		if strings.TrimSpace(v.Header) == "" {
 			return fmt.Errorf("verify: header is required for hmac_timestamp_dot_body")
@@ -182,7 +193,7 @@ func validateFlowVerifyConfig(v *FlowVerify, routePath string) error {
 			return fmt.Errorf("verify: previous_secret is only valid for hmac_sha1_body")
 		}
 	default:
-		return fmt.Errorf("verify: unknown recipe %q (known: hmac_sha256_body, hmac_timestamp_dot_body, hmac_sha1_body, hmac_sha256_path_bearer)", v.Recipe)
+		return fmt.Errorf("verify: unknown recipe %q (known: hmac_sha256_body, hmac_sha512_body, hmac_timestamp_dot_body, hmac_sha1_body, hmac_sha256_path_bearer)", v.Recipe)
 	}
 	return nil
 }
@@ -237,7 +248,7 @@ func verifyRouteHasParam(routePath, name string) bool {
 // caller, to avoid leaking which check tripped. Oversized bodies are the
 // exception: the caller maps errVerifyBodyTooLarge to 413.
 //
-// Body-HMAC recipes read up to flowVerifyBodyMaxBytes and re-install the
+// Body-HMAC recipes read up to flowJSONBodyLimit and re-install the
 // captured bytes on r.Body so
 // downstream steps (`parse:`, `respond` echoing the payload, etc.) see
 // the same bytes. This is the standard pattern used by every other
@@ -252,20 +263,24 @@ func runVerifyRecipe(v *FlowVerify, r *http.Request, appDir string) error {
 	}
 
 	switch v.Recipe {
-	case "hmac_sha256_body":
-		body, err := readVerifyBody(r)
+	case "hmac_sha256_body", "hmac_sha512_body":
+		body, err := readVerifyBody(r, flowJSONBodyLimit(appDir))
 		if err != nil {
 			return err
 		}
-		return verifyHMACBody(v, r, body, secret)
+		newHash := sha256.New
+		if v.Recipe == "hmac_sha512_body" {
+			newHash = sha512.New
+		}
+		return verifyHMACBody(v, r, body, secret, newHash)
 	case "hmac_timestamp_dot_body":
-		body, err := readVerifyBody(r)
+		body, err := readVerifyBody(r, flowJSONBodyLimit(appDir))
 		if err != nil {
 			return err
 		}
 		return verifyHMACTimestampDotBody(v, r, body, secret, appDir)
 	case "hmac_sha1_body":
-		body, err := readVerifyBody(r)
+		body, err := readVerifyBody(r, flowJSONBodyLimit(appDir))
 		if err != nil {
 			return err
 		}
@@ -292,38 +307,41 @@ func resolveVerifySecret(ref, appDir, field string) (string, error) {
 	return secret, nil
 }
 
-func readVerifyBody(r *http.Request) ([]byte, error) {
+func readVerifyBody(r *http.Request, limit int64) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	if r.ContentLength > flowVerifyBodyMaxBytes {
-		return nil, fmt.Errorf("%w: limit is %d bytes", errVerifyBodyTooLarge, flowVerifyBodyMaxBytes)
+	if r.ContentLength > limit {
+		return nil, fmt.Errorf("%w: limit is %d bytes", errVerifyBodyTooLarge, limit)
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, flowVerifyBodyMaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("verify: read body: %w", err)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	if int64(len(body)) > flowVerifyBodyMaxBytes {
-		return nil, fmt.Errorf("%w: limit is %d bytes", errVerifyBodyTooLarge, flowVerifyBodyMaxBytes)
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%w: limit is %d bytes", errVerifyBodyTooLarge, limit)
 	}
 	return body, nil
 }
 
-// verifyHMACBody implements `recipe: hmac_sha256_body` - the simplest
-// shape: hex(hmac_sha256(secret, body)) matches the configured header.
+// verifyHMACBody implements `recipe: hmac_sha256_body` and
+// `hmac_sha512_body` - the simplest shape: hex(hmac(secret, body)) matches the
+// configured header, with the recipe's hash (newHash).
 // Shopify signs the same input in base64; the recipe form takes hex
 // only, and Shopify is verified by the named `verify: shopify`
 // (flows_verify.go).
-func verifyHMACBody(v *FlowVerify, r *http.Request, body []byte, secret string) error {
+func verifyHMACBody(v *FlowVerify, r *http.Request, body []byte, secret string, newHash func() hash.Hash) error {
 	if v.Header == "" {
-		return fmt.Errorf("verify: header: is required for hmac_sha256_body")
+		return fmt.Errorf("verify: header: is required for %s", v.Recipe)
 	}
 	actual, err := requiredPrefixedSignature(r.Header.Get(v.Header), v.Prefix, v.Header)
 	if err != nil {
 		return err
 	}
-	expected := hmacSHA256Hex(secret, body)
+	mac := hmac.New(newHash, []byte(secret))
+	_, _ = mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(expected), []byte(actual)) {
 		return fmt.Errorf("verify: signature mismatch")
 	}

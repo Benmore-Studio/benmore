@@ -227,6 +227,9 @@ func runSignRecipe(req *http.Request, body []byte, sign *FlowAPISign, app *App) 
 			}
 			name = n
 		}
+		if name == "" {
+			continue // a header the recipe leaves out, such as an unset session token
+		}
 		req.Header.Set(name, v)
 	}
 
@@ -314,7 +317,7 @@ func execRecipeBefore(env *recipeEnv, before *RecipeBefore) error {
 	}
 
 	// Build + send the exchange request.
-	resp, err := doRecipeBeforeRequest(req)
+	resp, err := doRecipeBeforeRequest(env.app, req)
 	if err != nil {
 		return err
 	}
@@ -379,7 +382,7 @@ func buildRecipeBeforeRequest(env *recipeEnv, r *RecipeBeforeRequest) (*http.Req
 	if err != nil {
 		return nil, fmt.Errorf("url: %w", err)
 	}
-	if isPrivateURL(urlStr) {
+	if env.app.outboundRefusal(urlStr) != nil {
 		return nil, fmt.Errorf("before: private token exchange URL blocked")
 	}
 
@@ -445,8 +448,14 @@ func buildRecipeBeforeRequest(env *recipeEnv, r *RecipeBeforeRequest) (*http.Req
 	return req, nil
 }
 
-func doRecipeBeforeRequest(req *http.Request) ([]byte, error) {
-	resp, err := recipeBeforeClient.Do(req)
+func doRecipeBeforeRequest(app *App, req *http.Request) ([]byte, error) {
+	client := recipeBeforeClient
+	if app != nil {
+		if mocked := app.testOutbound.Load(); mocked != nil {
+			client = mocked
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

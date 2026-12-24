@@ -1,0 +1,29 @@
+# flows/attachment-add.yaml - save a private file's reference only when the caller uploaded it
+on:
+  request:
+    method: POST
+    path: /api/tasks/:id/attachments
+    auth: required
+    inputs:
+      name:     { type: text, required: true }
+      file_url: { type: text, required: true }   # what the private upload returned
+jobs:
+  add:
+    steps:
+      - id: own
+        run: sql
+        with:
+          query: >-
+            SELECT 1 AS ok FROM _benmore_upload_owners
+            WHERE user_id = :user_id
+              AND path = substr(:file_url, instr(:file_url, '/uploads/private/') + 9)
+              AND :file_url NOT GLOB '*[^A-Za-z0-9/:._-]*'
+      - if: ${{ !steps.own.outputs.rows }}
+        run: respond
+        with: { status: 403, json: { error: not_your_file } }
+      - id: added
+        run: sql
+        expect_rows: "=1"                          # the task must be the caller's too
+        with: { query: "INSERT INTO attachments (task_id, name, file_url, user_id) SELECT id, :name, :file_url, :user_id FROM tasks WHERE id = :id AND user_id = :user_id RETURNING id" }
+      - run: respond
+        with: { status: 201, json: { id: "${{ steps.added.outputs.id }}" } }

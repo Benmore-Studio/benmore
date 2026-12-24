@@ -3,15 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 )
 
-// Only the trusted Notes starter is bound automatically. Existing app edits
-// require explicit review; this does not enable owner-controlled exposure.
-func writeAppMCPStarter(dir string) error {
-	source := []byte(`version: 1
+// appMCPStarterSource is the Notes starter a new app gets, before its digests.
+const appMCPStarterSource = `version: 1
 connector: {id: notes-starter, name: Notes, version: '1'}
 contract_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 execution_digest: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -41,7 +40,19 @@ tools:
     component: none
 resources: []
 connections: []
-`)
+`
+
+// appMCPStarterUntouched reports whether data is the starter as it was
+// written, whatever digests it carries: nobody declared a connector in it.
+func appMCPStarterUntouched(data []byte, manifest *AppMCPManifest) bool {
+	starter, err := appMCPReviewedManifestBytes([]byte(appMCPStarterSource), manifest.ContractDigest, manifest.ExecutionDigest)
+	return err == nil && bytes.Equal(data, starter)
+}
+
+// Only the trusted Notes starter is bound automatically. Existing app edits
+// require explicit review; this does not enable owner-controlled exposure.
+func writeAppMCPStarter(dir string) error {
+	source := []byte(appMCPStarterSource)
 	manifest, err := parseAppMCPManifest(source)
 	if err != nil {
 		return fmt.Errorf("MCP starter: %w", err)

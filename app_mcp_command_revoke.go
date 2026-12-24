@@ -125,7 +125,7 @@ func (exec *appMCPCommandExecution) snapshotRevokeTargets(steps []FlowStep) erro
 	group := cap.generation.view.Group
 	return cap.withNativeMetadata(appMCPCommandMetadataRevoke, func() error {
 		for id := range targets {
-			member, err := appMCPRevokeTargetIsMember(cap.tx, group, cap.tenant, id)
+			member, _, err := accountTenants(cap.tx, group, cap.tenant, id)
 			if err != nil {
 				return err
 			}
@@ -135,47 +135,44 @@ func (exec *appMCPCommandExecution) snapshotRevokeTargets(steps []FlowStep) erro
 	})
 }
 
-// appMCPRevokeTargetIsMember is groupMembershipLive for another user, pinned to
-// main: a live row (not soft-deleted, active per groups.active_field) in the
-// tenant. A row addressed by email counts only for an account that proved it.
-func appMCPRevokeTargetIsMember(tx *sql.Tx, group *GroupConfig, tenant string, userID int64) (bool, error) {
+// accountTenants reports whether another account holds a live membership (not
+// soft-deleted, active per groups.active_field) in the tenant, and whether it
+// holds one in any other. It is groupMembershipLive for another user, pinned to
+// main. A row addressed by email counts only for an account that proved it.
+func accountTenants(q rowQuerier, group *GroupConfig, tenant string, userID int64) (member, elsewhere bool, err error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" || tenant == "" || tenant == "0" ||
 		!membershipIdentRe.MatchString(group.Key) || !membershipIdentRe.MatchString(group.UserField) {
-		return false, nil
+		return false, false, nil
 	}
 	from, _, ok := mainAuthorityTable(group.Table)
 	if !ok {
-		return false, nil
+		return false, false, nil
 	}
-	var email string
+	var email sql.NullString
 	var trusted bool
-	if err := tx.QueryRow("SELECT u.email, "+emailTrustedSQL("u")+" FROM main._benmore_users u WHERE u.id = ?", userID).Scan(&email, &trusted); err != nil {
+	if err := q.QueryRow("SELECT u.email, "+emailTrustedSQL("u")+" FROM main._benmore_users u WHERE u.id = ?", userID).Scan(&email, &trusted); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return false, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
-	var member any = userID
+	var account any = userID
 	if emailKeyedColumn(group.UserField) {
-		if !trusted || email == "" {
-			return false, nil
+		if !trusted || email.String == "" {
+			return false, false, nil
 		}
-		member = email
+		account = email.String
 	}
-	hasCol, checkErr := dbColumnCheckerWith(tx, group.Table, "main")
+	hasCol, checkErr := dbColumnCheckerWith(q, group.Table, "main")
 	conds := membershipLiveConds(group, group.Table, "", hasCol)
 	if err := checkErr(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	var one int
-	query := fmt.Sprintf("SELECT 1 FROM %s WHERE %s = ? AND %s = ?%s LIMIT 1", from, quoteColumn(group.Table, group.Key), quoteColumn(group.Table, group.UserField), conds)
-	if err := tx.QueryRow(query, tenant, member).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
+	key := quoteColumn(group.Table, group.Key)
+	query := fmt.Sprintf("SELECT COALESCE(MAX(%[1]s = ?), 0), COALESCE(MAX(%[1]s <> ?), 0) FROM %[2]s WHERE %[3]s = ?%[4]s",
+		key, from, quoteColumn(group.Table, group.UserField), conds)
+	err = q.QueryRow(query, tenant, tenant, account).Scan(&member, &elsewhere)
+	return member, elsewhere, err
 }
 
 func (exec *appMCPCommandExecution) revokeUserSessions(ctx *FlowContext, step *FlowStep) error {

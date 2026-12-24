@@ -179,7 +179,7 @@ func TestSchedulerRateLimitDefersWithoutDuplicateEffects(t *testing.T) {
 	if held != 1 || effects != 1 {
 		t.Fatalf("rate limit lost or ran a task: held=%d effects=%d", held, effects)
 	}
-	limiter := flowLimiterFor(app, &app.Flows[0])
+	limiter := flowLimiterFor(app, &app.Flows[0], app.Flows[0].RateLimit)
 	limiter.mu.Lock()
 	clear(limiter.visitors)
 	limiter.mu.Unlock()

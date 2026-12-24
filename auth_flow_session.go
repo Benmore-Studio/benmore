@@ -40,7 +40,7 @@ func sessionResponseSource(steps []FlowStepGHA, i int) string {
 		return ""
 	}
 	prev := steps[i-1]
-	if prev.ID != id || prev.If != "" || (prev.Run != "api" && prev.Run != "compute" && prev.Run != "sql") {
+	if prev.ID != id || prev.If != "" || !prev.ContinueOnError.IsZero() || (prev.Run != "api" && prev.Run != "compute" && prev.Run != "sql") {
 		return ""
 	}
 	return flowStepOutputKey(id)

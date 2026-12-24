@@ -9,7 +9,7 @@ GOOGLE_CLIENT_SECRET: "<provider client secret>"
 # Custom provider metadata belongs under top-level oauth in app.yaml:
 # oauth:
 #   custom:
-#     auth_url: https://identity.example.com/authorize
+#     auth_url: https://identity.example.com/authorize   # a query of its own, such as ?audience=api, is kept
 #     token_url: https://identity.example.com/token
 #     userinfo_url: https://identity.example.com/userinfo
 #     scopes: "openid email profile"

@@ -75,15 +75,27 @@ func verifyWebhookSignature(flow *Flow, r *http.Request, appDir string) bool {
 	return sig != "" && verifyHMACSHA256(sig, secret, r)
 }
 
+// headerVerifyRejection is the log's reason for a request the string form
+// refused. A sender that signs with SHA-1 looks like a wrong secret, so its
+// `sha1=` prefix is named.
+func headerVerifyRejection(flow *Flow, r *http.Request) string {
+	if !slices.Contains(verifyProviderNames, strings.ToLower(flow.Verify)) && strings.HasPrefix(r.Header.Get(flow.Verify), "sha1=") {
+		return "the sender signs with SHA-1 and this form checks HMAC-SHA256; use `verify: { recipe: hmac_sha1_body, header: " + flow.Verify + ", prefix: \"sha1=\", secret: ... }`"
+	}
+	return "the signature is missing or does not match"
+}
+
 // verifyStripeSignature validates a Stripe webhook per
 // https://stripe.com/docs/webhooks/signatures. Header format:
 //
 //	Stripe-Signature: t=1492774577,v1=<hex>,v0=<hex>
 //
 // Signed payload is "<t>.<body>". Timestamps outside a 5 min window are
-// rejected (replay protection). Both v1 and v0 (legacy) are accepted.
+// rejected (replay protection). Only v1 is read: Stripe tells receivers to
+// ignore every other scheme (v0 marks test events), and a live event always
+// carries v1.
 func verifyStripeSignature(header, secret string, r *http.Request) bool {
-	return verifyTimestampedSignature(header, secret, r, "v1", "v0")
+	return verifyTimestampedSignature(header, secret, r, "v1")
 }
 
 // verifyTimestampedSignature checks a `t=<unix>,<scheme>=<hex>,...` header

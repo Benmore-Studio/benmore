@@ -1,0 +1,14 @@
+site_name: "Team invitations"
+auth:
+  identifier: email
+  signup: false                 # invite-only; without it, add verify_email: true
+groups:
+  table: org_members
+  key: org_id
+  user_field: user_id
+  role_field: member_role
+  bootstrap: { org_table: organizations, founding_role: org_admin }
+access:
+  organizations: { read: "member-of:org_members(org_id, user_id)", write: off, update: "role:org_admin", delete: off }
+  org_members: { read: group, write: off, update: off, delete: "role:org_admin" }
+  invites: { read: "role:org_admin", write: off, update: off, delete: "role:org_admin" }

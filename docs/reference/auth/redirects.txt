@@ -1,1 +1,22 @@
-Where a form post lands once it has signed someone in (303): `POST /signup` goes to `auth.signup_redirect`, else `auth.redirect`, else `/`, and does not read `next`. `POST /login` goes to the form's `next` when that is a path on this site (one leading `/`), else `auth.redirect`, else `/`. `auth.signup_redirect` applies only when sign-up itself issues the session: with auth.otp, auth.require_verified or a role that must enroll MFA it issues none and answers with that step instead (`step_pages`). A request that asks for JSON (`Accept: application/json`, or a JSON body) gets 200 `{ok: true, user}` and no redirect.
+Where a form post lands once it has signed someone in (303): `POST /signup` goes to `auth.signup_redirect`, else `auth.redirect`, else `/`, and does not read `next`. `POST /login` goes to the form's `next` when that is a path on this site (one leading `/`), else `auth.redirect`, else `/`. `GET /auth/<provider>?next=/path` does the same for a social sign-in (api(at:"oauth.flow")). An account that must replace a temporary password goes to `/auth/change-password` from every sign-in step. `auth.signup_redirect` applies only when sign-up itself issues the session: with auth.otp, auth.require_verified or a role that must enroll MFA it issues none and answers with that step instead (`step_pages`).
+
+A request that asks for JSON gets JSON and no redirect: a JSON body, or `Accept: application/json` on a form-encoded post. A sign-in answers 200 `{ok: true, user}`, plus `password_change_required: true` and `redirect` while a temporary password is in place. `POST /forgot-password` answers 200 `{ok: true, message}` for every address, and `POST /reset-password` 200 `{ok: true, redirect}`.
+
+A refused step sends a form back to its page with `?error=<sentence>&error_code=<code>`; a JSON client gets `{ok: false, error: <sentence>, code}` with status 400, 401 for `invalid_credentials`, 429 for `too_many_attempts` and 403 for `email_verification_required` and `signup_received` (there `error` is `email_verification_required` and `message` holds the sentence). Show the sentence; branch on the code:
+
+- `invalid_credentials`: wrong password, unknown address or deactivated account. The three are never told apart.
+- `too_many_attempts`: a lockout or a limit. JSON answers to a limit carry Retry-After.
+- `missing_fields`, `invalid_field`, `weak_password`, `password_mismatch`: what was typed. The sentence names the field or every password rule it breaks.
+- `email_not_allowed`: the address is outside auth.domain and auth.allow_emails.
+- `social_sign_in_only`: the app sets auth.oauth_only.
+- `signup_refused`: the account could not be created. Offer sign-in and password reset.
+- `signup_received`: the account exists now and its address must be verified before it signs in.
+- `email_verification_required`: the password was right and the address is not verified.
+- `invalid_code`, `code_expired`: the emailed, texted or authenticator code.
+- `step_expired`: no sign-in is waiting in this browser. Start again with the password.
+- `link_expired`: an emailed link that is unknown, used or too old.
+- `credentials_changed`: the password changed while the sign-in was under way. Sign in again.
+- `provider_email_refused`: the social provider's address is unusable or unproven.
+- `email_changed`, `email_change_refused`: how an email-change link ended. The first is good news.
+- `csrf_invalid`: the form is too old or came from another site. Reload it.
+- `server_error`: nothing was decided. Try again.

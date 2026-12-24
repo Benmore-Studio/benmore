@@ -451,19 +451,25 @@ func retentionSweepTables(db *sql.DB) (map[string]string, error) {
 // retentionSweepColumns returns table's column named want as the table spells
 // it ("" when the table has none) and whether the table has deleted_at.
 func retentionSweepColumns(db *sql.DB, table, want string) (column string, hasDeletedAt bool, err error) {
-	columns, err := mainTableColumnsWith(db, table)
+	// table_xinfo, not table_info: a generated column can hold the date.
+	rows, err := db.Query("SELECT name FROM pragma_table_xinfo(?, 'main')", table)
 	if err != nil {
 		return "", false, err
 	}
-	for _, c := range columns {
-		if sqliteIdentifierFold(c.Name) == sqliteIdentifierFold(want) {
-			column = c.Name
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return "", false, err
 		}
-		if c.Name == "deleted_at" {
+		if sqliteIdentifierFold(name) == sqliteIdentifierFold(want) {
+			column = name
+		}
+		if name == "deleted_at" {
 			hasDeletedAt = true
 		}
 	}
-	return column, hasDeletedAt, nil
+	return column, hasDeletedAt, rows.Err()
 }
 
 // RunRetentionNow executes retention policies synchronously. Used in tests

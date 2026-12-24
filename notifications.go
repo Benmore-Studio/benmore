@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,9 +54,14 @@ func ensureNotificationsTableWith(db sqlExecutor) error {
 		type TEXT DEFAULT 'info',
 		read INTEGER DEFAULT 0,
 		link TEXT DEFAULT '',
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		sender_id INTEGER
 	)`); err != nil {
 		return fmt.Errorf("create notifications table: %w", err)
+	}
+	// A table made before sender_id existed gets the column here.
+	if _, err := db.Exec("ALTER TABLE _benmore_notifications ADD COLUMN sender_id INTEGER"); err != nil && !isBenignMigrationError(err) {
+		return fmt.Errorf("add the notifications sender column: %w", err)
 	}
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_user ON _benmore_notifications(user_id, read, created_at DESC)"); err != nil {
 		return fmt.Errorf("create notifications index: %w", err)
@@ -70,7 +76,13 @@ var errNotificationRecipientMissing = errors.New("no account has this user id")
 // CreateNotification inserts a notification for a user and broadcasts via SSE.
 // notifType: "info", "success", "warning", "error"
 func CreateNotification(db *sql.DB, userID int64, title, body, notifType, link string) (int64, error) {
-	id, notifType, err := insertNotification(context.Background(), db, userID, title, body, notifType, link)
+	return createNotification(db, userID, 0, title, body, notifType, link)
+}
+
+// createNotification is CreateNotification with the account the notification
+// is from (0 = none).
+func createNotification(db *sql.DB, userID, senderID int64, title, body, notifType, link string) (int64, error) {
+	id, notifType, err := insertNotification(context.Background(), db, userID, senderID, title, body, notifType, link)
 	if err != nil {
 		return 0, err
 	}
@@ -96,8 +108,9 @@ type notificationExec interface {
 // per-user retention. It returns the stored type (anything but the four
 // types is stored as info). A hook `notify:` (CreateNotification) and a flow
 // `run: notify` (execStepNotify) both store through it; the caller announces
-// the row with announceNotification once it is durable.
-func insertNotification(ctx context.Context, exec notificationExec, userID int64, title, body, notifType, link string) (int64, string, error) {
+// the row with announceNotification once it is durable. senderID is stored
+// only when an account has it: 0 and an id with no account store NULL.
+func insertNotification(ctx context.Context, exec notificationExec, userID, senderID int64, title, body, notifType, link string) (int64, string, error) {
 	if !validNotificationType(notifType) {
 		notifType = "info"
 	}
@@ -116,9 +129,9 @@ func insertNotification(ctx context.Context, exec notificationExec, userID int64
 	// given the id later. One statement, so a concurrent account delete
 	// cannot slip between the check and the insert.
 	result, err := exec.ExecContext(ctx,
-		`INSERT INTO _benmore_notifications (user_id, title, body, type, link)
-		 SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM _benmore_users WHERE id = ?)`,
-		userID, title, body, notifType, link, userID,
+		`INSERT INTO _benmore_notifications (user_id, title, body, type, link, sender_id)
+		 SELECT ?, ?, ?, ?, ?, (SELECT id FROM _benmore_users WHERE id = ?) WHERE EXISTS (SELECT 1 FROM _benmore_users WHERE id = ?)`,
+		userID, title, body, notifType, link, senderID, userID,
 	)
 	if err != nil {
 		return 0, notifType, fmt.Errorf("create notification: %w", err)
@@ -199,8 +212,8 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 		for _, key := range []string{"per_page", "limit"} {
-			if n, err := strconv.Atoi(q.Get(key)); err == nil && n > 0 && n <= 100 {
-				perPage = n
+			if n, err := strconv.Atoi(q.Get(key)); err == nil && n > 0 {
+				perPage = min(n, 100)
 			}
 		}
 		var offset int
@@ -232,7 +245,7 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 		}
 
 		rows, err := queryMetadataRows(app.DB,
-			`SELECT id, user_id, title, body, type, read, link, created_at
+			`SELECT id, user_id, title, body, type, read, link, sender_id, created_at
 			 FROM _benmore_notifications
 			 WHERE user_id = ?`+filter+`
 			 ORDER BY `+order+`
@@ -302,7 +315,7 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if !requireNotificationScope(w, session, "write") {
@@ -337,7 +350,7 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if !requireNotificationScope(w, session, "write") {
@@ -383,7 +396,7 @@ func registerNotificationRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if !requireNotificationScope(w, session, "write") {
@@ -465,6 +478,7 @@ type NotifyHook struct {
 	Body   string // template: "Deal {{name}} was created"
 	Type   string // info, success, warning, error
 	Link   string // template: "/deals/{{id}}"
+	Sender string // template: "{{created_by}}"; the account it is from, optional
 }
 
 // executeNotifyHook creates a notification from a hook definition + row data.
@@ -489,7 +503,11 @@ func executeNotifyHook(db *sql.DB, notify *NotifyHook, row map[string]any, appDi
 	}
 	link := interpolateRow(notify.Link, row, appDir)
 
-	if _, err := CreateNotification(db, userID, title, body, notifType, link); err != nil {
+	// An empty or unusable sender leaves the notification without one: who it
+	// is from is a detail, and its recipient still has to hear it.
+	senderID, _ := strconv.ParseInt(strings.TrimSpace(interpolateRow(notify.Sender, row, appDir)), 10, 64)
+
+	if _, err := createNotification(db, userID, senderID, title, body, notifType, link); err != nil {
 		if errors.Is(err, errNotificationRecipientMissing) {
 			// Skipped like an sms hook with no recipient: logged once, and
 			// the hook job keeps the reason (executeHookJob).
@@ -513,6 +531,7 @@ func marshalNotifyHook(notify *NotifyHook) map[string]any {
 		"body":    notify.Body,
 		"type":    notify.Type,
 		"link":    notify.Link,
+		"sender":  notify.Sender,
 	}
 }
 
@@ -527,6 +546,7 @@ func unmarshalNotifyHook(data map[string]any) *NotifyHook {
 		Body:   valueText(data["body"]),
 		Type:   valueText(data["type"]),
 		Link:   valueText(data["link"]),
+		Sender: valueText(data["sender"]),
 	}
 }
 

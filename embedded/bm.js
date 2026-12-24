@@ -111,6 +111,7 @@ async function request(method, path, body, options) {
   if (mutation) {
     if (csrfStale(CSRF_META())) await refreshCSRF();
     headers.set('X-CSRF-Token', CSRF_META());
+    setTenantHeader(headers, path);
   }
   const started = Date.now();
   let res;
@@ -136,8 +137,32 @@ async function request(method, path, body, options) {
     return request(method, path, body, { ...options, background, csrfRetried: true });
   }
   observeSessionResponse(method, path, res.ok, data);
+  if (mutation) observeTenantRefusal(res.status, data);
   captureRequest(method, path, res.status, started, (data && typeof data === 'object' && typeof data.request_id === 'string' && data.request_id) || res.headers.get('X-Request-Id'));
-  return { ok: res.ok, status: res.status, data, redirected: !!res.redirected, url: res.url || '' };
+  warnIgnoredParams(path, res);
+  const out = { ok: res.ok, status: res.status, data, redirected: !!res.redirected, url: res.url || '' };
+  const retryAfter = retryAfterSeconds(res);
+  if (retryAfter !== undefined) out.retryAfter = retryAfter;
+  return out;
+}
+
+// retryAfterSeconds is a refused answer's Retry-After in whole seconds (the
+// framework sends seconds, never a date), else undefined.
+function retryAfterSeconds(res) {
+  const value = res.ok ? '' : res.headers.get('Retry-After') || '';
+  return /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
+// A read names the query parameters it did not apply in X-Ignored-Params (a
+// filter on a column the table lacks): the rows are then not the ones asked
+// for, so say so, once per path and set of names.
+const _warnedIgnoredParams = new Set();
+function warnIgnoredParams(path, res) {
+  const names = res.headers.get('X-Ignored-Params');
+  const route = String(path).split('?', 1)[0];
+  if (!names || _warnedIgnoredParams.has(route + '\u0000' + names)) return;
+  _warnedIgnoredParams.add(route + '\u0000' + names);
+  console.warn(`bm: ${route} did not apply: ${names}. The answer is as if they were not sent; add _strict=1 to have such a request refused.`);
 }
 
 // responseData reads a response body by its Content-Type:
@@ -182,6 +207,7 @@ function failedText(res, type, text) {
 // message is that explanation, else the code, else fallback, and err.code is
 // the code. err.status and err.body are the response as received (for a body
 // that is not JSON, {error, body} with the text in body: see failedText).
+// err.retryAfter is the wait in seconds when the answer gave one (a 429).
 function apiError(res, fallback) {
   const data = res.data;
   let text = fallback;
@@ -194,6 +220,7 @@ function apiError(res, fallback) {
   err.status = res.status;
   err.body = data;
   if (code) err.code = code;
+  if (res.retryAfter !== undefined) err.retryAfter = res.retryAfter;
   return err;
 }
 
@@ -271,10 +298,82 @@ export const api = {
 
 let _meCache = undefined; // distinguish "never fetched" (undefined) from "fetched, no session" (null)
 let _authRevision = 0;
+// The tenant of the profile this page last read (group_id), null for none. The
+// session's tenant is shared by every tab, so each write names the one its
+// page was loaded for and the server refuses it (409 tenant_changed) once
+// the session is in another. It stays until the page reads its profile again:
+// after a refusal, pressing Save once more is refused too, not saved in the
+// other tenant.
+let _pageTenant = null;
+let _tenantReadAt = 0; // when the page asked for that profile
+let _tenantMoveSeen = false; // this page has been told that _pageTenant is over
 const _sessionListeners = new Set();
+
+const TENANT_SWITCHES = ['/api/_switch_group', '/api/_groups/create'];
+
+// switchedTenantItself: this page has called a tenant switch with plain fetch,
+// which request() does not see, since it read its profile. The browser's own
+// request timings are per page, so another tab's switch is not among them. A
+// page whose timing buffer is full gets the refusal, which stores nothing.
+function switchedTenantItself() {
+  if (typeof location === 'undefined' || typeof performance === 'undefined' || !performance.getEntriesByName) return false;
+  return TENANT_SWITCHES.some(path => performance.getEntriesByName(new URL(path, location.href).href, 'resource')
+    .some(entry => entry.startTime >= _tenantReadAt));
+}
+
+// setTenantHeader names the page's tenant on a write. The calls that change
+// the session or its tenant, the account's own routes and the POST that reads
+// (_query) carry none.
+function setTenantHeader(headers, path) {
+  const route = String(path).split(/[?#]/, 1)[0];
+  if (_pageTenant === null || route[0] !== '/' || route[1] === '/' || route.startsWith('/api/_auth/')
+    || ['/login', '/logout', '/signup', '/verify-otp', '/verify-mfa', ...TENANT_SWITCHES, '/api/_query'].includes(route)) return;
+  if (switchedTenantItself()) { _pageTenant = null; return; }
+  headers.set('X-Benmore-Tenant', encodeURIComponent(_pageTenant));
+}
+
+function emitWindowEvent(type, detail) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+}
+
+// observeTenantRefusal: the first write refused because the session is in
+// another tenant clears what this page cached and says so on window
+// (bm:tenant-changed). Later refusals of the same page only throw: a query
+// that refetches with a POST would otherwise reset itself in a loop.
+function observeTenantRefusal(status, data) {
+  if (status !== 409 || data?.code !== 'tenant_changed' || _tenantMoveSeen) return;
+  sessionMoved();
+  _tenantMoveSeen = true;
+  emitWindowEvent('bm:tenant-changed', { group_id: data.group_id ?? null });
+}
+
+// sessionMoved is resetSessionState for a change made outside this page: the
+// tenant the page was loaded for is kept.
+function sessionMoved() {
+  const tenant = _pageTenant;
+  resetSessionState();
+  _pageTenant = tenant;
+}
+
+// sessionChanged handles the server's session_changed event (a role, a
+// membership, the current tenant or the account's standing changed). The
+// event stream and each room deliver it, so arrivals close together count once.
+let _sessionChangedTimer = null;
+function sessionChanged() {
+  if (_sessionChangedTimer !== null) return;
+  _sessionChangedTimer = setTimeout(() => {
+    _sessionChangedTimer = null;
+    sessionMoved();
+    emitWindowEvent('bm:session-changed', null);
+  }, 50);
+}
 
 function resetSessionState(profile = undefined) {
   _authRevision++;
+  _pageTenant = null;
+  _tenantMoveSeen = false;
   _meCache = profile;
   if (profile) _pushRebind();
   resetSessionQueries();
@@ -309,12 +408,26 @@ function observeSessionResponse(method, path, ok, data) {
   }
 }
 
+// me - the signed-in user, or null when nobody is signed in. Only an answer
+// that says so is remembered: no session (401), no such account (404), or a
+// session the server holds back until a step is done. Any other failure (a
+// rate limit, a server being restarted) says nothing about the session, so it
+// throws and the next call asks again.
+const HELD_SESSION = ['password_change_required', 'mfa_enrollment_required', 'email_verification_required'];
 async function me() {
   if (_meCache !== undefined) return _meCache;
   const revision = _authRevision;
+  const askedAt = typeof performance === 'undefined' ? 0 : performance.now();
   const res = await request('GET', '/api/_auth/profile');
   if (revision !== _authRevision) return me();
+  const signedOut = res.status === 401 || res.status === 404
+    || (res.status === 403 && HELD_SESSION.includes(res.data?.error));
+  if (!res.ok && !signedOut) throw apiError(res, 'Could not check who is signed in');
   _meCache = res.ok ? res.data : null;
+  const tenant = _meCache?.group_id;
+  _pageTenant = tenant === undefined || tenant === null || tenant === '' ? null : String(tenant);
+  _tenantReadAt = askedAt;
+  _tenantMoveSeen = false;
   return _meCache;
 }
 
@@ -344,7 +457,9 @@ async function signIn(identifier, password) {
 // code with auth.otp, an authenticator code with MFA, enrolling an
 // authenticator for a role in auth.require_mfa_for_roles) has not made a
 // session: the server answers {otp_required: true, redirect} (or mfa_required,
-// or mfa_setup_required), or redirects the request to the step's page. The
+// or mfa_setup_required), or redirects the request to the step's page. An
+// account that must replace a temporary password has a session that can do
+// nothing else, so its password_change_required redirect is followed too. The
 // app serves those pages (the scaffold's static/verify-otp.html,
 // verify-mfa.html, mfa-setup.html). signInStepURL returns that page,
 // same-origin and carrying the current page's ?next=, else null (also when
@@ -356,7 +471,7 @@ function signInStepURL(path, res, loc) {
   if (!loc || typeof loc.assign !== 'function') return null;
   const data = res && res.data;
   let to = '';
-  if (data && typeof data === 'object' && (data.otp_required || data.mfa_required || data.mfa_setup_required) && typeof data.redirect === 'string') {
+  if (data && typeof data === 'object' && (data.otp_required || data.mfa_required || data.mfa_setup_required || data.password_change_required) && typeof data.redirect === 'string') {
     to = data.redirect;
   } else if (res && res.redirected && typeof res.url === 'string' && loc.origin && res.url.startsWith(loc.origin + '/')) {
     const target = res.url.slice(loc.origin.length);
@@ -394,6 +509,23 @@ async function signUp(fields) {
   const step = signInStepURL('/signup', res, _pageLocation());
   if (step) return _goToSignInStep(step);
   return res.data?.user || null;
+}
+
+// passwordProblem - why the server would refuse this new password, in its
+// words, or null when it would take it. Show it beside the field while the
+// person types; the server checks again (validatePasswordComplexity).
+function passwordProblem(password) {
+  const text = String(password ?? '');
+  let bytes = 0;
+  for (const ch of text) { const c = ch.codePointAt(0); bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
+  if (bytes > 128) return 'Password must be at most 128 characters';
+  const needs = [];
+  if (bytes < 8) needs.push('at least 8 characters');
+  if (!/[A-Z]/.test(text)) needs.push('an uppercase letter');
+  if (!/[!-\/:-@[-`{-~]/.test(text)) needs.push('a punctuation mark such as !');
+  if (!needs.length) return null;
+  const last = needs.pop();
+  return 'Password needs ' + (needs.length ? needs.join(', ') + ' and ' : '') + last;
 }
 
 // =================================================================
@@ -482,7 +614,7 @@ const passkey = {
   },
 };
 
-export const auth = { me, signOut, refreshMe, signIn, signUp, passkey };
+export const auth = { me, signOut, refreshMe, signIn, signUp, passwordProblem, passkey };
 
 // =================================================================
 //  3. Users - public user-lookup (default-private)
@@ -493,6 +625,7 @@ export const users = {
     const qs = new URLSearchParams();
     if (opts.limit)  qs.set('limit',  String(opts.limit));
     if (opts.offset) qs.set('offset', String(opts.offset));
+    if (opts.include_deactivated) qs.set('include_deactivated', '1');
     const path = '/api/_auth/users' + (qs.toString() ? '?' + qs : '');
     const r = await api.get(path);
     return r.users || [];
@@ -573,6 +706,43 @@ function _warnUnknownListOpts(table, opts) {
   }
 }
 
+// _listQuery is the query string of a list request, under the REST names.
+function _listQuery(opts) {
+  const qs = new URLSearchParams();
+  if (opts.limit)  qs.set('limit',  String(opts.limit));
+  if (opts.offset) qs.set('offset', String(opts.offset));
+  if (opts.cursor != null) qs.set('cursor', String(opts.cursor));
+  if (opts.q)      qs.set('q',      String(opts.q));
+  if (opts.sort)   qs.set('sort',   String(opts.sort));
+  if (opts.order)  qs.set('order',  String(opts.order));
+  // The REST list parameters under their REST names: orderBy=col:dir,
+  // include=rel,rel, page/per_page, fields=a,b.
+  const orderBy = opts.orderBy ?? opts.order_by;
+  if (orderBy) qs.set('orderBy', String(orderBy));
+  const csv = (v) => (Array.isArray(v) ? v.join(',') : String(v));
+  if (opts.include) qs.set('include', csv(opts.include));
+  if (opts.fields)  qs.set('fields',  csv(opts.fields));
+  if (opts.page != null) qs.set('page', String(opts.page));
+  const perPage = opts.per_page ?? opts.perPage;
+  if (perPage != null) qs.set('per_page', String(perPage));
+  if (opts.where) {
+    for (const [k, v] of Object.entries(opts.where)) {
+      if (v !== undefined) qs.set(k, String(v));
+    }
+  }
+  return qs;
+}
+
+// _rowsOf is the row list of an answer: offset lists are bare arrays,
+// cursor/page lists use { data: [...] }, table adapters { rows: [...] }.
+const _rowsOf = (r) => (Array.isArray(r) ? r : (r?.rows || r?.data));
+
+// all() reads in id order by keyset pages, so it takes no order or page of
+// its own.
+const _ALL_REFUSED = ['sort', 'order', 'orderBy', 'order_by', 'limit', 'offset', 'cursor', 'page', 'per_page', 'perPage'];
+const _ALL_PAGE = 500;
+const _ALL_MAX_ROWS = 50000;
+
 export function table(name) {
   if (!name || typeof name !== 'string') {
     throw new Error('bm.table(name) requires a string table name');
@@ -584,34 +754,43 @@ export function table(name) {
     name: t,
     async list(opts = {}) {
       opts = _runHooks('read', opts, { table: t, op: 'list' });
-      const qs = new URLSearchParams();
-      if (opts.limit)  qs.set('limit',  String(opts.limit));
-      if (opts.offset) qs.set('offset', String(opts.offset));
-      if (opts.cursor != null) qs.set('cursor', String(opts.cursor));
-      if (opts.q)      qs.set('q',      String(opts.q));
-      if (opts.sort)   qs.set('sort',   String(opts.sort));
-      if (opts.order)  qs.set('order',  String(opts.order));
-      // The REST list parameters under their REST names: orderBy=col:dir,
-      // include=rel,rel, page/per_page, fields=a,b.
-      const orderBy = opts.orderBy ?? opts.order_by;
-      if (orderBy) qs.set('orderBy', String(orderBy));
-      const csv = (v) => (Array.isArray(v) ? v.join(',') : String(v));
-      if (opts.include) qs.set('include', csv(opts.include));
-      if (opts.fields)  qs.set('fields',  csv(opts.fields));
-      if (opts.page != null) qs.set('page', String(opts.page));
-      const perPage = opts.per_page ?? opts.perPage;
-      if (perPage != null) qs.set('per_page', String(perPage));
-      if (opts.where) {
-        for (const [k, v] of Object.entries(opts.where)) {
-          if (v !== undefined) qs.set(k, String(v));
-        }
-      }
+      const qs = _listQuery(opts);
       _warnUnknownListOpts(t, opts);
       const path = base + (qs.toString() ? '?' + qs : '');
       const r = await api.get(path);
-      // Offset lists are bare arrays; cursor/page lists use { data: [...] }.
-      // Retain { rows: [...] } compatibility for existing table adapters.
-      return Array.isArray(r) ? r : (r.rows || r.data || []);
+      return _rowsOf(r) || [];
+    },
+    // bm.table('x').all({ where, q, fields, include }) - every row that
+    // matches, in id order, read page by page with the list's keyset cursor
+    // (steady while rows are added or removed). More than maxRows matching
+    // rows throws (err.code 'too_many_rows', the rows read so far in
+    // err.rows): a part never passes for the whole.
+    async all(opts = {}) {
+      const { signal, maxRows, ...rest } = opts;
+      for (const k of _ALL_REFUSED) {
+        if (rest[k] != null) throw new Error(`bm.table('${t}').all(): ${k} is not accepted; all() reads every matching row in id order. Sort the result, or use list().`);
+      }
+      const max = Math.floor(Number(maxRows)) > 0 ? Math.floor(Number(maxRows)) : _ALL_MAX_ROWS;
+      const { where, q, fields, include, ...other } = _runHooks('read', rest, { table: t, op: 'list' });
+      _warnUnknownListOpts(t, other);
+      const rows = [];
+      let cursor = 0;
+      for (;;) {
+        const r = await api.get(`${base}?${_listQuery({ where, q, fields, include, limit: _ALL_PAGE, cursor })}`, { signal });
+        const page = _rowsOf(r);
+        if (!Array.isArray(page)) throw new Error(`${base} did not answer a list of rows`);
+        for (const row of page) {
+          if (rows.length >= max) {
+            const err = new Error(`bm.table('${t}').all(): more than ${max} rows match. Narrow the filter, or raise maxRows.`);
+            err.code = 'too_many_rows';
+            err.rows = rows;
+            throw err;
+          }
+          rows.push(row);
+        }
+        if (r.next_cursor == null || page.length === 0) return rows;
+        cursor = r.next_cursor;
+      }
     },
     get(id, opts = {}) {
       const merged = _runHooks('read', { ...opts, id }, { table: t, op: 'get' });
@@ -730,6 +909,7 @@ function liveBus() {
       subs.forEach(fn => { try { fn(data); } catch (e) { console.error(e); } });
     };
     current.addEventListener('change', e => fire(e.data));
+    current.addEventListener('session_changed', () => { if (es === current) sessionChanged(); });
     current.onmessage = e => fire(e.data);
     current.onerror = () => { /* EventSource auto-reconnects */ };
   };
@@ -886,6 +1066,7 @@ const ROOM_QUEUE_MAX = 16;       // below the server's 20 frames/s per connectio
 const ROOM_RETRY_BASE_MS = 500;
 const ROOM_RETRY_MAX_MS = 30000;
 const ROOM_STABLE_MS = 10000;
+const ROOM_JOIN_ACK_MS = 3000;  // a server that does not confirm joins counts as joined after this
 
 // The server's refused-join bodies (websocket.go), as stable codes.
 function roomErrorCode(body) {
@@ -915,7 +1096,7 @@ export function room(name) {
   let closedReason = null;
   let attempt = 0;
   let everOpened = false;
-  let timer = null;
+  let timer = null;        // the one pending timer: the next connect, or the join confirmation
   let gen = 0;             // bumps on every new socket or close; stale callbacks compare
 
   const dispatch = (kind, payload, from) => {
@@ -970,10 +1151,18 @@ export function room(name) {
     sock.onopen = () => {
       if (my !== gen) return;
       openedAt = Date.now();
-      sock.send(JSON.stringify({ type: 'join', room: name }));
+      sock.send(JSON.stringify({ type: 'join', room: name, ack: true }));
+      // The server handles frames in order, so these reach the joined room.
       const pending = queue;
       queue = [];
       pending.forEach(frame => sock.send(frame));
+      timer = setTimeout(joined, ROOM_JOIN_ACK_MS);
+    };
+    // 'open' means the server has this connection in the room: whatever is
+    // sent to the room from here on arrives.
+    const joined = () => {
+      if (my !== gen || state === 'open') return;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
       const reconnected = everOpened;
       everOpened = true;
       setStatus('open', reconnected ? { reconnected: true } : {});
@@ -995,6 +1184,14 @@ export function room(name) {
         if (!msg.room || msg.room === name) finish('refused');
         return;
       }
+      if (msg.type === 'joined') {
+        if (msg.room === name) joined();
+        return;
+      }
+      if (msg.type === 'session_changed') {
+        sessionChanged();
+        return;
+      }
       if (msg.type !== 'message' && msg.type !== 'presence') return;
       const payload = msg.payload || {};
       const from = msg.from;
@@ -1004,6 +1201,7 @@ export function room(name) {
     sock.onerror = () => { /* onclose follows */ };
     sock.onclose = (ev) => {
       if (my !== gen) return;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
       const code = ev && ev.code;
       if (openedAt >= 0) {
         if (Date.now() - openedAt >= ROOM_STABLE_MS) attempt = 0;
@@ -1061,7 +1259,8 @@ export function room(name) {
         throw roomError('room_closed', `bm.room('${name}') is closed (${closedReason}); call bm.room() to join again`, name);
       }
       const frame = JSON.stringify({ type: 'broadcast', room: name, payload });
-      if (state === 'open' && ws && ws.readyState === WebSocket.OPEN) {
+      // An open socket has sent its join already (onopen).
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(frame);
         return true;
       }
@@ -1506,10 +1705,12 @@ export async function upload(file, opts = {}) {
     fd.append('file', file, opts.filename || (file.name || 'upload'));
     if (opts.kind) fd.append('kind', opts.kind);
     if (csrf) fd.append('_csrf', csrf);
+    const headers = new Headers({ 'X-CSRF-Token': csrf });
+    setTenantHeader(headers, '/api/_upload');
     return fetch('/api/_upload', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'X-CSRF-Token': csrf },
+      headers,
       body: fd,
     });
   };
@@ -1525,7 +1726,8 @@ export async function upload(file, opts = {}) {
       if (res.ok) return res.json();
       data = await responseData(res, 'POST');
     }
-    throw apiError({ status: res.status, data }, `upload failed (HTTP ${res.status})`);
+    observeTenantRefusal(res.status, data);
+    throw apiError({ status: res.status, data, retryAfter: retryAfterSeconds(res) }, `upload failed (HTTP ${res.status})`);
   }
   return res.json();
 }
@@ -2719,8 +2921,56 @@ export const query = {
   },
 };
 
+// =================================================================
+//  A new version of the app - for pages that stay open for hours
+//
+//   const stop = bm.onNewVersion(() => showBanner('A new version is ready. Reload?'));
+//
+// Compares the version in the page's own /static/*.js?v= addresses with GET
+// /_internal/version when the tab comes into view and while it stays there,
+// at most once every five minutes. cb runs once per new version in a tab,
+// also across reloads: a page that a cache keeps old does not loop. Returns
+// an unsubscribe.
+// =================================================================
+const VERSION_CHECK_MS = 5 * 60 * 1000;
+
+export function onNewVersion(cb) {
+  if (typeof cb !== 'function') throw new Error('bm.onNewVersion(callback) requires a function');
+  const script = document.querySelector('script[src^="/static/"][src*="?v="]');
+  let current = script ? script.getAttribute('src').split('?v=')[1] : '';
+  let last = 0;
+  const told = (version) => {
+    try {
+      if (sessionStorage.getItem('bm:new-version') === version) return true;
+      sessionStorage.setItem('bm:new-version', version);
+    } catch { /* no storage: `current` still keeps it to once per page */ }
+    return false;
+  };
+  const check = async () => {
+    if (document.visibilityState === 'hidden' || Date.now() - last < VERSION_CHECK_MS) return;
+    last = Date.now();
+    let version;
+    try {
+      const res = await fetch('/_internal/version', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Benmore-Background': '1' } });
+      version = res.ok ? (await res.json()).version : '';
+    } catch { return; }
+    if (!version || !timer) return;
+    const changed = current && version !== current;
+    current = version;
+    if (changed && !told(version)) cb(version);
+  };
+  let timer = setInterval(check, VERSION_CHECK_MS + 1000);
+  document.addEventListener('visibilitychange', check);
+  check();
+  return () => {
+    clearInterval(timer);
+    timer = 0;
+    document.removeEventListener('visibilitychange', check);
+  };
+}
+
 const bm = {
-  api, auth, users, table, live, room,
+  api, auth, users, table, live, room, onNewVersion,
   flows, workflow, aggregate, aggregates, jobs,
   notifications, push, upload, audit, permissions, signedUrl,
   t, mfa, webrtc, broadcast, markdown, markdownBatch, presence, cache,
@@ -2788,7 +3038,8 @@ function postError(payload) {
     const body = {
       ...payload,
       url: typeof location === 'undefined' ? '' : errorPath(location.href),
-      tags: validErrorTags({ ...payload.tags, ...errorTags }),
+      // A browser a script drives (a test run, a bot) says so.
+      tags: validErrorTags({ ...payload.tags, ...errorTags, ...(typeof navigator !== 'undefined' && navigator.webdriver ? { automated: 'true' } : {}) }),
       breadcrumbs: errorCrumbs.slice(),
     };
     Promise.resolve(
@@ -2842,11 +3093,13 @@ function captureRequest(method, path, status, started, requestID, err) {
       status,
       ms: Math.max(0, Date.now() - started),
     });
+    if (err?.name === 'AbortError') return; // the page cancelled it
     if (status >= 500 || err)
       postError({
         kind: 'http',
-        level: 'error',
-        message: method + ' ' + cleanPath + (err ? ' network failure' : ' ' + status),
+        level: err && pageLeaving ? 'warning' : 'error',
+        message: method + ' ' + cleanPath + (!err ? ' ' + status : pageLeaving ? ' request cut off by leaving the page' : ' network failure'),
+        ...(err ? { tags: { reason: String(err.name || 'Error') } } : {}),
         method,
         path: cleanPath,
         status,
@@ -2855,10 +3108,40 @@ function captureRequest(method, path, status, started, requestID, err) {
   } catch (_) {}
 }
 
+// True from the moment the page starts to go away: a browser fails the
+// requests it cuts off then as network errors. It clears when the page is
+// shown again, or after two seconds when the visitor stayed.
+let pageLeaving = false,
+  pageLeavingTimer;
+
+// What browsers and their extensions raise by themselves, not the app.
+function errorNoise(message, name, where) {
+  return (
+    name === 'AbortError' ||
+    /^(Uncaught )?(ResizeObserver loop|(AbortError: )?Transition was skipped)/.test(message) ||
+    /\b(chrome|moz|safari-web)-extension:\/\//.test(where)
+  );
+}
+
 if (typeof window !== 'undefined') {
+  // What failed before this module ran (static_html.go earlyErrorScript).
+  const early = window.__bmEarly;
+  window.__bmEarly = null;
+  for (const entry of Array.isArray(early) ? early : []) {
+    if (!errorNoise(entry.message, entry.name, entry.stack + ' ' + entry.source)) postError(entry);
+  }
+  const leaving = (on) => {
+    clearTimeout(pageLeavingTimer);
+    pageLeaving = on;
+    if (on) pageLeavingTimer = setTimeout(() => leaving(false), 2000);
+  };
+  window.addEventListener('beforeunload', () => leaving(true));
+  window.addEventListener('pagehide', () => leaving(true));
+  window.addEventListener('pageshow', () => leaving(false));
   window.addEventListener('error', (e) => {
     // Resource-load errors (img/script 404s) have no .message - skip them.
     if (!e || !e.message) return;
+    if (errorNoise(String(e.message), e.error?.name, (e.error?.stack || '') + ' ' + (e.filename || ''))) return;
     postError({
       kind: 'error',
       message: String(e.message).slice(0, 2000),
@@ -2871,6 +3154,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (e) => {
     const r = e && e.reason;
     try {
+      if (errorNoise(String(r?.message || r), r?.name, String(r?.stack || ''))) return;
       postError({ ...errorPayload(r), kind: 'unhandledrejection' });
     } catch (_) {}
   });

@@ -31,6 +31,8 @@ func ensureErrorGroupsContext(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("create error groups: %w", err)
 	}
+	// Fails on a table that has the column.
+	_, _ = db.ExecContext(ctx, `ALTER TABLE _benmore_error_groups ADD COLUMN last_email_at DATETIME`)
 	return nil
 }
 
@@ -47,17 +49,65 @@ func normalizeErrorMessage(s string) string {
 	return errorGroupNumberRE.ReplaceAllString(s, "<n>")
 }
 
+// errorCulprit is where an event failed: the flow and step, the top in-app
+// frame, or the route with its record ids normalized.
 func errorCulprit(ev errorEvent) string {
+	if ev.Culprit != "" {
+		return ev.Culprit
+	}
 	for i := len(ev.Frames) - 1; i >= 0; i-- {
 		f := ev.Frames[i]
 		if f.InApp {
 			return fmt.Sprintf("%s:%d %s", f.Filename, f.Line, f.Function)
 		}
 	}
-	return ev.Route
+	return normalizeRoutePath(ev.Route)
+}
+
+// flowCulprit is the errorEvent.Culprit of a failed flow run.
+func flowCulprit(flow, step string) string {
+	if step == "" {
+		return "flow " + flow
+	}
+	return "flow " + flow + " / step " + step
+}
+
+// adoptErrorGroup finds the group a browser crash with an unmapped bundle
+// frame belongs to. The bundle's source map is missing when the script was
+// not compiled since the app started or belongs to an earlier version, and
+// the raw position would then give one crash a second group: the event joins
+// the newest unresolved group with the same kind, type and message instead.
+// Only an event no such group matches opens a group of its own.
+func adoptErrorGroup(ctx context.Context, db *sql.DB, ev errorEvent) string {
+	unmapped := false
+	for _, f := range ev.Frames {
+		if f.InApp {
+			unmapped = f.Unmapped // the last in-app frame is the top one
+		}
+	}
+	if ev.Source != "client" || !unmapped {
+		return ""
+	}
+	rows, err := db.QueryContext(ctx, `SELECT group_key, message FROM _benmore_error_groups
+		WHERE source=? AND kind=? AND type=? AND resolved_at IS NULL ORDER BY last_seen DESC LIMIT 200`, ev.Source, ev.Kind, ev.Type)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	want := normalizeErrorMessage(ev.Message)
+	for rows.Next() {
+		var key, message string
+		if rows.Scan(&key, &message) == nil && normalizeErrorMessage(message) == want {
+			return key
+		}
+	}
+	return ""
 }
 
 func errorGroupKey(ev errorEvent) string {
+	if ev.groupKey != "" {
+		return ev.groupKey
+	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{ev.Source, ev.Kind, ev.Type, normalizeErrorMessage(ev.Message), errorCulprit(ev)}, "|")))
 	return hex.EncodeToString(sum[:])
 }
@@ -135,9 +185,11 @@ func recordGroupEligible(ctx context.Context, app *App, ev errorEvent, now time.
 		(group_key,source,kind,level,type,message,culprit,sample,last_request_id,count,first_seen,last_seen,unforwarded,sample_user_id)
 		VALUES (?,?,?,?,?,?,?,?,?,1,?,?,1,?)
 		ON CONFLICT(group_key) DO UPDATE SET count=count+1,level=excluded.level,
-		message=excluded.message,sample=excluded.sample,last_request_id=excluded.last_request_id,
+		message=excluded.message,sample=CASE WHEN ? THEN sample ELSE excluded.sample END,last_request_id=excluded.last_request_id,
 		last_seen=excluded.last_seen,unforwarded=unforwarded+1,resolved_at=NULL,sample_user_id=excluded.sample_user_id`,
-		key, ev.Source, ev.Kind, ev.Level, ev.Type, ev.Message, errorCulprit(ev), errorGroupSample(ev), ev.RequestID, stamp, stamp, ev.UserID)
+		key, ev.Source, ev.Kind, ev.Level, ev.Type, ev.Message, errorCulprit(ev), errorGroupSample(ev), ev.RequestID, stamp, stamp, ev.UserID,
+		// An adopted event has only raw positions: keep the mapped sample.
+		ev.groupKey != "")
 	if err != nil {
 		return false, 0, fmt.Errorf("record error group: %w", err)
 	}

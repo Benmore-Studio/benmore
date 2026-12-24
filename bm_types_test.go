@@ -179,10 +179,38 @@ func TestSingularize(t *testing.T) {
 		"categories": "category",
 		"boxes":      "box",
 		"address":    "address", // already singular-ish
+
+		"opportunities":       "opportunity",
+		"sales_opportunities": "sales_opportunity",
+		"movies":              "movie",
+		"user_movies":         "user_movie",
+		"ties":                "tie",
+		"series":              "series",
+		"pies":                "pie",
 	}
 	for in, want := range cases {
 		if got := singularize(in); got != want {
 			t.Errorf("singularize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The type of a table in ies is named by its model, and the name such a type
+// had stays usable.
+func TestBMTypesNameTablesInIes(t *testing.T) {
+	var b strings.Builder
+	writeTableInterface(&b, nil, Table{Name: "opportunities", Columns: []Column{{Name: "id", Type: "INTEGER", PK: true}}})
+	writeTableInterface(&b, nil, Table{Name: "messages", Columns: []Column{{Name: "id", Type: "INTEGER", PK: true}}})
+	got := b.String()
+	if !strings.Contains(got, "export interface Opportunity {") || !strings.Contains(got, "export type Opportunitie = Opportunity;") || strings.Count(got, "export type") != 1 {
+		t.Errorf("got:\n%s", got)
+	}
+	for _, c := range []struct {
+		cols []string
+		want string
+	}{{[]string{"a_id", "opportunity_id"}, "opportunity_id"}, {[]string{"a_id", "opportunitie_id"}, "opportunitie_id"}, {[]string{"b_id", "a_id"}, "a_id"}} {
+		if got := pickIncludeFK(c.cols, "opportunities"); got != c.want {
+			t.Errorf("pickIncludeFK(%v) = %q, want %q", c.cols, got, c.want)
 		}
 	}
 }

@@ -12,6 +12,8 @@ tags: [smoke]
 user: admin
 path: /dashboard
 viewport: {width: 390, height: 844}
+# Or run the journey once per size (not together with viewport):
+# viewports: [{width: 390, height: 844}, {width: 1440, height: 810}]
 screenshot: true
 expected_failed_requests:
   - {method: GET, path: /admin, status: 403}
@@ -19,10 +21,15 @@ actions:
   - {do: click, selector: "button[type=submit]"}
   # Every action a journey file takes, with select and empty values: api(at:"qa.journey_actions").
   # - {do: select, selector: "[data-testid=order-size]", value: "large"}
+  # The answer to a confirm() or prompt() the action opens (dismissed without it).
+  # - {do: click, selector: "#delete", dialog: accept}
   # A file for an <input type="file">, inline or from a workspace fixture: api(at:"qa.uploads").
   # - {do: upload, selector: "[data-testid=import-file]", file: {path: tests/fixtures/report.csv, type: text/csv}}
 # Optional only when a later target appears or is replaced after an earlier action.
 sequential_actions: true
+# JavaScript run once after the actions and before the assertions: an async function
+# body in a file of the app folder. A throw fails the journey; its return value is ignored.
+# script_file: tests/journeys/dashboard.js
 assertions:
   - {visible: "main"}
   - {text: {selector: "h1", contains: "Dashboard"}}

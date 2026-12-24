@@ -14,6 +14,11 @@ package main
 // .benmore/image-transforms after source authorization. Private derivatives
 // are never stored and return Cache-Control: private, no-store.
 //
+// On the hosted platform the source is an object on the media CDN: src is the
+// URL the upload returned (or its /uploads/... path), and a private one is
+// authorized by the row that holds it (record_table, record_id), as
+// GET /api/_signed_url does.
+//
 // Supported formats: jpeg, png, gif (decode); jpeg, png (encode).
 // webp encoding requires CGO so we transparently fall back to jpeg
 // when fmt=webp is requested but the binary doesn't include a webp
@@ -22,8 +27,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
@@ -37,6 +45,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/image/draw"
 )
@@ -192,10 +201,6 @@ func RegisterImageTransformRoute(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc("GET /api/_images/transform", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		src := r.URL.Query().Get("src")
-		if !strings.HasPrefix(src, "/uploads/") || path.Clean(src) != src || strings.ContainsAny(src, "\\\x00") {
-			httpError(w, "missing or invalid src (must be /uploads/...)", http.StatusBadRequest)
-			return
-		}
 		// Width is the only dimension param - height auto-scales so
 		// transforms never distort. Cap at 2000 to keep memory bounded.
 		w_ := parseDim(r.URL.Query().Get("w"), 0, 2000)
@@ -218,42 +223,16 @@ func RegisterImageTransformRoute(mux appRouteRegistrar, app *App) {
 			quality = 82
 		}
 
-		private := isPrivateUploadPath(src)
-		if private {
-			if !ValidateSignedURL(strings.TrimPrefix(src, "/uploads/"), r) {
-				httpError(w, "forbidden - invalid or expired signed URL", http.StatusForbidden)
-				return
-			}
-		}
-
-		uploadsRoot := filepath.Join(app.Dir, "uploads")
-		if strings.HasPrefix(src, "/uploads/_transforms/") {
-			httpError(w, "source not found", http.StatusNotFound)
-			return
-		}
-		f, ok := openStoredUpload(uploadsRoot, filepath.Join(app.Dir, strings.TrimPrefix(src, "/")))
+		source, ok := openImageTransformSource(w, r, app, src)
 		if !ok {
-			httpError(w, "source not found", http.StatusNotFound)
 			return
 		}
-		defer f.Close()
-		rel := filepath.ToSlash(f.relative)
-		if strings.HasPrefix(rel, "_transforms/") {
-			httpError(w, "source not found", http.StatusNotFound)
-			return
-		}
-		if isPrivateUploadPath("uploads/" + rel) {
-			private = true
-			if !ValidateSignedURL(strings.TrimPrefix(src, "/uploads/"), r) {
-				httpError(w, "forbidden - invalid or expired signed URL", http.StatusForbidden)
-				return
-			}
-		}
-		st := f.info
+		defer source.close()
+		private := source.private
 
 		// The cache is a non-public namespace outside uploads/: nothing
 		// under it is served as a file, only through this handler.
-		cacheKey := imageCacheKey(src+"|"+strconv.FormatInt(st.ModTime().UnixNano(), 10)+"|"+strconv.FormatInt(st.Size(), 10), w_, h_, ext, quality)
+		cacheKey := imageCacheKey(src+"|"+source.version, w_, h_, ext, quality)
 		cachePath := filepath.Join(".benmore", "image-transforms", cacheKey+"."+ext)
 		appRoot, rootErr := os.OpenRoot(app.Dir)
 		if rootErr == nil {
@@ -273,6 +252,12 @@ func RegisterImageTransformRoute(mux appRouteRegistrar, app *App) {
 		case uploadsTransformSem <- struct{}{}:
 			defer func() { <-uploadsTransformSem }()
 		case <-r.Context().Done():
+			return
+		}
+
+		f, err := source.open()
+		if err != nil {
+			serverError(w, r, app, "_images transform", err, "source not readable")
 			return
 		}
 
@@ -350,6 +335,122 @@ func RegisterImageTransformRoute(mux appRouteRegistrar, app *App) {
 		}
 		io.Copy(w, &buf)
 	})
+}
+
+// imageTransformSource is a transform's source, authorized for the caller. It
+// is found before the derivative cache is read, so a source that is gone or
+// refused is never answered from the cache.
+type imageTransformSource struct {
+	private bool
+	version string // names the source's current bytes in the cache key
+	open    func() (io.ReadSeeker, error)
+	close   func()
+}
+
+// imageTransformFetchTimeout bounds reading one source from the media CDN.
+const imageTransformFetchTimeout = 20 * time.Second
+
+// openImageTransformSource resolves src to a file under uploads/ or an object
+// of this app on the media CDN, and authorizes the caller to read it. It
+// answers the refusal itself and returns ok=false.
+func openImageTransformSource(w http.ResponseWriter, r *http.Request, app *App, src string) (source *imageTransformSource, ok bool) {
+	local := strings.HasPrefix(src, "/uploads/") && path.Clean(src) == src && !strings.ContainsAny(src, "\\\x00")
+	if local && !strings.HasPrefix(src, "/uploads/_transforms/") {
+		uploadsRoot := filepath.Join(app.Dir, "uploads")
+		if f, ok := openStoredUpload(uploadsRoot, filepath.Join(app.Dir, strings.TrimPrefix(src, "/"))); ok {
+			rel := filepath.ToSlash(f.relative)
+			if strings.HasPrefix(rel, "_transforms/") {
+				f.Close()
+				httpError(w, "source not found", http.StatusNotFound)
+				return nil, false
+			}
+			private := isPrivateUploadPath(src) || isPrivateUploadPath("uploads/"+rel)
+			if private && !ValidateSignedURL(strings.TrimPrefix(src, "/uploads/"), r) {
+				f.Close()
+				httpError(w, "forbidden - invalid or expired signed URL", http.StatusForbidden)
+				return nil, false
+			}
+			return &imageTransformSource{
+				private: private,
+				version: strconv.FormatInt(f.info.ModTime().UnixNano(), 10) + "|" + strconv.FormatInt(f.info.Size(), 10),
+				open:    func() (io.ReadSeeker, error) { return f, nil },
+				close:   func() { f.Close() },
+			}, true
+		}
+	}
+	if cfg := getPlatformMedia(); cfg != nil && !appMCPArtifactStorageReference(src) {
+		if cdnURL, private, ok := cdnURLForServe(app, src, cfg); ok {
+			return openCDNImageSource(w, r, app, cfg, src, cdnURL, private)
+		}
+	}
+	switch {
+	case !local:
+		httpError(w, "missing or invalid src (must be /uploads/..., or the media URL an upload of this app returned)", http.StatusBadRequest)
+	case isPrivateUploadPath(src) && !ValidateSignedURL(strings.TrimPrefix(src, "/uploads/"), r):
+		httpError(w, "forbidden - invalid or expired signed URL", http.StatusForbidden)
+	default:
+		httpError(w, "source not found", http.StatusNotFound)
+	}
+	return nil, false
+}
+
+// openCDNImageSource is openImageTransformSource for an object of this app on
+// the media CDN. The bytes go to a temporary file, not to memory, so the
+// transform's memory budget covers what it covers for a local source.
+func openCDNImageSource(w http.ResponseWriter, r *http.Request, app *App, cfg *PlatformMediaConfig, src, cdnURL string, private bool) (*imageTransformSource, bool) {
+	if private {
+		session := getSession(app, r)
+		if session == nil {
+			httpError(w, "authentication required", http.StatusUnauthorized)
+			return nil, false
+		}
+		if why := privateMediaRecordRefusal(r, app, session, src, cfg); why != "" {
+			httpError(w, why, http.StatusForbidden)
+			return nil, false
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), imageTransformFetchTimeout)
+	resp, why, err := fetchCDNObject(ctx, app, cfg, http.MethodGet, cdnURL, private, http.Header{})
+	if err != nil {
+		cancel()
+		serverError(w, r, app, "_images transform", err, why)
+		return nil, false
+	}
+	var spill *os.File
+	source := &imageTransformSource{private: private, version: resp.Header.Get("ETag") + "|" + strconv.FormatInt(resp.ContentLength, 10)}
+	source.close = func() {
+		resp.Body.Close()
+		cancel()
+		if spill != nil {
+			spill.Close()
+			os.Remove(spill.Name())
+		}
+	}
+	switch {
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
+		httpError(w, "source not found", http.StatusNotFound)
+	case resp.StatusCode != http.StatusOK:
+		serverError(w, r, app, "_images transform", fmt.Errorf("media CDN answered %d", resp.StatusCode), "media download unavailable")
+	case resp.ContentLength > maxUploadSize:
+		httpError(w, "source image too large to transform", http.StatusUnsupportedMediaType)
+	default:
+		source.open = func() (io.ReadSeeker, error) {
+			if spill, err = os.CreateTemp("", "benmore-image-*"); err != nil {
+				return nil, err
+			}
+			n, err := io.Copy(spill, io.LimitReader(resp.Body, maxUploadSize+1))
+			if err == nil && n > maxUploadSize {
+				err = errors.New("source is over the upload size cap")
+			}
+			if err == nil {
+				_, err = spill.Seek(0, io.SeekStart)
+			}
+			return spill, err
+		}
+		return source, true
+	}
+	source.close()
+	return nil, false
 }
 
 // resizeFit scales the image to fit within the given box. Zero

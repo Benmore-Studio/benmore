@@ -27,10 +27,10 @@ import (
 var crudWritePipeline = []string{
 	"requireAPIAuth", "requireAPIAuthForOp", "handleCreate", "handleUpdate", "handleRestore", "handleDelete", "handleSingletonUpdate",
 	"handleBatchCreate", "handleBatchUpdate", "handleBatchDelete", "handleStreamingIngest",
-	"executeCRUDTransaction", "txInsert", "txUpdateMode", "txDelete", "validateTxMutation", "validateTxUpdate",
+	"executeCRUDTransaction", "txUpdateMode", "txDelete", "validateTxMutation", "validateTxUpdate",
 	"applyCanonicalUpdateTxContextMode", "handleTransition", "cascadeSoftDelete",
 	"txInsertWithPlan", "newInsertPlan", "txDeleteRow", "validateTxMutationRules", "protectedUpdateFields",
-	"cascadeSoftDeleteChildren", "transitionEffectsTx",
+	"cascadeSoftDeleteChildren", "transitionEffectsTx", "answerDeleted",
 }
 
 // commandWritePathFiles hold the approved-command prepare/approve/commit path.
@@ -120,6 +120,9 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"prepareUpdateTimestamp":         {[]string{"appMCPCompareCommandDependencies"}, "generic CRUD compares the client timestamp and advances its version; approved commands re-check the exact prepared row dependencies before executing their reviewed SQL"},
 
 	// Exempt.
+	"answerDeleted":                  {nil, commandParityPipeline},
+	"erasedAccount":                  {nil, "deleting an account in the admin panel erases it; framework tables are never writable by command SQL"},
+	"finishAccountDelete":            {nil, "deleting an account in the admin panel erases it; framework tables are never writable by command SQL"},
 	"membershipCreateIdentityDenial": {nil, "author-scoped: refuses a request value generic CRUD would replace with the caller's id; reviewed command SQL binds the member it names, so nothing is replaced and it can add another user"},
 
 	"protectedUpdateFields":        {nil, "author-scoped: the reviewed apply SQL names every column it writes; framework tables are never writable by command SQL"},
@@ -164,11 +167,12 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"readMultipartTextFields":      {nil, "HTTP multipart decoding only (text fields into the form for every credential, file parts read past and never stored); command inputs arrive in the connector call, not as a form"},
 	"answerMultipartReadError":     {nil, "HTTP status mapping only (413 + the limit, or 400) for a multipart body that could not be read; commands take no multipart body"},
 	"validateCSRF":                 {nil, "approval is a session-bound CSRF-checked POST; _commit is an authenticated connector call, not a cookie request"},
+	"writeCSRFRefused":             {nil, "words the refusal of a cookie request; approval has its own CSRF check, and _commit is an authenticated connector call"},
 	"isBearerAuth":                 {nil, "approval is a session-bound CSRF-checked POST; _commit is an authenticated connector call, not a cookie request"},
 	"Increment":                    {nil, "usage metering only, no enforcement; connector outcomes are counted by MCP telemetry"},
 	"meterScope":                   {nil, "usage metering only, no enforcement; connector outcomes are counted by MCP telemetry"},
 	"appLimiterKey":                {nil, "HTTP rate limiting; connector operations have their own per-actor and per-IP limits"},
-	"setRetryAfter":                {nil, "HTTP rate limiting (the ingest 429's Retry-After header); connector operations have their own per-actor and per-IP limits"},
+	"httpRateLimited":              {nil, "HTTP rate limiting (the ingest 429); connector operations have their own per-actor and per-IP limits"},
 
 	"membershipActivationDenial":  {nil, "author-scoped: the reviewed apply SQL names every column it writes and binds its own tenant to user.group_id"},
 	"membershipCreateDenial":      {nil, commandParityMembership},
@@ -179,7 +183,6 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"applyCanonicalUpdateTx":            {nil, commandParityPipeline},
 	"handleCreate":                      {nil, commandParityPipeline},
 	"handleUpdate":                      {nil, commandParityPipeline},
-	"txInsert":                          {nil, commandParityPipeline},
 	"txUpdateMode":                      {nil, commandParityPipeline},
 	"applyCanonicalUpdateTxContextMode": {nil, commandParityPipeline},
 	"requireAPIAuthForOp":               {nil, commandParityPipeline},
@@ -217,6 +220,11 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"identIs":                   {nil, commandParityPlumbing},
 	"valueText":                 {nil, commandParityPlumbing},
 	"setIgnoredFieldsHeader":    {nil, commandParityPlumbing},
+	"bulkCreateDropped":         {nil, commandParityPlumbing},
+	"nameUnsetTenant":           {nil, commandParityPlumbing},
+	"noFieldsBody":              {nil, commandParityPlumbing},
+	"tenantRequiredBody":        {nil, commandParityPlumbing},
+	"unknownFields":             {nil, commandParityPlumbing},
 	"addIgnoredFields":          {nil, commandParityPlumbing},
 	"updateStrippedFields":      {nil, commandParityPlumbing},
 	"strippedUpdateHint":        {nil, commandParityPlumbing},
@@ -228,7 +236,6 @@ var crudGuardCommandParity = map[string]commandParityRule{
 	"hasColumn":                 {nil, commandParityPlumbing},
 	"hasColumnInList":           {nil, "response shaping only: the create response adds the legacy status marker only when the table has no status column; this schema lookup performs no authorization or mutation"},
 	"httpError":                 {nil, commandParityPlumbing},
-	"httpRefusal":               {nil, commandParityPlumbing},
 	"scopeDeniedBody":           {nil, commandParityPlumbing},
 	"withRefusalDocs":           {nil, commandParityPlumbing},
 	"httpJSON":                  {nil, commandParityPlumbing},

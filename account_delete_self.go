@@ -109,5 +109,6 @@ func purgeOwnAccountWith(app *App, session *Session, extra func(tx *sql.Tx, user
 		return "", err
 	}
 	deleteAppMCPArtifactBytes(app, artifactRefs)
+	announceSessionState(app, session.UserID)
 	return email, nil
 }

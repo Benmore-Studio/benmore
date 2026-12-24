@@ -32,6 +32,7 @@ func flowTriggerProblems(file FlowFileGHA) []string {
 		if _, err := flowStrictJSONFlag(on.Request.StrictJSON); err != nil {
 			problems = append(problems, "flows.yaml: on.request.strict_json must be a YAML boolean (`true` or `false`).")
 		}
+		problems = append(problems, flowStepUpProblems(on.Request)...)
 		if name, ok := on.Request.Verify.(string); ok {
 			if msg := flowVerifyNameProblem(name); msg != "" {
 				problems = append(problems, msg)
@@ -47,11 +48,19 @@ func flowTriggerProblems(file FlowFileGHA) []string {
 	if on.Event != nil {
 		declared = append(declared, "event")
 	}
+	if on.Queue != nil {
+		declared = append(declared, "queue")
+	}
 	if len(declared) > 1 {
 		problems = append(problems, fmt.Sprintf("flows.yaml: `on:` declares %s, but a flow file has one trigger; only `%s` would be used. Put each trigger in its own file under flows/ (they can share steps through a named flow or cron `flow:`).",
 			strings.Join(declared, " and "), declared[0]))
 	}
 	if on.Schedule != nil {
+		if on.Schedule.Timezone != "" {
+			if msg := cronTimezoneProblem(on.Schedule.Timezone); msg != "" {
+				problems = append(problems, "flows.yaml: on.schedule: "+msg)
+			}
+		}
 		expr := strings.TrimSpace(on.Schedule.Cron)
 		if expr == "" {
 			problems = append(problems, "flows.yaml: on.schedule needs `cron:` (e.g. `cron: \"0 9 * * 1\"` or `cron: \"every 15m\"`); without it the flow never runs.")
@@ -96,7 +105,7 @@ func flowVerifyNameProblem(name string) string {
 	if verifyHeaderNameRe.MatchString(name) {
 		return ""
 	}
-	recipes := []string{"hmac_sha256_body", "hmac_timestamp_dot_body", "hmac_sha1_body", "hmac_sha256_path_bearer"}
+	recipes := []string{"hmac_sha256_body", "hmac_sha512_body", "hmac_timestamp_dot_body", "hmac_sha1_body", "hmac_sha256_path_bearer"}
 	for _, recipe := range recipes {
 		if levenshtein(lower, recipe) <= 2 {
 			return fmt.Sprintf("flows.yaml: on.request.verify %q looks like the recipe `%s`, which takes the map form: `verify: { recipe: %s, header: ..., secret: ... }` (api(at:\"verify\") lists each recipe's keys).", name, recipe, recipe)

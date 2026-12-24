@@ -147,7 +147,7 @@ func mfaEnrollmentStepRequest(app *App, r *http.Request) bool {
 		return false
 	}
 	switch p {
-	case paths.Login, paths.Signup, paths.VerifyOTP, paths.VerifyMFA, paths.ForgotPassword, paths.ResetPassword, paths.VerifyEmail:
+	case paths.Login, paths.Signup, paths.VerifyOTP, paths.VerifyOTP + otpResendSuffix, paths.VerifyMFA, paths.ForgotPassword, paths.ResetPassword, paths.VerifyEmail:
 		return true
 	}
 	if r.Method == http.MethodGet {

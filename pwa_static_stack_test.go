@@ -46,7 +46,7 @@ func servePWAStaticPage(t *testing.T, app *App) string {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 	req.Header.Set("Accept", "text/html")
-	if !serveStaticHTML(rec, req, app) || rec.Code != http.StatusOK {
+	if !serveStaticHTML(rec, req, app, app.DevMode) || rec.Code != http.StatusOK {
 		t.Fatalf("/dashboard not served: %d", rec.Code)
 	}
 	return rec.Body.String()

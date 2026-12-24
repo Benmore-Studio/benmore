@@ -129,7 +129,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		var b struct {
@@ -251,7 +251,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// A scoped credential cancels only a task on a table its scopes
@@ -293,7 +293,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// A support-impersonation or tooling "as" session acts for the user but
@@ -555,7 +555,7 @@ func registerSchedulingAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// A support-impersonation or tooling "as" session acts for the user but
@@ -785,7 +785,7 @@ func commitTaskNotification(db *sql.DB, id any, stamp, taskKind string, userID i
 	} else if n != 1 {
 		return errors.New("scheduled task claim no longer held")
 	}
-	notificationID, kind, err := insertNotification(context.Background(), tx, userID, title, message, "info", "")
+	notificationID, kind, err := insertNotification(context.Background(), tx, userID, 0, title, message, "info", "")
 	if err != nil {
 		return err
 	}
@@ -1070,6 +1070,9 @@ func schedulableFlow(app *App, name string, actor *Session) (*Flow, error) {
 		}
 		if flow.Verify != "" || flow.VerifyConfig != nil || flowHasPurgeCurrentUser(flow.Steps) {
 			return nil, fmt.Errorf("flow requires a live signed request or account-erasure confirmation")
+		}
+		if flow.asksStepUp() {
+			return nil, errFlowStepUpUnattended
 		}
 		if flow.Trigger.Type != "http" && !actor.GlobalAdmin {
 			return nil, fmt.Errorf("internal flow requires a global administrator")

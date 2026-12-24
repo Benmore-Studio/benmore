@@ -115,6 +115,9 @@ func requestEmailChange(app *App, r *http.Request, userID int64, newEmail string
 	if allowed, reason := emailAllowedForApp(app, newEmail); !allowed {
 		return errors.New(reason)
 	}
+	if msg := undeliverableAddress(app, newEmail); msg != "" {
+		return errors.New(msg)
+	}
 	ensureEmailChangesTable(app.DB)
 	EnsureAuditLogTable(app.DB) // rare path; the request is audited in its transaction
 	if emailTakenByOther(app.DB, newEmail, userID) {
@@ -139,7 +142,7 @@ func requestEmailChange(app *App, r *http.Request, userID int64, newEmail string
 	}
 	link := fmt.Sprintf("%s/settings/confirm-email?token=%s", linkBase, token)
 	subject, body := renderAuthConfirmEmailChangeEmail(app, r, newEmail, link)
-	if err := SendEmail(app.Dir, newEmail, subject, body); err != nil {
+	if err := sendAccountMail(app, newEmail, subject, body, false); err != nil {
 		app.DB.Exec("DELETE FROM _benmore_email_changes WHERE user_id = ?", userID)
 		return &emailChangeFailure{"could not send the confirmation email, so the email was not changed", err}
 	}
@@ -316,11 +319,11 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if err != nil {
-			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
+			authRedirect(w, r, loginPath(), authCodeLinkExpired, "this link is invalid, expired or was already used")
 			return
 		}
 		if allowed, _ := emailAllowedForApp(app, newEmail); !allowed {
-			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
+			authRedirect(w, r, loginPath(), authCodeLinkExpired, "this link is invalid, expired or was already used")
 			return
 		}
 		renderEmailChangeConfirm(w, r, app, token, newEmail, "", http.StatusOK, !emailChangeSessionOwner(app, r, userID))
@@ -338,11 +341,11 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if err != nil {
-			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
+			authRedirect(w, r, loginPath(), authCodeLinkExpired, "this link is invalid, expired or was already used")
 			return
 		}
 		if allowed, _ := emailAllowedForApp(app, pendingEmail); !allowed {
-			authRedirect(w, r, loginPath(), "this link is invalid, expired or was already used")
+			authRedirect(w, r, loginPath(), authCodeLinkExpired, "this link is invalid, expired or was already used")
 			return
 		}
 		askPassword := !emailChangeSessionOwner(app, r, userID)
@@ -362,6 +365,10 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 				return
 			}
 		}
+		// Read before the change: afterwards the row says the new address is
+		// verified and nothing about the old one.
+		var oldProven bool
+		app.DB.QueryRow("SELECT COALESCE(verified, 0) = 1 FROM _benmore_users WHERE id = ?", userID).Scan(&oldProven)
 		_, oldEmail, newEmail, err := confirmEmailChange(app, token)
 		var failure *emailChangeFailure
 		if errors.As(err, &failure) {
@@ -378,19 +385,19 @@ func registerEmailChangeConfirmRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if err != nil {
-			authRedirect(w, r, loginPath(), err.Error())
+			authRedirect(w, r, loginPath(), authCodeEmailChangeRefused, err.Error())
 			return
 		}
 		invalidateRequestSession(r) // the account's sessions are gone
 		if oldEmail != "" && !strings.EqualFold(oldEmail, newEmail) {
 			subject, body := renderAuthEmailChangedNotice(app, r, oldEmail, newEmail)
 			app.startWorker("auth.email-changed", func(<-chan struct{}) {
-				if err := SendEmail(app.Dir, oldEmail, subject, body); err != nil {
+				if err := sendAccountMail(app, oldEmail, subject, body, oldProven); err != nil {
 					log.Printf("auth: the old address was not told of an email change (to=%s): %s", logAddressRef(oldEmail), logSendError(err, oldEmail))
 				}
 			})
 		}
-		authRedirect(w, r, loginPath(), "Email confirmed. Sign in with your new address.")
+		authRedirect(w, r, loginPath(), authCodeEmailChanged, "Email confirmed. Sign in with your new address.")
 	})
 }
 

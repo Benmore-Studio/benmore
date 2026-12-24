@@ -1,0 +1,29 @@
+model Organization {
+  id        Int      @id @default(autoincrement())
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("organizations")
+}
+
+model OrgMember {
+  id         Int      @id @default(autoincrement())
+  orgId      Int      @map("org_id")
+  userId     Int      @map("user_id")
+  memberRole String   @default("member") @map("member_role")
+  createdAt  DateTime @default(now()) @map("created_at")
+  @@unique([orgId, userId])
+  @@map("org_members")
+}
+
+model Invite {
+  id         Int       @id @default(autoincrement())
+  orgId      Int       @map("org_id")
+  email      String
+  role       String
+  tokenHash  String?   @unique @map("token_hash")
+  expiresAt  DateTime? @map("expires_at")
+  acceptedAt DateTime? @map("accepted_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  @@unique([orgId, email])
+  @@map("invites")
+}

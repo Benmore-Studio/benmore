@@ -73,3 +73,51 @@ func TestProtectedGitignoreAppendsAsBefore(t *testing.T) {
 		t.Fatalf("got (changed %v):\n%s\nwant:\n%s", changed, got, want)
 	}
 }
+
+// The block is known by its rules: a copy whose comments read differently
+// (another release worded them so) is left alone when it is last, and removed
+// like any other copy when rules follow it.
+func TestProtectedGitignoreKnowsTheBlockByItsRules(t *testing.T) {
+	reworded := strings.Replace(gitignoreContents, "# Secrets - never commit\n", "# Secrets: keep these out\n\n", 1)
+	reworded = strings.Replace(reworded, gitignoreBlockOpen, gitignoreBlockOpening+" when it set up git.", 1)
+	reworded = strings.TrimSuffix(reworded, gitignoreBlockClose+"\n")
+	if strings.Contains(reworded, gitignoreBlockOpen) || strings.Contains(reworded, gitignoreBlockClose) {
+		t.Fatal("the fixture does not differ from the block")
+	}
+	last := "notes/\n\n" + reworded + "# trailing remark\n"
+	if got, changed := protectedGitignore([]byte(last)); changed || string(got) != last {
+		t.Fatalf("a file whose last rules are the block's was rewritten:\n%s", got)
+	}
+	for name, content := range map[string]string{
+		"rules after it":     "notes/\n\n" + reworded + "tmp/\n",
+		"two copies, a rule": "notes/\n\n" + reworded + gitignoreContents + "tmp/\n",
+		"two copies":         "notes/\n\ntmp/\n\n" + reworded + "\n" + gitignoreContents,
+	} {
+		got, changed := protectedGitignore([]byte(content))
+		if want := "notes/\n\ntmp/\n\n" + gitignoreContents; !changed || string(got) != want {
+			t.Errorf("%s: got (changed %v)\n%s\nwant\n%s", name, changed, got, want)
+		}
+	}
+	// One rule short is not the block: every rule must hold.
+	short := strings.Replace(gitignoreContents, "env.yaml\n", "", 1)
+	if got, changed := protectedGitignore([]byte(short)); !changed || !strings.HasSuffix(string(got), gitignoreContents) {
+		t.Fatalf("a block without env.yaml was taken for the mandatory rules:\n%s", got)
+	}
+}
+
+// Between its first and last line the block is the framework's whatever its
+// rules and comments are, except for a rule the author wrote there.
+func TestProtectedGitignoreKnowsAMarkedBlockByItsEnds(t *testing.T) {
+	marked := func(body string) string { return gitignoreBlockOpen + "\n" + body + gitignoreBlockClose + "\n" }
+	for name, tc := range map[string]struct{ content, want string }{
+		"fewer rules":          {"a/\n\n" + marked("data.db\n") + "b/\n", "a/\n\nb/\n\n" + gitignoreContents},
+		"other comments":       {"a/\n\n" + marked("# worded otherwise\n\ndata.db\nenv.yaml\n"), "a/\n\n" + gitignoreContents},
+		"the author's rule":    {"a/\n\n" + marked("data.db\n\n# my drafts\ndrafts/\nenv.yaml\n"), "a/\n\n# my drafts\ndrafts/\n\n" + gitignoreContents},
+		"no last line":         {"a/\n" + gitignoreBlockOpen + "\nb/\n", "a/\n" + gitignoreBlockOpen + "\nb/\n\n" + gitignoreContents},
+		"only a former marked": {marked("data.db\n"), "\n" + gitignoreContents},
+	} {
+		if got, changed := protectedGitignore([]byte(tc.content)); !changed || string(got) != tc.want {
+			t.Errorf("%s (changed %v): got\n%s\nwant\n%s", name, changed, got, tc.want)
+		}
+	}
+}

@@ -123,7 +123,7 @@ func TestStaticRoutingRefusesMetadataSidecars(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		req.Header.Set("Accept", "text/html")
-		if got := serveStaticHTML(rec, req, app); got != tc.want {
+		if got := serveStaticHTML(rec, req, app, app.DevMode); got != tc.want {
 			t.Errorf("serveStaticHTML(%s) = %v, want %v", tc.path, got, tc.want)
 		}
 	}

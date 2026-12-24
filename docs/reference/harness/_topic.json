@@ -15,7 +15,8 @@
     "entrypoints",
     "probe_redirects",
     "focus",
-    "edit_hooks"
+    "edit_hooks",
+    "app_instructions"
   ],
   "generated": {
     "guide": "harnessGuideOverview()",

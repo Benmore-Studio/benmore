@@ -1,6 +1,8 @@
 [
-  "Password policy: 8-128 characters with at least one uppercase letter (A-Z) and one special character (ASCII punctuation such as !@#$%^&*). Lowercase letters and digits are not required. A JSON request gets 400 {ok:false, error} naming the rule; a form post is redirected back with ?error=.",
+  "Password policy: 8-128 characters with at least one uppercase letter (A-Z) and one special character (ASCII punctuation such as !@#$%^&*). Lowercase letters and digits are not required. A refusal names every rule the password breaks in one sentence: `Password needs at least 8 characters, an uppercase letter and a punctuation mark such as !`. `bm.auth.passwordProblem(password)` returns the same sentence in the browser, or null for a password the server takes. A JSON request gets 400 {ok:false, error, code: 'weak_password'}; a form post is redirected back with ?error=.",
   "Brute-force protection: 5 failed login attempts → 15 min lockout per email",
   "Session cookie is HttpOnly - JS cannot read it. Don't try.",
-  "For non-browser clients, exchange creds for a Bearer token at POST /api/_auth/token. Bearer auth doesn't need CSRF. An account with an active MFA factor also sends `mfa_code` (api({at:'mfa'}) endpoints)."
+  "For non-browser clients, exchange creds for a Bearer token at POST /api/_auth/token. Bearer auth doesn't need CSRF. An account with an active MFA factor also sends `mfa_code` (api({at:'mfa'}) endpoints).",
+  "Browser tests of sign-in run against the deployed dev app, first-party, with an account from `benmore users <app> create` (verified, no mail needed). The session cookie is Secure and SameSite=Lax, so a page on another origin, an iframe of another site or plain HTTP cannot hold the session.",
+  "A row that an `on_insert` hook on `_benmore_users` makes may not exist yet when the first page after sign-up reads it: hooks run from a queue after the account is stored. Treat a missing row as not there yet and read again or subscribe with bm.live, or create it on first read with an upsert flow. A `sign_in_code: signup` flow writes its own rows in the account's transaction (api(at:\"flows.sign_in_code\"))."
 ]

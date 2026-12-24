@@ -119,7 +119,7 @@ func TestWebPushDeliversOnlyWhileTheSessionWouldBeAccepted(t *testing.T) {
 			// A message is queued while the session is accepted; the sender
 			// is stopped, so it waits.
 			unregisterWebPushApp(p.app.DB)
-			id, _, err := insertNotification(context.Background(), p.app.DB, userID, "Payroll run 14 approved", "Net 48,210.00", "info", "/payroll/14")
+			id, _, err := insertNotification(context.Background(), p.app.DB, userID, 0, "Payroll run 14 approved", "Net 48,210.00", "info", "/payroll/14")
 			if err != nil {
 				t.Fatal(err)
 			}

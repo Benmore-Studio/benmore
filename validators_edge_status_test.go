@@ -128,3 +128,31 @@ jobs:
 		t.Fatalf("expression not quoted as written:\n%s", joined)
 	}
 }
+
+// Only an api step's status is an upstream's: a column or a returned field
+// named status is the app's own.
+func TestUpstreamStatusWarningReadsTheStepType(t *testing.T) {
+	t.Parallel()
+	flow := func(step, status string) string {
+		return "on:\n  request: { method: GET, path: /api/x }\njobs:\n  go:\n    steps:\n" + step + "      - run: respond\n        with: { status: \"" + status + "\", json: { ok: false } }\n"
+	}
+	const api = "      - id: call\n        run: api\n        with: { url: https://api.example.com/x, handled_statuses: [404] }\n"
+	const row = "      - id: call\n        run: sql\n        with: { query: \"SELECT 409 AS status\" }\n"
+	for name, c := range map[string]struct {
+		content string
+		warns   bool
+	}{
+		"api step":        {flow(api, "${{ steps.call.outputs.status }}"), true},
+		"unknown step":    {flow("", "${{ steps.gone.outputs.status }}"), true},
+		"column":          {flow(row, "${{ steps.call.outputs.status }}"), false},
+		"column and call": {flow(api+strings.Replace(row, "call", "row", 1), "${{ steps.row.outputs.status || steps.call.outputs.status }}"), true},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "flows.yaml"), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := edgeReplacedStatusWarnings(dir, ""); (len(got) > 0) != c.warns {
+			t.Errorf("%s: warns %v, got %+v", name, c.warns, got)
+		}
+	}
+}

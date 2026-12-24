@@ -1,0 +1,35 @@
+`run: end_sessions` signs another account out, in the same transaction that suspends or removes it:
+
+    on:
+      request:
+        method: POST
+        path: /api/members/suspend
+        role: manager
+        transaction: true
+        inputs:
+          member_id: { type: number, required: true }
+    jobs:
+      suspend:
+        steps:
+          - query: "UPDATE org_members SET active = 0 WHERE org_id = :_group_id AND user_id = :member_id"
+            expect_rows: 1
+          - id: out
+            run: end_sessions
+            with: { user_id: "${{ params.member_id }}" }
+          - run: respond
+            with: { status: 200, json: { signed_out: "${{ steps.out.outputs.sessions }}" } }
+
+It is often not needed. An account whose `deactivated_at` is set, and a member whose membership is no longer live, are refused on their next request without it. Use it when the sessions must be gone: a lost device, a leaked password, an account that stays active.
+
+Whom the caller may sign out, whatever the flow's own checks say:
+
+- Never themselves, and never a global admin.
+- A global admin may sign out every other account.
+- In an app with `groups:`, any other caller, and an admin stepped into a tenant, may sign out only an account that was a live member of the caller's current tenant before the flow started. When the account belongs to another tenant too, only its sessions in the caller's tenant end.
+- In an app without `groups:`, the flow's `role:` decides.
+
+Outputs: `sessions`, how many ended, and `scope`: `account` (all sessions, API tokens, OAuth and connector grants of the account) or `tenant` (only its sessions in the caller's tenant). The audit log gets a `sessions_ended` row that names the caller, the account and the flow. Open streams of the account end after COMMIT; a rollback signs nobody out.
+
+A refused target answers 403 `{"error":"target_not_allowed", "message", "request_id"}` and rolls the flow back. The answer is the same for an account outside the tenant and one that does not exist. An API token with scopes and a support session get 403 `credential_not_allowed`, and a value that is no user id 400 `invalid_user_id`.
+
+The step needs `role:` and `transaction: true` on `on.request`, stands at the top level or in an `if:` block, and takes no retry or on_error. It is refused in async, scheduled and event flows and on a GET. An approved connector command uses `run: revoke_user_sessions` instead (api(at:"connector.connector_commands")).

@@ -47,16 +47,17 @@ type HooksYAML struct {
 
 // HookEntryYAML represents a single hook entry.
 type HookEntryYAML struct {
-	Webhook     string `yaml:"webhook"`
-	Body        string `yaml:"body"`
-	SQL         string `yaml:"sql"`
-	When        string `yaml:"when"`
-	Notify      string `yaml:"notify"`       // target user_id (short form)
-	NotifyTitle string `yaml:"notify_title"` // optional
-	NotifyBody  string `yaml:"notify_body"`  // optional
-	NotifyLink  string `yaml:"notify_link"`  // optional
-	NotifyType  string `yaml:"notify_type"`  // info|success|warning|error
-	Email       *struct {
+	Webhook      string `yaml:"webhook"`
+	Body         string `yaml:"body"`
+	SQL          string `yaml:"sql"`
+	When         string `yaml:"when"`
+	Notify       string `yaml:"notify"`           // target user_id (short form)
+	NotifyTitle  string `yaml:"notify_title"`     // optional
+	NotifyBody   string `yaml:"notify_body"`      // optional
+	NotifyLink   string `yaml:"notify_link"`      // optional
+	NotifyType   string `yaml:"notify_type"`      // info|success|warning|error
+	NotifySender string `yaml:"notify_sender_id"` // optional
+	Email        *struct {
 		To       string `yaml:"to"`
 		Subject  string `yaml:"subject"`
 		Template string `yaml:"template"`
@@ -235,6 +236,8 @@ func designFromAppYAML(raw map[string]any) *DesignConfig {
 		Recording:  make(map[string]string),
 	}
 	config.Compliance, _ = raw["compliance"].(string)
+	config.AuditMask = parseAuditMask(raw["audit"])
+	config.StaticFallback = strings.TrimSpace(anyToString(raw["static_fallback"]))
 	config.Push, config.PushContact = anyToString(raw["push"]), anyToString(raw["push_contact"])
 
 	if v, ok := raw["theme"].(string); ok {
@@ -302,7 +305,7 @@ func designFromAppYAML(raw map[string]any) *DesignConfig {
 		}
 		for k, v := range m {
 			switch k {
-			case "strict_scripts", "script_src", "style_src", "img_src", "font_src", "connect_src", "frame_src", "frame_ancestors":
+			case "strict_scripts", "script_src", "style_src", "img_src", "media_src", "font_src", "connect_src", "frame_src", "worker_src", "frame_ancestors":
 				config.CSP[k] = anyToString(v)
 			}
 		}
@@ -324,6 +327,9 @@ func designFromAppYAML(raw map[string]any) *DesignConfig {
 					config.Auth[k] = canon
 				}
 			}
+		}
+		if v, present := config.Auth["otp_channel"]; present {
+			config.Auth["otp_channel"] = canonicalOTPChannel(v)
 		}
 		// `identifier: Username` means username: the value is compared to
 		// the lower-case words. One that is none of them keeps meaning
@@ -347,6 +353,13 @@ func designFromAppYAML(raw map[string]any) *DesignConfig {
 		// hands `no`/`off` over as text and `0` as a number, so
 		// without this `enabled: no` would leave the recorder ON.
 		canonicalSwitchValues(config.Recording, recordingSwitchKeys)
+	}
+	if m, ok := raw["request_log"].(map[string]any); ok {
+		config.RequestLog = map[string]string{}
+		for k, v := range m {
+			config.RequestLog[k] = anyToString(v)
+		}
+		canonicalSwitchValues(config.RequestLog, map[string]string{"client_ip": ""})
 	}
 	if m, ok := raw["table"].(map[string]any); ok {
 		config.Table = m
@@ -653,6 +666,7 @@ func hookFromYAML(e HookEntryYAML) Hook {
 			Body:   e.NotifyBody,
 			Link:   e.NotifyLink,
 			Type:   e.NotifyType,
+			Sender: e.NotifySender,
 		}
 	}
 	if e.WS != nil && e.WS.Room != "" {
@@ -1451,6 +1465,13 @@ func (app *App) encryptedConfig() *EncryptedFieldConfig {
 	defer app.mu.RUnlock()
 	return app.Encrypted
 }
+
+// staticFallbackIs404 reports static_fallback: "404" (serveStaticHTML).
+func (app *App) staticFallbackIs404() bool {
+	design := app.designConfig()
+	return design != nil && design.StaticFallback == "404"
+}
+
 func (app *App) designConfig() *DesignConfig {
 	if app == nil {
 		return nil

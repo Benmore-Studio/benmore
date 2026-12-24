@@ -15,6 +15,7 @@ package main
 //   - "missing_column"  model declares col, db table doesn't have it → ALTER ADD COLUMN never applied
 //   - "extra_column"    db has a col model doesn't → manual ALTER somewhere
 //   - "type_mismatch"   model says X, db says Y → manual change OR Prisma type maps differently than expected
+//   - "not_null"        model says optional, db column is NOT NULL without a default → a row without the value fails
 //
 // We surface drift as warnings, not errors: the user might have
 // intentionally tweaked the db, OR the schema might be in flight. The
@@ -35,7 +36,7 @@ import (
 // Prisma models and the live database. Multiple drifts are returned
 // as a slice; each is independent.
 type SchemaDrift struct {
-	Kind   string // "missing_table" | "extra_table" | "missing_column" | "extra_column" | "type_mismatch"
+	Kind   string // "missing_table" | "extra_table" | "missing_column" | "extra_column" | "type_mismatch" | "not_null"
 	Table  string
 	Column string // empty for table-level drifts
 	Detail string // human-readable extra context (expected type, etc.)
@@ -151,6 +152,16 @@ func DetectSchemaDrift(db *sql.DB, models []PrismaModel) ([]SchemaDrift, error) 
 					Detail: fmt.Sprintf("declared %s, live %s", f.Type, live.Type),
 				})
 			}
+			// The other direction (declared required, live nullable) refuses no
+			// row and is common: a required reference is added nullable.
+			if f.Optional && !f.IsID && live.NotNull && live.Default == "" {
+				drifts = append(drifts, SchemaDrift{
+					Kind:   "not_null",
+					Table:  table,
+					Column: col,
+					Detail: "optional in schema.prisma, but the live column is NOT NULL and has no default: a row saved without a value fails. Send a value, or replace the column in a migrations/ file." + changeColumnSteps,
+				})
+			}
 		}
 		// Extra columns.
 		for col := range liveCols {
@@ -201,7 +212,7 @@ func frameworkManagedColumn(table, col string, liveCols map[string]LiveColumn, c
 // customFieldColumns returns table -> column for every custom field added
 // through the custom-fields API, lowercased (SQLite identifiers are
 // case-insensitive). An app that never used it has no tracking table.
-func customFieldColumns(db *sql.DB) (map[string]map[string]bool, error) {
+func customFieldColumns(db mutationQuerier) (map[string]map[string]bool, error) {
 	out := map[string]map[string]bool{}
 	var n int
 	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_benmore_custom_fields'").Scan(&n); err != nil || n == 0 {
@@ -255,11 +266,13 @@ func isFTSShadowTable(name string, declared map[string]PrismaModel) bool {
 
 // LiveColumn is one row from PRAGMA table_info.
 type LiveColumn struct {
-	Name string
-	Type string
+	Name    string
+	Type    string
+	NotNull bool
+	Default string // the SQL text of DEFAULT, "" for none
 }
 
-func getLiveColumns(db *sql.DB, table string) (map[string]LiveColumn, error) {
+func getLiveColumns(db sqlQuerier, table string) (map[string]LiveColumn, error) {
 	rows, err := db.Query("PRAGMA table_info(" + quoteIdent(table) + ")")
 	if err != nil {
 		return nil, err
@@ -278,7 +291,7 @@ func getLiveColumns(db *sql.DB, table string) (map[string]LiveColumn, error) {
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
 			return out, err
 		}
-		out[name] = LiveColumn{Name: name, Type: ctype}
+		out[name] = LiveColumn{Name: name, Type: ctype, NotNull: notnull != 0, Default: dfltValue.String}
 	}
 	return out, rows.Err()
 }

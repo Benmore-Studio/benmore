@@ -338,7 +338,7 @@ func apiCallCarriesSecrets(api *FlowAPICall) bool {
 	if api == nil {
 		return false
 	}
-	if api.Auth != "" || api.Sign != nil {
+	if api.Auth != "" || api.Sign != nil || api.BodyUpload != nil {
 		return true
 	}
 	for name, value := range api.Headers {

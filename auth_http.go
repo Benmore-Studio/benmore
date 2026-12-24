@@ -37,36 +37,6 @@ func isSafeNext(next string) bool {
 	return true
 }
 
-// authRedirect redirects to an auth page path with an optional error message.
-// Error is passed as a query param so the developer's template can show it
-// via {{param_error}}. This replaces all auto-generated page rendering.
-// authRedirect ends a failed auth attempt. For browser clients it
-// 303s back to the auth page with ?error=…; for SPA / API clients
-// that asked for JSON (Accept: application/json) it returns a JSON
-// error body so they can render the message inline without a redirect
-// dance - critical for React/raw apps where /login and /signup don't
-// have server-rendered counterparts.
-func authRedirect(w http.ResponseWriter, r *http.Request, path, errMsg string) {
-	if wantsJSON(r) {
-		status := http.StatusBadRequest
-		if errMsg == "Invalid credentials" {
-			status = http.StatusUnauthorized
-		} else if strings.Contains(errMsg, "Too many") {
-			status = http.StatusTooManyRequests
-		}
-		httpJSON(w, status, map[string]any{"ok": false, "error": errMsg})
-		return
-	}
-	if errMsg != "" {
-		sep := "?"
-		if strings.Contains(path, "?") {
-			sep = "&"
-		}
-		path += sep + "error=" + url.QueryEscape(errMsg)
-	}
-	http.Redirect(w, r, path, http.StatusSeeOther)
-}
-
 // answerAuthFault answers a sign-in page whose step the database could not
 // read or store. The person did nothing wrong, so it is never reported as bad
 // credentials, nor as a step that worked: 503 when the database is busy, else a
@@ -80,7 +50,7 @@ func answerAuthFault(w http.ResponseWriter, r *http.Request, app *App, where, pa
 		return
 	}
 	noteServerError(r, where, err)
-	authRedirect(w, r, path, public)
+	authRedirect(w, r, path, authCodeServerError, public)
 }
 
 // authCSRFRefused answers a sign-in or sign-up POST without a valid CSRF
@@ -89,13 +59,12 @@ func answerAuthFault(w http.ResponseWriter, r *http.Request, app *App, where, pa
 // a reload hint instead.
 func authCSRFRefused(w http.ResponseWriter, r *http.Request, path string) {
 	if wantsJSON(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{
-			"ok":    false,
-			"error": "missing or expired CSRF token: GET /api/_csrf and send its token as the X-CSRF-Token header (or the _csrf form field). bm.auth.signIn/signUp do this; to create users from a script use `benmore users <app> create`.",
-		})
+		body := csrfRefusalBody("missing or expired CSRF token: GET /api/_csrf and send its token as the X-CSRF-Token header (or the _csrf form field). bm.auth.signIn/signUp do this; to create users from a script use `benmore users <app> create`.")
+		body["ok"] = false
+		httpJSON(w, http.StatusForbidden, body)
 		return
 	}
-	authRedirect(w, r, path, "This form expired. Reload the page and try again.")
+	authRedirect(w, r, path, authCodeCSRF, "This form expired. Reload the page and try again.")
 }
 
 // mergeJSONBodyIntoForm reads a JSON request body and copies each
@@ -189,19 +158,6 @@ func wantsJSON(r *http.Request) bool {
 	return false
 }
 
-// authSuccessJSON writes a successful-auth JSON response. The session
-// cookie has already been set on `w` by the caller before invoking.
-// Returns true when JSON was written so the caller knows to skip the
-// http.Redirect.
-func authSuccessJSON(w http.ResponseWriter, r *http.Request, app *App, userID int64) bool {
-	if !wantsJSON(r) {
-		return false
-	}
-	user := loadUserForJSON(app, userID)
-	httpJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
-	return true
-}
-
 // isSensitiveUserColumn names columns that must never be returned over
 // the wire as part of a user-object payload. The exact-match list covers
 // the framework's own sensitive columns; the suffix/prefix patterns are
@@ -224,6 +180,11 @@ func isSensitiveUserColumn(col string) bool {
 		// them risks replay-attack analysis ("a code was used at T,
 		// next codes are likely in this window").
 		"mfa_last_totp", "mfa_last_totp_at", "mfa_enrolled_at":
+		return true
+	}
+	// Which organization the account last chose is nobody else's to read, and
+	// its own page has group_id. The profile answers phone_verified for the number.
+	if c == lastSwitchedGroupColumn || c == verifiedPhoneColumn {
 		return true
 	}
 	// Any column starting with mfa_ is bookkeeping - never expose.
@@ -290,6 +251,9 @@ func baseURL(app *App, r *http.Request) string {
 		if seoURL, ok := app.Design.SEO["url"]; ok && seoURL != "" {
 			return strings.TrimRight(seoURL, "/")
 		}
+	}
+	if r == nil { // outside a request: the configured public origin, or none
+		return strings.TrimRight(uploadsCanonicalOrigin(app), "/")
 	}
 	return fmt.Sprintf("%s://%s", protoOf(r), r.Host)
 }

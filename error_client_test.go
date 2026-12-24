@@ -30,6 +30,13 @@ func TestErrorClientIntakeRawStackAndSize(t *testing.T) {
 		t.Fatalf("oversized: %d", w.Code)
 	}
 	stack := "Error: boom\n at fn (https://example.com/static/app.js?v=abc:2:3)"
+	for body, want := range map[string]int{`{}`: 204, `{"error":"boom"}`: 400, `{"message":"","kind":"error"}`: 400, `[]`: 400, `{`: 400} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/_errors", strings.NewReader(body)))
+		if w.Code != want || body == `{"error":"boom"}` && !strings.Contains(w.Body.String(), "message is required") {
+			t.Errorf("%s answers %d %q, want %d", body, w.Code, w.Body.String(), want)
+		}
+	}
 	data, _ := json.Marshal(map[string]any{"message": "boom", "stack": stack, "release": "ignored"})
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/_errors", strings.NewReader(string(data))))

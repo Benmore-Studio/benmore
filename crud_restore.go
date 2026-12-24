@@ -58,7 +58,7 @@ func handleRestore(w http.ResponseWriter, r *http.Request, app *App, table strin
 		return
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 	actor := getSession(app, r)

@@ -3,6 +3,10 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,5 +179,85 @@ func TestCompute_PathTraversalRejected(t *testing.T) {
 	_, err := RunCompute(app, "../etc/passwd", "x", nil, 0)
 	if err == nil {
 		t.Fatal("expected rejection of ../ path")
+	}
+}
+
+// What the sandbox gives beside plain functions: an async function that has
+// nothing to wait for, and HMAC with a key made of bytes.
+func TestComputePromisesAndHMACKeys(t *testing.T) {
+	t.Parallel()
+	app := writeComputeFixture(t, "f.ts", `
+		export async function done(args: any) { const v = await Promise.resolve(args.n); return { n: v + 1 }; }
+		export async function failed() { throw new Error("no rate for EUR"); }
+		export function stuck() { return new Promise(() => {}); }
+		export function chain() {
+			const day = crypto.hmacSha256("AWS4secret", "20260101");
+			return crypto.hmacSha256Hex(day, "eu-west-1");
+		}
+		export function bytesKey() { return crypto.hmacSha256(new Uint8Array([1, 2]) as any, "x"); }
+		export function missing() {
+			const g = globalThis as any;
+			return ["URL", "URLSearchParams", "Intl", "structuredClone", "TextEncoder", "TextDecoder", "btoa", "atob", "Buffer", "Temporal", "fetch", "process", "require", "setTimeout", "queueMicrotask"].filter((n) => typeof g[n] !== "undefined").join();
+		}
+		export function present() {
+			const g = globalThis as any;
+			return ["JSON", "Date", "Math", "RegExp", "Map", "Set", "WeakMap", "BigInt", "Promise", "Proxy", "Uint8Array", "encodeURIComponent", "console", "crypto"].filter((n) => typeof g[n] === "undefined").join();
+		}
+		export function modern(args: any) {
+			class Cart { #total = 0; add(n: number) { this.#total += n; return this.#total; } }
+			const { n, ...rest } = args;
+			return [args?.none?.deep ?? "fallback", new Cart().add(n ** 2), Object.entries(rest).length, [1, [2]].flat().length].join("|");
+		}
+		export function badHex() { return crypto.hmacSha256Hex("zz", "x"); }
+	`)
+	day := hmac.New(sha256.New, []byte("AWS4secret"))
+	day.Write([]byte("20260101"))
+	region := hmac.New(sha256.New, day.Sum(nil))
+	region.Write([]byte("eu-west-1"))
+	for _, tc := range []struct{ fn, want, fails string }{
+		{fn: "done", want: "map[n:3]"},
+		{fn: "failed", fails: "no rate for EUR"},
+		{fn: "stuck", fails: "no event loop"},
+		{fn: "chain", want: hex.EncodeToString(region.Sum(nil))},
+		{fn: "missing", want: ""},
+		{fn: "present", want: ""},
+		{fn: "modern", want: "fallback|4|0|2"},
+		{fn: "bytesKey", fails: "the key must be a string"},
+		{fn: "badHex", fails: "the key must be hex text"},
+	} {
+		got, err := RunCompute(app, "f", tc.fn, map[string]any{"n": 2}, 0)
+		if tc.fails != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.fails) {
+				t.Errorf("%s: %v, %v; want an error with %q", tc.fn, got, err, tc.fails)
+			}
+			continue
+		}
+		if err != nil || fmt.Sprint(got) != tc.want {
+			t.Errorf("%s = %v, %v; want %s", tc.fn, got, err, tc.want)
+		}
+	}
+}
+
+// console writes to the app log: bounded, and never an env value.
+func TestComputeConsoleIsBoundedAndRedacted(t *testing.T) {
+	app := writeComputeFixture(t, "c.ts", `
+		export function say(args: any) {
+			console.log("total", { n: 2 }, [1, "a"], args.word);
+			for (let i = 0; i < 50; i++) console.warn("line " + i);
+			console.error("y".repeat(5000));
+			return 1;
+		}
+	`)
+	SetAppEnv(app.Dir, "PARTNER_WORD", "quiet-harbour-lantern")
+	out := captureLog(t, func() {
+		if _, err := RunCompute(app, "c", "say", map[string]any{"word": "quiet-harbour-lantern"}, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `COMPUTE [c.say] total {"n":2} [1,"a"] [redacted]`) || strings.Contains(out, "quiet-harbour-lantern") {
+		t.Errorf("console line: %s", truncate(out, 400))
+	}
+	if n := strings.Count(out, "COMPUTE [c.say]"); n != computeLogMaxLines+1 || len(out) > 40*computeLogMaxChars {
+		t.Errorf("%d lines, %d bytes; want %d lines and the note that more were dropped", n, len(out), computeLogMaxLines)
 	}
 }

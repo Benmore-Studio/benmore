@@ -984,7 +984,7 @@ func TestWebPushSendsWhatAPreviousProcessLeftQueued(t *testing.T) {
 	// queued by hand, as the stopped process had queued them.
 	unregisterWebPushApp(p.app.DB)
 	queue := func(user int64, title string, age time.Duration) {
-		id, _, err := insertNotification(context.Background(), p.app.DB, user, title, "", "info", "")
+		id, _, err := insertNotification(context.Background(), p.app.DB, user, 0, title, "", "info", "")
 		if err != nil {
 			t.Fatal(err)
 		}

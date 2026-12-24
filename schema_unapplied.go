@@ -6,7 +6,8 @@ package main
 //
 // The Prisma generator (prisma_migrate.go) turns added models, fields,
 // indexes and uniques into SQL. A changed field type, nullability or default,
-// a removed field and a removed @unique produce no SQL: SQLite cannot alter a
+// a removed field and a removed @unique, @@unique or @@index produce no SQL:
+// SQLite cannot alter a
 // column in place, and the rebuild that would (a type cast, a NOT NULL over
 // NULL rows, dropping a column with data) can lose or reject data. When such
 // a change is the whole edit there is no migration file and the live column
@@ -28,13 +29,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
 
+// changeColumnSteps ends the message of a change that a migrations/ file can
+// make by replacing the column.
+const changeColumnSteps = " The complete file: api(at:\"schema.change_column\")."
+
 func unappliedColumnRemoved(table, col string) string {
 	return fmt.Sprintf("field removed: %s.%s - the live column and its data stay, and API reads keep returning it; Benmore never drops a column on its own. To drop it, add a migrations/ file with `ALTER TABLE %s DROP COLUMN %s;` (promote asks for force before that file runs on prod).",
 		table, col, ddlIdent(table), ddlIdent(col))
+}
+
+func unappliedIndexRemoved(table string, cols []string) string {
+	return fmt.Sprintf("@@index removed: %s(%s) - the live database keeps the index idx_%s_%s, here and on prod after promote: every write still updates it and no query gives a different answer. To drop it, add a migrations/ file with `DROP INDEX idx_%s_%s;`.",
+		table, strings.Join(cols, ", "), table, strings.Join(cols, "_"), table, strings.Join(cols, "_"))
+}
+
+func unappliedUniqueRemoved(table string, cols []string) string {
+	return fmt.Sprintf("@@unique removed: %s(%s) - the live database still refuses a row that repeats these values, here and on prod after promote. To drop the rule, add a migrations/ file with `DROP INDEX uniq_%s_%s;`.",
+		table, strings.Join(cols, ", "), table, strings.Join(cols, "_"))
 }
 
 func unappliedTypeChange(table, col, from, to string) string {
@@ -45,13 +61,13 @@ func unappliedTypeChange(table, col, from, to string) string {
 	case !fromNum && toNum:
 		example = " (numbers are stored as text and sort as text)"
 	}
-	return fmt.Sprintf("type changed: %s.%s %s → %s - the live column keeps type %s and stores new values with that type's affinity%s, here and on prod after promote. Benmore does not change a column's type in place: add a field with the new type, copy the values over in a migrations/ file, then remove the old field.",
+	return fmt.Sprintf("type changed: %s.%s %s → %s - the live column keeps type %s and stores new values with that type's affinity%s, here and on prod after promote. Benmore does not change a column's type in place: a migrations/ file adds a column of the new type, copies the values and takes the old one's place."+changeColumnSteps,
 		table, col, from, to, from, example)
 }
 
 func unappliedNullabilityChange(table, col string, nowOptional bool) string {
 	if nowOptional {
-		return fmt.Sprintf("now optional: %s.%s - the live column stays NOT NULL, so creating a row without a value still fails unless the column has a default. Accepting NULL takes a table rebuild in a migrations/ file.", table, col)
+		return fmt.Sprintf("now optional: %s.%s - the live column stays NOT NULL, so creating a row without a value still fails unless the column has a default. A migrations/ file can replace the column with one that accepts NULL."+changeColumnSteps, table, col)
 	}
 	return fmt.Sprintf("now required: %s.%s - the live column still accepts NULL and rows that hold NULL keep it; the API refuses a create without a value, but SQL writes (flows, hooks, imports) can still store NULL. Backfill those rows in a migrations/ file (`UPDATE %s SET %s = ... WHERE %s IS NULL;`).", table, col, table, col, col)
 }
@@ -63,7 +79,7 @@ func unappliedDefaultChange(table, col, from, to string) string {
 		}
 		return d
 	}
-	return fmt.Sprintf("default changed: %s.%s %s → %s - the live column keeps the default it was created with, so a row created without a value still gets the old one, here and on prod after promote; only a new database uses %s. Send the value explicitly where it matters, or rebuild the table in a migrations/ file.",
+	return fmt.Sprintf("default changed: %s.%s %s → %s - the live column keeps the default it was created with, so a row created without a value still gets the old one, here and on prod after promote; only a new database uses %s. Send the value explicitly where it matters, or replace the column in a migrations/ file."+changeColumnSteps,
 		table, col, label(from), label(to), label(to))
 }
 
@@ -153,12 +169,56 @@ func prismaUnappliedChanges(db *sql.DB, src string) ([]string, error) {
 	if err != nil {
 		return nil, nil // a recorded source this parser refuses: nothing to compare
 	}
-	diff := DiffSchemas(prev, curr)
+	diff := DiffSchemas(recordedModelsAsLive(prev, curr, db), curr)
 	changes := diff.Warnings
 	// The backfill of a required field is applied, but not as declared: the
 	// live column gets a default the schema does not have. Columns the live
 	// table already holds are left out, as the migration leaves them out.
 	return append(changes, prismaBackfillNotices(reconcileDiffAgainstLive(diff, db))...), nil
+}
+
+// recordedModelsAsLive returns prev, the recorded schema, with the nullability
+// and default of every field curr changes read from the live column. The record
+// moves on with each load while the column stays as it was created, so a
+// change that never reached the table and is then undone differs from the
+// record and not from the table: there is nothing to report for it. A column
+// that cannot be read keeps what was recorded.
+func recordedModelsAsLive(prev, curr []PrismaModel, q sqlQuerier) []PrismaModel {
+	declared := map[string]map[string]PrismaField{}
+	for _, m := range curr {
+		declared[m.Table] = map[string]PrismaField{}
+		for _, f := range m.Fields {
+			declared[m.Table][f.Column] = f
+		}
+	}
+	out := slices.Clone(prev)
+	for i, m := range out {
+		var live map[string]LiveColumn
+		out[i].Fields = slices.Clone(m.Fields)
+		for j, f := range out[i].Fields {
+			now, ok := declared[m.Table][f.Column]
+			if !ok || now.Optional == f.Optional && now.Default == f.Default {
+				continue
+			}
+			if live == nil {
+				var err error
+				if live, err = getLiveColumns(q, m.Table); err != nil {
+					return prev
+				}
+			}
+			column, ok := live[f.Column]
+			if !ok {
+				continue
+			}
+			if now.Optional != f.Optional {
+				out[i].Fields[j].Optional = !column.NotNull
+			}
+			if now.Default != f.Default {
+				out[i].Fields[j].Default = column.Default
+			}
+		}
+	}
+	return out
 }
 
 // schemaUnappliedFindings is `benmore check`'s view of the same list: the

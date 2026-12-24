@@ -310,12 +310,20 @@ func registerErrorCaptureRoute(mux appRouteRegistrar, app *App) {
 			return
 		}
 		var body clientErrorBody
+		var sent json.RawMessage
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-		if err := dec.Decode(&body); err != nil {
+		if dec.Decode(&sent) != nil || json.Unmarshal(sent, &body) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if body.Message == "" {
+			// A report under other names (`error`, `msg`) is told so; an
+			// empty one has nothing to keep.
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(sent, &fields) == nil && len(fields) > 0 {
+				httpJSON(w, http.StatusBadRequest, map[string]string{"error": "message is required"})
+				return
+			}
 			w.WriteHeader(204)
 			return
 		}

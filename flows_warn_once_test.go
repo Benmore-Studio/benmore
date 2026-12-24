@@ -84,8 +84,9 @@ jobs:
 		log.SetOutput(before)
 		t.Fatalf("reload: %v\n%s", err, logged.String())
 	}
-	if n := strings.Count(logged.String(), warning); n != 1 {
-		t.Errorf("a reload logged the flow warning %d times, want once:\n%s", n, warningLines(logged.String()))
+	// Nothing changed since the start listed it: the reload says so in a line.
+	if strings.Contains(logged.String(), warning) || strings.Count(logged.String(), "as at the last load") != 1 {
+		t.Errorf("a reload that changed no flow logged:\n%s", logged.String())
 	}
 
 	// A file that changes is judged again: its new warning is logged, and the

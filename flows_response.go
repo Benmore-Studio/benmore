@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -38,8 +40,10 @@ func execStepRedirect(ctx *FlowContext, step *FlowStep) error {
 // redirect. A rendered target is allowed when it is same-origin (a relative
 // reference, or an http(s) URL on the request's own host). An off-origin
 // target is allowed only when `to:` is a literal the author wrote (nothing
-// was substituted into it) or, for http(s), when its host is listed in the
-// step's `allow_hosts:`. Anything else fails the step, so a templated
+// was substituted into it), when the text before its first reference already
+// fixes an http(s) host, when its http(s) host is listed in `allow_hosts:`, or
+// when it is an app link whose written scheme is listed in `allow_schemes:`.
+// Anything else fails the step, so a templated
 // `to: ${{ params.next }}` cannot bounce a visitor to an attacker's site.
 func flowRedirectTarget(ctx *FlowContext, step *FlowStep) (string, error) {
 	raw := step.Redirect
@@ -79,8 +83,14 @@ func flowRedirectTarget(ctx *FlowContext, step *FlowStep) (string, error) {
 		return "", fmt.Errorf("redirect: step %q refuses a %s: target", label, scheme)
 	}
 	literal := !strings.Contains(raw, "{{") && strings.TrimSpace(raw) == target
-	if literal {
+	if literal || flowRedirectHostWritten(raw) {
 		return target, nil
+	}
+	if written := flowRedirectSchemeWritten(raw); written != "" && written != "http" && written != "https" {
+		if slices.Contains(step.RedirectAllowSchemes, written) {
+			return target, nil
+		}
+		return "", fmt.Errorf("redirect: step %q refused a templated app link: %s", label, flowRedirectAppLinkHelp(written))
 	}
 	if (scheme == "http" || scheme == "https") && u.Host != "" {
 		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
@@ -92,6 +102,83 @@ func flowRedirectTarget(ctx *FlowContext, step *FlowStep) (string, error) {
 		return "", fmt.Errorf("redirect: step %q refused off-origin target host %q: a templated `to:` may only redirect within this app; list trusted hosts under `with: { allow_hosts: [%s] }`", label, host, host)
 	}
 	return "", fmt.Errorf("redirect: step %q refused off-origin target: a templated `to:` must render a same-origin path or an http(s) URL whose host is listed in `allow_hosts:`", label)
+}
+
+// flowRedirectWritten is the part of a redirect's `to:` that stands before
+// its first reference: text the author wrote and no value can change.
+func flowRedirectWritten(to string) string {
+	to = strings.TrimSpace(to)
+	for i := range to {
+		rest := to[i:]
+		if strings.HasPrefix(rest, "{{") || strings.HasPrefix(rest, "${{") {
+			return to[:i]
+		}
+		if len(rest) > 1 && rest[0] == ':' && isSQLIdentStart(rest[1]) && (i == 0 || to[i-1] != ':' && !isSQLIdentChar(to[i-1])) {
+			return to[:i]
+		}
+	}
+	return to
+}
+
+// flowRedirectHostWritten reports whether `to:` spells out an http(s) origin
+// up to the slash after it (`https://host/...`). A value can then change the
+// path and query of that host and never the host.
+func flowRedirectHostWritten(to string) bool {
+	written := flowRedirectWritten(to)
+	lower := strings.ToLower(written)
+	rest, ok := strings.CutPrefix(lower, "https://")
+	if !ok {
+		rest, ok = strings.CutPrefix(lower, "http://")
+	}
+	host, _, slash := strings.Cut(rest, "/")
+	return ok && slash && host != "" && !strings.ContainsAny(host, `@\?#`)
+}
+
+// flowRedirectSchemeWritten is the URL scheme `to:` spells out, lowercased;
+// "" when it spells out none.
+func flowRedirectSchemeWritten(to string) string {
+	scheme, _, ok := strings.Cut(flowRedirectWritten(to), ":")
+	if scheme = strings.ToLower(scheme); !ok || !flowRedirectSchemeName.MatchString(scheme) {
+		return ""
+	}
+	return scheme
+}
+
+var flowRedirectSchemeName = regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
+
+func flowRedirectAppLinkHelp(scheme string) string {
+	return fmt.Sprintf("`allow_hosts` covers http and https only. Write the link out in full, or name its scheme: `with: { to: ..., allow_schemes: [%s] }`", scheme)
+}
+
+// flowRedirectNeverSchemes cannot be named in `allow_schemes:`: the web's own
+// are governed by allow_hosts, and the others run or read something in the
+// visitor's browser.
+var flowRedirectNeverSchemes = []string{"http", "https", "javascript", "data", "vbscript", "file", "blob", "about"}
+
+// flowRedirectAllowSchemes reads a redirect step's `allow_schemes:`, a list
+// of app-link schemes. problem names the first entry that cannot be used; the
+// entries that can are returned either way.
+func flowRedirectAllowSchemes(v any) (schemes []string, problem string) {
+	if v == nil {
+		return nil, ""
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, "`with.allow_schemes` must be a list of app-link schemes (`allow_schemes: [myapp]`)"
+	}
+	for _, e := range list {
+		name, _ := e.(string)
+		scheme := strings.ToLower(name)
+		switch {
+		case !flowRedirectSchemeName.MatchString(scheme):
+			problem = cmp.Or(problem, fmt.Sprintf("`with.allow_schemes: %v` is not a scheme name: write the text before the colon of the link (`myapp` for `myapp://...`)", e))
+		case slices.Contains(flowRedirectNeverSchemes, scheme):
+			problem = cmp.Or(problem, fmt.Sprintf("`with.allow_schemes` does not take `%s`: it names app links such as `myapp`; web hosts go in `allow_hosts`", scheme))
+		default:
+			schemes = append(schemes, scheme)
+		}
+	}
+	return schemes, problem
 }
 
 // flowRedirectSameOrigin reports whether target stays on the request's own
@@ -253,8 +340,9 @@ func execStepServeFile(ctx *FlowContext, step *FlowStep) error {
 			ctx.Stopped = true
 			return nil
 		}
-		if why := flowPrivateUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, logical); why != "" {
+		if why := flowPrivateUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, untrimmed, logical); why != "" {
 			log.Printf("serve_file [%s]: refused %s: %s", filepath.Base(ctx.App.Dir), logical, why)
+			setRequestLogError(ctx.Request, serverErrorText("serve_file refused: "+why))
 			httpError(ctx.Writer, "serve_file: "+why, http.StatusForbidden)
 			ctx.Stopped = true
 			return nil
@@ -396,9 +484,9 @@ func execStepDeleteUpload(ctx *FlowContext, step *FlowStep) error {
 	return deleteUploadAuthorized(ctx.App, target, func(backend StorageBackend, logical string, public bool) error {
 		why := ""
 		if public {
-			why = flowPublicUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, logical)
+			why = flowPublicUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, target, logical)
 		} else {
-			why = flowPrivateUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, logical)
+			why = flowPrivateUploadOwnerRefusal(ctx, step.UploadRecord, recordID, backend, target, logical)
 		}
 		if why != "" {
 			return fmt.Errorf("delete_upload refused: %s", why)
@@ -412,6 +500,7 @@ func execStepRespond(ctx *FlowContext, step *FlowStep) error {
 		return ctx.command.respond(ctx, step)
 	}
 	if ctx.Writer == nil {
+		ctx.respondSkipped = true
 		return nil
 	}
 	r := step.Respond
@@ -463,6 +552,9 @@ func execStepRespond(ctx *FlowContext, step *FlowStep) error {
 		ctx.Writer.WriteHeader(status)
 		_, _ = ctx.Writer.Write(body)
 		ctx.Stopped = true
+		if status >= 400 {
+			noteRespondedError(ctx, step, r, status)
+		}
 	}
 	// A map or list body is JSON; the loader keeps a declared type on it
 	// only when that type is JSON.
@@ -513,8 +605,8 @@ func execStepRespond(ctx *FlowContext, step *FlowStep) error {
 			envelope := map[string]any{
 				"error":          "template_unresolved",
 				"unresolved_key": key,
-				"hint":           "the body template referenced {{" + key + "}} but no step produced that key. Check (a) the step that should produce it has `id: <name>` set, (b) the path matches (steps.<id>.outputs / steps.<id>.outputs.rows / steps.<id>.outputs[0]), (c) the step actually ran (no prior step errored). Run describe_flows to see the resolved step list.",
-				"request_id":     recordRespondUnresolved(ctx, []string{key}),
+				"hint":           ctx.respondUnresolvedHint([]string{key}, "the body template referenced {{"+key+"}} but no step produced that key. Check (a) the step that should produce it has `id: <name>` set, (b) the path matches (steps.<id>.outputs / steps.<id>.outputs.rows / steps.<id>.outputs[0]), (c) the step actually ran (no prior step errored). Run describe_flows to see the resolved step list."),
+				"request_id":     recordRespondUnresolved(ctx, step, []string{key}),
 				"docs":           refusalDocsAt("template_unresolved", ""),
 			}
 			if keys := flowDiagnosticKeys(ctx); keys != nil {
@@ -523,7 +615,6 @@ func execStepRespond(ctx *FlowContext, step *FlowStep) error {
 			ctx.Writer.Header().Set("Content-Type", "application/json")
 			ctx.Writer.WriteHeader(500)
 			json.NewEncoder(ctx.Writer).Encode(envelope)
-			ctx.noteRespondFailure(step, []string{key})
 			ctx.Stopped = true
 			return nil
 		}
@@ -620,6 +711,43 @@ func respondTemplateLiteral(template string) string {
 	return b.String()
 }
 
+// noteRespondedError keeps a flow's own error answer in the request log: the
+// step that chose it, the status, and the step's `error` (or `message`) as
+// written in the flow, its references by name, because the rendered text can
+// hold what the caller sent or a stored personal value. A 4xx with neither
+// says nothing more than its status. An error the run already recorded stays.
+func noteRespondedError(ctx *FlowContext, step *FlowStep, r *FlowRespond, status int) {
+	text, _ := r.JSON["error"].(string)
+	if text == "" {
+		text, _ = r.JSON["message"].(string)
+	}
+	slot := requestLogSlotFor(ctx.Request)
+	if slot == nil || text == "" && status < http.StatusInternalServerError {
+		return
+	}
+	line := fmt.Sprintf("flow %s answered %d", ctx.runLog.place(step), status)
+	if text != "" {
+		line += ": " + text
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.err == "" {
+		slot.err = serverErrorText(line)
+	}
+	if status >= http.StatusInternalServerError && slot.exportError == "" {
+		slot.exportError = line
+	}
+}
+
+// respondUnresolvedHint is general, unless the missing references read queries
+// that returned no row: then that is the cause.
+func (ctx *FlowContext) respondUnresolvedHint(missing []string, general string) string {
+	if cause := ctx.emptyResultText(missing); cause != "" {
+		return cause + "."
+	}
+	return general
+}
+
 // writeRespondUnresolved emits the 500 envelope the dispatcher uses for
 // respond steps whose template body referenced unresolved `${{ ... }}`
 // expressions. Lists the missing refs + a sorted snapshot of what was
@@ -629,12 +757,11 @@ func respondTemplateLiteral(template string) string {
 // when auth wasn't required on the route). The keys are listed only for a
 // development app (flowDiagnosticKeys); the field is omitted otherwise.
 func writeRespondUnresolved(ctx *FlowContext, step *FlowStep, missing []string) {
-	ctx.noteRespondFailure(step, missing)
 	envelope := map[string]any{
 		"error":           "template_unresolved",
 		"unresolved_refs": missing,
-		"hint":            "the respond step's body referenced template variables that didn't resolve. Most common: (a) the step you reference has no `id:` set, (b) you used `${{ steps.<id>.outputs.<col> }}` but the upstream SQL was INSERT/UPDATE without RETURNING - add RETURNING <col> so the value is captured, (c) you referenced `${{ user.<field> }}` on a route without `auth: required`. The unresolved placeholder is reported here and never sent in the response.",
-		"request_id":      recordRespondUnresolved(ctx, missing),
+		"hint":            ctx.respondUnresolvedHint(missing, "the respond step's body referenced template variables that didn't resolve. Most common: (a) the step you reference has no `id:` set, (b) you used `${{ steps.<id>.outputs.<col> }}` but the upstream SQL was INSERT/UPDATE without RETURNING - add RETURNING <col> so the value is captured, (c) you referenced `${{ user.<field> }}` on a route without `auth: required`. The unresolved placeholder is reported here and never sent in the response."),
+		"request_id":      recordRespondUnresolved(ctx, step, missing),
 		"docs":            refusalDocsAt("template_unresolved", ""),
 	}
 	if keys := flowDiagnosticKeys(ctx); keys != nil {
@@ -663,8 +790,10 @@ func (ctx *FlowContext) noteRespondFailure(step *FlowStep, missing []string) {
 // recordRespondUnresolved keeps a template_unresolved halt server-side (the
 // respond step answers 500 without a step error, so the flow's own failure
 // record never sees it), sets the answer's X-Request-Id and returns the id.
-func recordRespondUnresolved(ctx *FlowContext, missing []string) string {
-	id := noteServerError(ctx.Request, "flow respond", errors.New("template_unresolved: "+strings.Join(missing, ", ")))
+func recordRespondUnresolved(ctx *FlowContext, step *FlowStep, missing []string) string {
+	ctx.noteRespondFailure(step, missing)
+	id := noteServerError(ctx.Request, flowCulprit(ctx.flowName, ctx.respondFailureStep), ctx.respondFailure)
+	noteFlowFailure(ctx.Request, ctx.flowName, ctx.respondFailureStep, nil, false)
 	ctx.Writer.Header().Set(requestIDHeader, id)
 	return id
 }

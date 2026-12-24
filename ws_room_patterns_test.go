@@ -38,9 +38,13 @@ func wsJoinOverSocket(t *testing.T, app *App, session *Session, room string) (re
 	go io.Copy(io.Discard, cli)
 	done := make(chan struct{})
 	go func() { wsReadLoop(client, app); close(done) }()
-	msg, _ := json.Marshal(wsClientMsg{Type: "join", Room: room})
-	if _, err := cli.Write(wsTestTextFrame(string(msg))); err != nil {
-		t.Fatal(err)
+	// The first join asks for no confirmation and gets none; the second does.
+	plain, _ := json.Marshal(wsClientMsg{Type: "join", Room: room})
+	asking, _ := json.Marshal(wsClientMsg{Type: "join", Room: room, Ack: true})
+	for _, msg := range [][]byte{plain, asking} {
+		if _, err := cli.Write(wsTestTextFrame(string(msg))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cli.Close()
 	select {
@@ -48,10 +52,17 @@ func wsJoinOverSocket(t *testing.T, app *App, session *Session, room string) (re
 	case <-time.After(5 * time.Second):
 		t.Fatal("the read loop did not end")
 	}
-	select {
-	case frame := <-client.send:
-		refusal = string(frame)
+	close(client.send)
+	var frames []string
+	for frame := range client.send {
+		frames = append(frames, string(frame))
+	}
+	switch {
+	case len(frames) == 1 && frames[0] == `{"type":"joined","room":"`+room+`"}`:
+	case len(frames) == 2 && frames[0] == frames[1]:
+		refusal = frames[0]
 	default:
+		t.Fatalf("join of %q answered %q", room, frames)
 	}
 	client.subMu.RLock()
 	defer client.subMu.RUnlock()
@@ -234,10 +245,24 @@ func TestDynamicRoomWarningAdvisesAPatternThatGates(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "static", "app.tsx"), []byte("const r = bm.room(`chat:${id}`);\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	msg := dynamicWSRoomWarning(dir, nil)
+	msg := dynamicWSRoomWarning(dir, nil, false)
 	m := wsRoomsExampleRe.FindStringSubmatch(msg)
 	if m == nil {
 		t.Fatalf("the warning carries no ws_rooms example: %q", msg)
+	}
+	// An app that lets visitors connect is told what a rule does to them.
+	const visitors = "refuses visitors who are not signed in"
+	for features, want := range map[string]bool{"": false, "features: {ws_anonymous: false}\n": false, "features: {ws_anonymous: true}\n": true} {
+		if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("site_name: rooms\n"+features), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var text string
+		for _, f := range authzWarnings(dir) {
+			text += f.Message
+		}
+		if !strings.Contains(text, "declares no ws_rooms: rules") || strings.Contains(text, visitors) != want {
+			t.Errorf("%q: mentions visitors = %v, want %v: %s", features, !want, want, text)
+		}
 	}
 	appYAML := "site_name: rooms\nws_rooms: " + m[1] + "\n"
 	if refused := ValidateOnWriteIn(t.TempDir(), "app.yaml", appYAML); refused != "" {
@@ -247,7 +272,7 @@ func TestDynamicRoomWarningAdvisesAPatternThatGates(t *testing.T) {
 	if len(rules) != 1 {
 		t.Fatalf("the warning's example loads as %d rules, want 1: %s", len(rules), m[1])
 	}
-	if got := dynamicWSRoomWarning(dir, rules); got != "" {
+	if got := dynamicWSRoomWarning(dir, rules, false); got != "" {
 		t.Errorf("the warning stays after its own advice is followed: %q", got)
 	}
 

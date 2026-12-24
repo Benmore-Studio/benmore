@@ -19,6 +19,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -330,18 +333,19 @@ func normalizeSignRefs(sign *FlowAPISign) {
 // --- The built-in recipes ---
 
 // AWS Signature Version 4 - sign-per-request HMAC chain over a
-// canonical-request string. Caller-supplied bindings: region, service.
+// canonical-request string. Caller-supplied bindings: region, service, and
+// session_token (default env.AWS_SESSION_TOKEN) for temporary credentials,
+// which is sent and signed as X-Amz-Security-Token when it is not empty.
 // Required env: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
-//
-// Limitations: does not support session-token credentials (STS) yet -
-// those need conditional inclusion in the canonical headers, which
-// requires recipe conditionals. Static IAM keys only.
 const recipeAWSSigV4 = `
 compute:
   amz_date:       "{{ now | fmt:'20060102T150405Z' }}"
   date_stamp:     "{{ now | fmt:'20060102' }}"
   payload_hash:   "{{ body | sha256 | hex }}"
-  canonical_req:  "{{method}}\n{{url.path}}\n{{ query | sort_query }}\nhost:{{host}}\nx-amz-date:{{amz_date}}\n\nhost;x-amz-date\n{{payload_hash}}"
+  session_token:  "{{ params.session_token | or_env:'AWS_SESSION_TOKEN' }}"
+  token_line:     "{{ session_token | if_set:'x-amz-security-token:{{session_token}}\n' }}"
+  signed_headers: "host;x-amz-date{{ session_token | if_set:';x-amz-security-token' }}"
+  canonical_req:  "{{method}}\n{{url.path}}\n{{ query | sort_query }}\nhost:{{host}}\nx-amz-date:{{amz_date}}\n{{token_line}}\n{{signed_headers}}\n{{payload_hash}}"
   cr_hash:        "{{ canonical_req | sha256 | hex }}"
   scope:          "{{date_stamp}}/{{params.region}}/{{params.service}}/aws4_request"
   string_to_sign: "AWS4-HMAC-SHA256\n{{amz_date}}\n{{scope}}\n{{cr_hash}}"
@@ -354,14 +358,15 @@ compute:
   access_key:     "{{ env.AWS_ACCESS_KEY_ID | required:'AWS_ACCESS_KEY_ID not set' }}"
 headers:
   X-Amz-Date:    "{{amz_date}}"
-  Authorization: "AWS4-HMAC-SHA256 Credential={{access_key}}/{{scope}}, SignedHeaders=host;x-amz-date, Signature={{signature}}"
+  "{{ session_token | if_set:'X-Amz-Security-Token' }}": "{{session_token}}"
+  Authorization: "AWS4-HMAC-SHA256 Credential={{access_key}}/{{scope}}, SignedHeaders={{signed_headers}}, Signature={{signature}}"
 `
 
 // Stripe-style webhook HMAC: HMAC-SHA256 over "{timestamp}.{body}",
 // attached as Stripe-Signature: t=...,v1=... Reusable for any service
 // that follows this same wire shape.
 //
-// Caller-supplied: header (default Stripe-Signature). Env: STRIPE_WEBHOOK_SECRET.
+// Env: STRIPE_WEBHOOK_SECRET.
 const recipeStripeHMAC = `
 compute:
   ts:  "{{ now | unix }}"
@@ -404,18 +409,19 @@ headers:
 
 // OAuth client_credentials grant - POST credentials to a token URL,
 // receive a bearer, cache till expiry, attach as Authorization.
-// Caller-supplied bindings: token_url, client_id_env, client_secret_env,
-// optional scope. Used by Auth0, Okta, Stripe Connect (M2M), Salesforce.
+// Caller-supplied bindings: token_url, optional scope, and client_id and
+// client_secret (default env.OAUTH_CLIENT_ID and env.OAUTH_CLIENT_SECRET), so
+// one app can hold credentials for several providers. Used by Auth0, Okta, Stripe Connect (M2M), Salesforce.
 const recipeOAuthClientCredentials = `
 before:
-  cache_key: "oauth_cc:{{params.token_url}}:{{env.OAUTH_CLIENT_ID}}"
+  cache_key: "oauth_cc:{{params.token_url}}:{{ params.client_id | or_env:'OAUTH_CLIENT_ID' }}"
   request:
     method: POST
     url: "{{params.token_url}}"
     form:
       grant_type: "client_credentials"
-      client_id: "{{ env.OAUTH_CLIENT_ID | required:'OAUTH_CLIENT_ID not set' }}"
-      client_secret: "{{ env.OAUTH_CLIENT_SECRET | required:'OAUTH_CLIENT_SECRET not set' }}"
+      client_id: "{{ params.client_id | or_env:'OAUTH_CLIENT_ID' | required:'sign.client_id or env.OAUTH_CLIENT_ID must be set' }}"
+      client_secret: "{{ params.client_secret | or_env:'OAUTH_CLIENT_SECRET' | required:'sign.client_secret or env.OAUTH_CLIENT_SECRET must be set' }}"
       scope: "{{params.scope}}"
   extract:
     access_token: "$.access_token"
@@ -455,6 +461,83 @@ headers:
   "{{hdr}}": "{{out}}"
 `
 
+// HTTP Basic authentication. Bindings: username (required) and password (may
+// be empty, for APIs that take a key as the user name). The credentials stay
+// in the signer and never become a step value.
+const recipeBasicAuth = `
+compute:
+  username: "{{ params.username | required:'sign.username must be set' }}"
+  cred:     "{{ '{{username}}:{{params.password}}' | base64 }}"
+headers:
+  Authorization: "Basic {{cred}}"
+`
+
+// recipeBindingNames lists the `params.<name>` a recipe reads: the bindings a
+// `sign: { recipe: ... }` block can pass it.
+func recipeBindingNames(r *Recipe) []string {
+	var names []string
+	for _, text := range recipeTexts(r) {
+		for _, m := range recipeParamRef.FindAllStringSubmatch(text, -1) {
+			names = append(names, m[1])
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+var recipeParamRef = regexp.MustCompile(`\bparams\.([A-Za-z_][A-Za-z0-9_]*)`)
+
+// recipeTexts is every template text of a recipe.
+func recipeTexts(r *Recipe) []string {
+	var texts []string
+	for _, bindings := range [][]RecipeBinding{r.Compute, r.Headers, r.Query} {
+		for _, b := range bindings {
+			texts = append(texts, b.Name, b.Expr)
+		}
+	}
+	if r.Before != nil {
+		texts = append(texts, r.Before.CacheKey)
+		if req := r.Before.Request; req != nil {
+			texts = append(texts, req.URL, req.Body)
+			for _, m := range []map[string]string{req.Headers, req.Form, req.JSON} {
+				texts = slices.AppendSeq(texts, maps.Values(m))
+			}
+		}
+	}
+	return texts
+}
+
+// signValueProblems checks an api step's `sign: { recipe: ... }`: a recipe
+// that does not exist, and a binding the recipe does not read, which would
+// be dropped and leave the call signed with other credentials than written.
+func signValueProblems(with map[string]any) []string {
+	sign, _ := with["sign"].(map[string]any)
+	name, _ := sign["recipe"].(string)
+	if name == "" {
+		return nil
+	}
+	recipe, ok := lookupBuiltinRecipe(name)
+	if !ok {
+		return []string{fmt.Sprintf("`with.sign.recipe: %s` is not a recipe. The recipes are: %s.", name, strings.Join(builtinRecipeNames(), ", "))}
+	}
+	reads := recipeBindingNames(recipe)
+	var problems []string
+	for _, key := range slices.Sorted(maps.Keys(sign)) {
+		switch key {
+		case "recipe", "compute", "headers", "query", "before":
+			continue // a recipe with inline keys is refused when the block is read
+		}
+		if !slices.Contains(reads, key) {
+			takes := "it takes no options"
+			if len(reads) > 0 {
+				takes = "it reads: " + strings.Join(reads, ", ")
+			}
+			problems = append(problems, fmt.Sprintf("`with.sign.%s` is not read by the recipe `%s`, so it would be ignored; %s.", key, name, takes))
+		}
+	}
+	return problems
+}
+
 func init() {
 	// Strip the leading newline + register each builtin. Panics on
 	// parse error - should be caught immediately during dev / CI.
@@ -462,5 +545,6 @@ func init() {
 	registerBuiltinRecipe("stripe_webhook_hmac", strings.TrimSpace(recipeStripeHMAC))
 	registerBuiltinRecipe("hmac_sha256_body", strings.TrimSpace(recipeHMACSHA256))
 	registerBuiltinRecipe("oauth_client_credentials", strings.TrimSpace(recipeOAuthClientCredentials))
+	registerBuiltinRecipe("basic_auth", strings.TrimSpace(recipeBasicAuth))
 	registerBuiltinRecipe("bearer_token", strings.TrimSpace(recipeBearerToken))
 }

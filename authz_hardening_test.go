@@ -3,6 +3,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -516,6 +517,41 @@ model Invoice {
 	for _, want := range []string{"founding_role is \"admin\"", "access.settings.all", "room_members is a member-of membership table", "invoices carries the tenant key", "static/app.tsx"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing warning %q in:\n%s", want, all)
+		}
+	}
+}
+
+// groups.active_field naming a column the membership table lacks closes every
+// tenant without an error anywhere: check warns and the load logs it, and the
+// setting stays fail closed.
+func TestActiveFieldWithoutItsColumnIsReported(t *testing.T) {
+	const schema = "model Member {\n  id Int @id @default(autoincrement())\n  orgId Int\n  userId Int\n  isActive Boolean @default(true)\n  @@map(\"members\")\n}\n"
+	for field, warned := range map[string]bool{"active": true, "is_active": false, "": false} {
+		dir := t.TempDir()
+		group := "groups:\n  table: members\n  key: org_id\n  user_field: user_id\n"
+		if field != "" {
+			group += "  active_field: " + field + "\n"
+		}
+		writeTestFile(t, dir, "app.yaml", group)
+		writeTestFile(t, dir, "schema.prisma", schema)
+		want := "groups.active_field active is not a column of members"
+		var msgs string
+		for _, f := range authzWarnings(dir) {
+			msgs += f.Severity + ": " + f.Message + "\n"
+		}
+		if strings.Contains(msgs, "warning: app.yaml: "+want) != warned {
+			t.Errorf("active_field %q: warnings = %s", field, msgs)
+		}
+		db, err := sql.Open("sqlite3", ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		mustExec(t, db, "CREATE TABLE members (id INTEGER PRIMARY KEY, org_id INTEGER, user_id INTEGER, is_active INTEGER)")
+		logged := captureLog(t, func() { logGroupActiveField(db, LoadGroupConfig(dir)) })
+		db.Close()
+		if strings.Contains(logged, "WARNING: app.yaml: "+want) != warned {
+			t.Errorf("active_field %q: load logged %q", field, logged)
 		}
 	}
 }

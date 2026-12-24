@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // uploadPart is one file part of a test multipart body.
@@ -404,5 +406,78 @@ func TestUploadTypeMatchesTheAnswer(t *testing.T) {
 	}
 	if strings.Contains(decl[1], "?:") {
 		t.Errorf("upload()'s answer marks a member optional that the endpoint always sends: %s", decl[1])
+	}
+}
+
+// Both upload routes store every `file` part of one request, each under the
+// rules of a file sent alone. The answer keeps describing the first one, and
+// names the rest: `files` what was stored, `ignored_files` what was not.
+func TestUploadStoresEveryFilePart(t *testing.T) {
+	for _, path := range []string{"/api/_upload", "/api/_files"} {
+		t.Run(path, func(t *testing.T) {
+			app := newGateApp(t)
+			if err := EnsureUploadOwnersTable(app.DB); err != nil {
+				t.Fatal(err)
+			}
+			uid, sid := gateUser(t, app, "owner@example.com")
+			mux := uploadRoutes(app)
+			send := func(h http.Handler, parts ...uploadPart) (map[string]any, []map[string]any, []map[string]any) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, uploadRequest(t, "POST", path, sid, nil, parts...))
+				if w.Code != http.StatusOK {
+					t.Fatalf("upload: %d %s", w.Code, w.Body.String())
+				}
+				list := func(v any) (out []map[string]any) {
+					items, _ := v.([]any)
+					for _, item := range items {
+						out = append(out, item.(map[string]any))
+					}
+					return out
+				}
+				body := answerJSON(t, w)
+				return body, list(body["files"]), list(body["ignored_files"])
+			}
+
+			body, files, ignored := send(mux,
+				uploadPart{"file", "one.png", pngBytes},
+				uploadPart{"file", "page.html", "<!DOCTYPE html><html></html>"},
+				uploadPart{"file", "three.pdf", "%PDF-1.4 three"},
+				uploadPart{"cover", "four.png", pngBytes})
+			if len(files) != 2 || files[0]["url"] != body["url"] || files[1]["url"] == body["url"] {
+				t.Fatalf("files = %v, want the first and the third", files)
+			}
+			if stored := everyStoredUpload(t, app); len(stored) != 2 {
+				t.Errorf("stored %v, want two files", stored)
+			}
+			if len(ignored) != 2 || ignored[0]["filename"] != "page.html" || !strings.Contains(ignored[0]["error"].(string), "file type not allowed") || ignored[1]["field"] != "cover" {
+				t.Errorf("ignored_files = %v, want page.html with its reason and the part named cover", ignored)
+			}
+			// Each stored file has its own uploader record with what was measured.
+			if got := gateScalar(t, app, "SELECT group_concat(user_id || ' ' || size_bytes || ' ' || detected_type) FROM (SELECT * FROM _benmore_public_upload_owners ORDER BY size_bytes)"); got != fmt.Sprintf("%d 14 application/pdf,%d %d image/png", uid, uid, len(pngBytes)) {
+				t.Errorf("uploader records = %q", got)
+			}
+
+			// One file part: the answer is unchanged.
+			if body, _, _ := send(mux, uploadPart{"file", "one.png", pngBytes}); body["files"] != nil || body["ignored_files"] != nil {
+				t.Errorf("a single file answered %v", body)
+			}
+
+			// Past the cap the rest is named, not dropped.
+			many := make([]uploadPart, maxFilesPerUpload+1)
+			for i := range many {
+				many[i] = uploadPart{"file", fmt.Sprintf("n%d.png", i), pngBytes}
+			}
+			if _, files, ignored := send(mux, many...); len(files) != maxFilesPerUpload || len(ignored) != 1 {
+				t.Errorf("%d parts: %d stored, %d ignored", len(many), len(files), len(ignored))
+			}
+
+			// Each file is one request of the client's budget.
+			limited := appRateLimitMiddleware(app, NewRateLimiter(2, time.Minute), nil, mux)
+			_, files, ignored = send(limited, many[:3]...)
+			if len(files) != 2 || len(ignored) != 1 || !strings.Contains(ignored[0]["error"].(string), "rate limit") {
+				t.Errorf("budget of 2: files = %d, ignored = %v", len(files), ignored)
+			}
+		})
 	}
 }

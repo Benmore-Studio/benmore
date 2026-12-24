@@ -150,9 +150,9 @@ and uploads stay in dev. Check `benmore status "$app"` and open the production
 URL from the promotion result.
 
 Run `benmore restore "$app" --env prod` without a restore flag to list
-backups. Only names under `backups` work with `--from`, which replaces
-the current database. Download entries under `stored_snapshots` from the
-dashboard's Backups view. See `benmore docs recovery.backup_inventory`.
+backups. `--from <name>` takes a name under `backups` or
+`stored_snapshots` and replaces the current database. The dashboard's
+Backups view downloads a stored snapshot. See `benmore docs recovery.backup_inventory`.
 
 ## The agentic build loop (how to work)
 
@@ -173,7 +173,8 @@ Use the following loop for a deployed app. MCP tools appear in brackets.
    record lifecycles in `workflows.yaml`, UI in focused modules
    (`static/components/*.tsx`, `static/lib/*.ts`) imported by a thin `app.tsx`.
    Edit the module that owns a thing instead of rewriting a large file.
-3. **Verify fast.** Use `benmore check --local <dir>` for offline source checks.
+3. **Verify fast.** Run `benmore check --local <dir>` after every YAML edit,
+   before the push; it works offline.
    Both `benmore validate-write` and `benmore push` send file contents to
    the hosted app. After deployment, use `benmore check <app>` [`check_app`], `benmore probe <app> GET
    /path` [`probe_route`] for the main routes (`--as <email>` for signed-in
@@ -188,6 +189,9 @@ Use the following loop for a deployed app. MCP tools appear in brackets.
    flow to replace it. Search the reference (`benmore api <app> --search
    "<words>"`, below) before deciding the framework can't do something. When
    an answer names a documentation address, fetch it before trying again.
+   When you note down a limit you ran into, note the CLI version
+   (`benmore version --json`) and the app's version (`/health`) with it, and
+   check it again when either changes.
    Never debug by spraying `console.log` or telling the user to hard-refresh.
 
 ## Look it up: search, index, key
@@ -242,7 +246,7 @@ myapp/
 ├── static/           # YOUR frontend lives here
 │   ├── index.html    # served at /   (framework injects importmap + CSRF meta)
 │   ├── login.html    # served at /login (clean-URL routing)
-│   ├── signup.html
+│   ├── signup.html   # delete it when auth.signup is false or auth.oauth_only is true
 │   ├── verify-mfa.html, mfa-setup.html, verify-otp.html,
 │   │   forgot-password.html, reset-password.html  # sign-in step pages
 │   ├── app.tsx       # entry - compiled on the fly → /static/app.js
@@ -262,7 +266,9 @@ myapp/
 1. **Clean URL routing.** `/contacts` → `static/contacts.html`,
    `/settings/profile` → `static/settings/profile.html`, `/` →
    `static/index.html`. Unknown non-asset routes fall back to `index.html`
-   (so a client router can take over); asset-looking paths 404 normally.
+   (so a client router can take over; `api(at:"frontend")` → `client_router` has one
+   to copy); asset-looking paths 404 normally. For a site of separate pages, set
+   `static_fallback: "404"` in `app.yaml` to answer `static/404.html` with status 404.
 
 2. **On-the-fly TSX compilation.** A request for `/static/foo.js` compiles
    `static/foo.tsx` (or `.ts`/`.jsx`) via embedded esbuild (`bundle`, `esm`,
@@ -316,7 +322,9 @@ framework fills `user_id` from the session - never accept it from the client.
 **Names on the wire.** A model's table is its snake_case plural (`Note` →
 `notes`, `UserSession` → `user_sessions`, `Category` → `categories`) unless
 `@@map("name")` sets it, and that table name is the API path and the SDK name:
-`/api/notes`, `bm.table('notes')`. Rows come back keyed by the SQL column names
+`/api/notes`, `bm.table('notes')`. The rule knows no irregular words (`Person` →
+`persons`, `Equipment` → `equipments`): add `@@map("people")` when you create
+such a model. Rows come back keyed by the SQL column names
 (`user_id`, `created_at`), not the Prisma field names; send the same snake_case
 keys when writing, because a camelCase key matches no column and is ignored.
 
@@ -343,7 +351,7 @@ auth:
   signup_fields: "first_name"
 
 features:
-  testing: true               # in-app visitor-feedback widget
+  testing: true               # testing mode (api(at:"environments.testing_mode"))
 ```
 
 Other keys: `brand`, `font`, `seo.{description,url,favicon}`,
@@ -424,7 +432,16 @@ Open `static/views/notes.tsx` to follow a signed-in write. It reads with
 `bm.table('notes').list({ limit: 100 })`, refreshes after a write and uses
 `bm.live('notes', refresh)` for changes from other sessions. A change event
 identifies the table and action. Fetch the rows again and use `reconcileList`
-from `static/lib/dom.ts` to preserve unchanged rows and keyboard focus.
+from `static/lib/dom.ts` to preserve unchanged rows and keyboard focus. Do not
+replace `innerHTML` on a panel that holds inputs, a scroll position or open menus.
+For a form that renders again while someone types, use `patch(root, html)` from the
+same file.
+
+An app allows 300 requests a minute per signed-in user. Load related rows with
+`?include=<relation>`, use `bm.live` instead of a timer, and never send one
+request per row. On a 429 wait for `Retry-After` and show an error, not an empty
+list. When a page needs an outside host, add it in `app.yaml` under `csp:`
+(`img_src`, `connect_src`, `frame_src`, `script_src`; `api(at:"csp.directives")`).
 
 Before deployment, `src/bm.d.ts` covers the starter. Deploying refreshes the
 types for the app's tables and flows. Run `tsc --noEmit` from the app directory
@@ -461,7 +478,7 @@ Core SDK surface:
 | `bm.aggregate(name)` / `bm.aggregates.all()` | Materialized aggregates; admin only (`GET /api/_aggregates` answers 403 to other users) |
 | `bm.jobs.{status, wait}` | Async-flow polling |
 | `bm.notifications.{list, markRead, markAllRead, onNew}` | In-app inbox |
-| `bm.upload(file, opts)` | Multipart upload → `{path, url, filename, size}`; `opts.kind: 'private'` for a private file |
+| `bm.upload(file, opts)` | Multipart upload → `{path, url, filename, size}`; public unless you pass `opts.kind: 'private'`; read a private file with `bm.signedUrl(path, { record: { table, id } })`. Never put customer files under `static/` |
 | `bm.api.optimistic({apply, request, snapshot, revert})` | Optimistic mutation + reconcile |
 | `bm.createStore(initial, {persist?})` | Selector subscriptions, reset, unsubscribe, optional versioned cache persistence |
 | `bm.query.{fetch, read, table, tableKey, subscribe, invalidate, mutate}` | Keyed read cache, dedupe, stale time, table live invalidation, optimistic rollback; `subscribe(tableKey(t, opts), fn)` renders what `table(t, opts)` reads (`api(at:"sdk.query_live_snippet")`) |
@@ -485,7 +502,9 @@ Auto-served libraries (drop-in `<script>` tags, served from the binary, no CDN):
 Tailwind, HTMX, Alpine, Chart.js, Mermaid, Lucide at `/_internal/*`.
 
 **Icons: default to Lucide** (`/_internal/lucide.js`) - use `<i data-lucide="name"></i>`
-and call `lucide.createIcons()` after rendering. Use it unless the user asks for a
+and call `lucide.createIcons()` after rendering. Load the script with `defer`, make the
+first call in a `DOMContentLoaded` listener, and write the few icons of the first
+screen as inline `<svg>`. Use it unless the user asks for a
 different icon set. Gotcha: `createIcons()` swaps the `<i>` for an `<svg>`, so a
 click handler bound to the `<i>` is lost - put the handler on the parent button
 (icon `pointer-events:none`) or inline the SVG.
@@ -500,12 +519,11 @@ the `Input`/`Field` primitives in `components/ui.tsx`.
 **Theme determinism:** the Tailwind served at `/_internal/tailwind.js` uses
 class-based dark mode: a `dark:` utility applies only to elements inside an
 element with class `dark`. It follows neither the viewer's OS setting nor
-`app.yaml` `mode`, and nothing adds that class to pages under `static/`. The
-scaffold's pages pair light base classes with `dark:` overrides and set no
-`dark` class, so they render light. For a dark design either set its colors as
-the BASE classes (`bg-zinc-950 text-zinc-100`, no `dark:`) or put `class="dark"`
-on `<html>` and keep the `dark:` classes on `<body>` and below (a `dark:` class
-on the element that carries `dark` is not matched).
+`app.yaml` `mode`: `mode` styles server-rendered pages only. The scaffold's pages
+carry `class="dark"` on `<html>`, so a new app is dark. A page whose `<html>` has
+no such class is light: add it by hand, or remove it from every page for a light
+app. Keep the `dark:` classes on `<body>` and below (a `dark:` class on the
+element that carries `dark` is not matched).
 
 ## Deploy an existing frontend
 
@@ -532,12 +550,10 @@ Never copy `node_modules`, `package.json`, lockfiles, or framework source/config
 into the Benmore app. There is no Benmore localhost development mode and no Node
 build inside the hosted app.
 
-The contents of `static/` are also served from the URL root, so generated
-root-relative paths such as `/assets/app.js` resolve to
-`static/assets/app.js`. An app with a reviewed `mcp.yaml` answers the same root-relative paths, from the source it last loaded. Unknown browser navigation routes fall back to
-`static/index.html`, which preserves client-side routing. Asset-looking misses
-such as `/assets/missing.js`, `.css`, or `.png` return real 404s instead of the SPA
-shell. Full contract: `api(at:"existing-frontends")`.
+The contents of `static/` are also served from the URL root, so
+`/assets/app.js` resolves to `static/assets/app.js`. An unknown page address
+answers `static/index.html` with status 200, so the client router shows its own
+not-found view; a missing asset is a real 404. Full contract: `api(at:"existing-frontends")`.
 
 ## Auto-CRUD - what you get for free
 
@@ -548,7 +564,7 @@ For every table:
 | GET | `/api/<table>` | List (auto-scoped to the caller) |
 | GET | `/api/<table>/{id}` | Single row |
 | POST | `/api/<table>` | Create (`user_id` auto-set); returns the full inserted row |
-| PATCH | `/api/<table>/{id}` | Partial update |
+| PATCH | `/api/<table>/{id}` | Partial update; returns `{status: "updated"}`, not the row |
 | DELETE | `/api/<table>/{id}` | Delete (soft if a `deleted_at` column exists) |
 | POST/PATCH/DELETE | `/api/<table>/batch` | Bulk operations |
 | POST | `/api/<table>/ingest` | NDJSON streaming ingest (rate-limited) |
@@ -556,11 +572,16 @@ For every table:
 
 List query params: `?orderBy=col:desc&limit=N&page=N&per_page=N&cursor=X&where[col]=val&where[col__gt]=val&q=keyword&count=true&as_of=<iso>&include=<rel>`.
 `?count=true` returns `{count: N}` (true total, ignores the cap). Mutations
-require `X-CSRF-Token` for cookie sessions; Bearer-auth requests don't.
+require `X-CSRF-Token` for cookie sessions; Bearer-auth requests don't. A script
+with a session cookie gets the token from `GET /api/_csrf`; for a quick check use
+`benmore probe ... --as <email>`.
 
 Protected fields (`user_id`, `role`, `password_hash`, `created_at`,
 `updated_at`, `deleted_at`) are **stripped from any client body** - the server sets them.
 Dropped fields are listed in the `X-Stripped-Fields` response header.
+Reads never return a column with a secret-shaped name such as `api_secret`: give
+a value the page must show another name. A Boolean column comes back as `true` or
+`false`, not 0 or 1.
 
 ## Auth, access & server logic
 
@@ -584,25 +605,21 @@ Dropped fields are listed in the `X-Stripped-Fields` response header.
   them). A passkey works only on the host it was made on (dev, prod
   and a custom domain each need their own). See `api(at:"auth")`.
 - **Test users and sign-up** - create users from the CLI instead of driving the
-  form: `benmore users <app> create <email> --password-stdin [--role <role>] [--env dev|prod]`
-  (hosted). Pipe or prompt for the password so it never appears in argv or shell
-  history; for example, read it with shell echo disabled and pipe it using
-  `printf '%s\n' "$PASSWORD" | benmore users <app> create <email> --password-stdin --env dev`,
-  then unset the variable. The `--password <pw>` form also works but
-  warns that its value is visible to local process listings and shell history.
-  Reset an existing user's password the same way with
-  `benmore users <app> set-password <email> --password-stdin`; the user must
-  replace it at next sign-in unless you pass `--no-change-required`.
-  CLI creation refuses an existing email without resetting credentials or
-  changing its role. `benmore users <app> list --all --env dev` includes
-  deactivated accounts for provisioning checks. Cut an account off with
-  `benmore users <app> deactivate <email>` and let it back in with
-  `benmore users <app> reactivate <email>`; nothing is deleted
-  (`api(at:"auth")` → `account_state_signin`). Stdin accepts up to 64 KiB and
-  removes only trailing CR/LF. In the browser,
-  `bm.auth.signUp({ email, password })` posts to
-  `/signup`; there is no `/api/auth/signup`. Passwords need at least 8
-  characters, an uppercase letter and a special character (`!@#$%^&*` etc.).
+  form, and pipe the password so it stays out of argv and shell history:
+  `printf '%s\n' "$PASSWORD" | benmore users <app> create <email> --password-stdin [--role <role>] --env dev`
+  (hosted). An existing email is refused, with its credentials and role unchanged.
+  `set-password <email> --password-stdin` resets a password; the user must replace
+  it at the next sign-in unless you pass `--no-change-required`.
+  `list --all` includes deactivated accounts; `deactivate <email>` cuts an account
+  off, `reactivate <email>` lets it back in, and neither deletes anything
+  (`api(at:"auth.account_state_signin")`). The app's owner changes a role with
+  `set-role <email> <role>` and removes a lost authenticator with
+  `reset-mfa <email> --confirm`. Give every test account that can
+  trigger email an address of the form `success+<name>@simulator.amazonses.com`.
+  In the browser, `bm.auth.signUp({ email, password })` posts to `/signup`; there
+  is no `/api/auth/signup`. Passwords need at least 8 characters, an uppercase
+  letter and a special character (`!@#$%^&*` etc.). `auth.domain` and
+  `auth.allow_emails` limit who can sign up (`api(at:"auth.signup_gate")`).
 - **Access modes** - per table in `app.yaml`: `read/write/update/delete` set to
   `anon`, `everyone`, `self`, `group`, `admin`, `role:a,b` (any-of),
   `perm:<resource>.<action>`, or `member-of:<table>(<join_col>,<user_col>)`
@@ -614,9 +631,18 @@ Dropped fields are listed in the `X-Stripped-Fields` response header.
   to declare it, otherwise the rule is refused (`api(at:"access")` →
   `member_of`). Multi-role RBAC with inheritance and optional per-group
   (tenant) scoping is supported.
+  Declare all four operations for every table, and set one to `off` when only a
+  flow may do it: `write` covers creates only, and `update` and `delete` do not
+  inherit from it. `everyone` means any signed-in account. After an access change
+  test each role with an ordinary account
+  (`benmore probe <app> GET /api/<table> --as <email> --env dev`): an admin
+  bypasses `self` and `group`, so an admin proves nothing about isolation.
 - **Multi-tenant founding moment** - `groups.bootstrap: {org_table: companies,
   founding_role: company_admin}` enables `POST /api/_groups/create` (org +
-  founding membership in one transaction); `groups.role_field: member_role`
+  founding membership in one transaction). Until a new account has called it
+  (or was invited), its creates on tenant tables are refused, with 422
+  `tenant_required` when the tenant key is required
+  (`api(at:"scoping.tenant_bootstrap")`); `groups.role_field: member_role`
   loads the member's in-tenant role into the session so `role:company_admin`
   access modes enforce tenant roles on tables with the group key;
   on a table without it only global roles pass (for `perm:` gates too: only
@@ -639,6 +665,23 @@ Dropped fields are listed in the `X-Stripped-Fields` response header.
   `run: compute` runs sandboxed server-side JS for logic that doesn't fit SQL.
   Numeric-looking `:params` bind as numbers, so SQL guards like
   `WHERE :amt >= (SELECT SUM(...))` compare numerically - no CAST needed.
+  Wrap both sides of a date comparison in `datetime(...)`.
+- **Rules for flows that hold up**
+  - Restrict a flow with `role:` under `on: request:`. Run timed work with
+    `on: schedule:`; never open a route with `auth: none` so that cron can reach it.
+  - Give every value that may be absent a default (`${{ params.note | default:'' }}`,
+    or `default:` under `inputs:`), and probe the flow once without them.
+  - On a guarded write set `expect_rows: ">0"`, or branch on the returned row, and
+    answer an error when nothing was written.
+  - On a `run: api` step list the refusals you expect under `with:`
+    (`handled_statuses: [400, 422]`) and branch on the step's status. To call a
+    language model, start from `api(at:"sign.model_provider")`.
+  - Send one logical save as one request: a flow with `transaction: true` under
+    `on: request:`, or `POST /api/_transaction`. Queue email, SMS and provider
+    calls with `run: enqueue`.
+  - When you add a table, column or upload that holds personal data, add its
+    deletion to the account-deletion flow in the same change: app rows and files
+    first, then `run: purge_current_user`, which needs `transaction: true`.
 - **Workflows** (`workflows.yaml`) - state machines with role guards, timeouts,
   and transition hooks. Use one for any record that moves through stages
   (order, ticket, application, approval) instead of a free `status` string or
@@ -658,7 +701,8 @@ key ("Look it up", above). Usage accounting for agent sessions:
 
 1. Edit `static/*.tsx`, `schema.prisma`, `app.yaml`, `workflows.yaml` or
    `flows/*` in the workspace. Installed Claude Code hooks push Edit/Write
-   changes; every other agent runs `benmore push <file>`. Exit 0 means written
+   changes; every other agent runs `benmore push <file> [<file> ...]`.
+   Files that belong together go in one push, it reloads once. Exit 0 means written
    and reloaded; nonzero means a file was refused, the reload was rejected (the
    previous configuration keeps serving) or the app stopped answering: read the
    message and `benmore logs <app>`.
@@ -692,26 +736,21 @@ writes `.benmore/remote.json`, a last-known deployed manifest. Before pushing
 or deleting code, run:
 
 ```bash
-benmore sync-status [dir] [--app NAME] [--env dev|prod] [--json]
+benmore sync-status [dir] [--app NAME] [--env dev|prod] [--diff | --json]
 ```
 
 Exit codes are part of the contract: `0` clean, `1` non-conflicting drift, `2`
 conflict, `3` setup/auth/remote error. `push`, `delete-file`, `deploy`, `pull`,
 and `sync` block stale/conflicting overwrites by default; `--force` is the
-explicit bypass. Manifests exclude data, uploads, env values, `.git`,
-`.benmore`, logs, and generated `src/bm.d.ts`. `pull` and `sync` never write
-hidden directories outside `static/` (other than `.well-known`/`.github`) or
-editor/agent auto-run config (`.vscode`, `.claude`, `.mcp.json`, `.envrc`,
-`*.code-workspace`, ...); they list them as skipped (`api(at:"sync-status")`).
-The server leaves the same paths out of pull archives and manifests, and hosted
-write tools refuse the named auto-run config outside `static/`. `deploy` and the
-save hook upload the same set pull hands back: a hidden directory outside
-`static/` (such as an agent's `.scratch/`) and the auto-run config stay in
-the workspace, `deploy` prints how many files it left there, and `sync-status`
-lists them as `kept_local`, not as drift. Keep scratch files and credentials in
-such a directory or outside the app directory, and source the app needs in a
-plain one (`.gitignore` does not decide what is uploaded; `deploy` warns after
-uploading a file a `.gitignore` excludes, see `api(at:"sync-status.excludes")`).
+explicit bypass. Data, uploads, env values, `.git`, `.benmore`, logs, generated
+`src/bm.d.ts`, hidden directories outside `static/` (other than `.well-known` and
+`.github`) and editor or agent auto-run config (`.vscode`, `.claude`, `.mcp.json`,
+...) are left out by `deploy`, the save hook and `pull`, and are not counted as
+drift; `deploy` says how many files it left behind and `sync-status` lists them as
+`kept_local`. Keep scratch files in
+such a directory (`.scratch/`) or outside the app, and source the app needs in a
+plain one. `.gitignore` does not decide what is uploaded
+(`api(at:"sync-status.excludes")`).
 
 Feature packs are the clone mechanism for reusable app pieces:
 
@@ -740,25 +779,13 @@ benmore clone source-app target-app --env dev --replace --delete-missing --dry-r
 benmore clone source-app target-app --env dev --replace --delete-missing --apply
 ```
 
-Curated packs include `kanban`, `notify-hub`, and `foundry`. Export lets you
-pick specific files, models, and flows from an existing Benmore app, and
-`benmore clone` can do that export+install in one dry-run. Install is dry-run by
-default for remote apps, additive-only for schema, blocks file/model collisions
-unless `--replace` is supplied, reports env var names without copying values, and
-snapshots the destination git history before apply. Use `--delete-missing` only
-with `--replace` when intentionally cloning a whole app over the target source.
-Use `--route-prefix` and `--model-prefix` for broad component installs into apps
-that already have matching route files or Prisma model names; use
-`--route-map FROM=TO` and `--model-map Old=New` for exact collision rewrites when
-a global prefix is too broad. Transformed installs are not allowed with
-`--delete-missing`. Route prefixes move static files, rename `flows/*.yaml`
-files, and rewrite known custom API route strings; exact route maps rewrite
-static route files, single-route flow files, and route strings. Model prefixes
-and exact model maps rewrite Prisma model names plus inferred table-name tokens
-in text files/flows. Installed `static/*.tsx` files are feature modules: import
-or link them from the existing app shell, or add a host `static/*.html` page, when
-you want a clean navigable route. Feature install does not rewrite the target
-app's nav automatically.
-Pack installs are bounded before apply: decoded archive max 64 MiB,
-uncompressed source max 128 MiB, per-entry max 64 MiB, `feature.yaml` max
-1 MiB, and max 2000 archive entries.
+Curated packs include `kanban`, `notify-hub`, and `foundry`. An install is a dry
+run until you pass `--apply`. It adds to the schema only, stops on a file or model
+collision unless you pass `--replace`, and names the env vars it needs without
+copying their values. Use `--delete-missing` only with `--replace`, to clone a
+whole app over the target; it cannot be combined with prefixes or maps.
+`--route-prefix` and `--model-prefix` move a whole pack out of the way of
+existing routes and models; `--route-map FROM=TO` and `--model-map Old=New` rename
+single ones. The target's navigation is not changed: import or link the installed
+`static/*.tsx` modules from the app shell yourself. Limits, rewrites and safety
+rules: `api(at:"feature-packs")`.

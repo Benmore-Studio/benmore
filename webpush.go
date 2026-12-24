@@ -501,7 +501,7 @@ func registerWebPushRoutes(mux appRouteRegistrar, app *App) {
 			return nil
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf token"})
+			writeCSRFRefused(w, "invalid csrf token")
 			return nil
 		}
 		if !directLoginSession(app, session) {

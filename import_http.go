@@ -89,7 +89,7 @@ func importCallerAuthorized(w http.ResponseWriter, r *http.Request, app *App) (*
 	// versioning.go both call validateCSRF only from their mutating
 	// handlers, never from a GET.
 	if r.Method != http.MethodGet && !viaOwnerToken && !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return nil, false
 	}
 	// An owner token stands in for an admin session. On a hosted instance
@@ -206,6 +206,10 @@ type importCreateReq struct {
 	// existing user of THIS app who owns every imported row (user_id). See
 	// import_owner.go. An admin-session import always owns its own rows.
 	Owner string `json:"owner,omitempty"`
+	// Replace deletes the table's rows in the load's own transaction before the
+	// first row of the file is written. Mode A and owner token only
+	// (import_replace.go).
+	Replace bool `json:"replace,omitempty"`
 }
 
 func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
@@ -311,6 +315,25 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 	}
 
+	if req.Replace {
+		if req.Format == "sql" {
+			httpJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "replace applies to CSV/NDJSON imports only; in a SQL restore write DELETE FROM <table>; before the INSERTs",
+			})
+			return
+		}
+		if !viaOwnerToken {
+			httpJSON(w, http.StatusForbidden, map[string]any{
+				"error": "replace deletes every row of the table and requires an owner token (X-Benmore-Import-Token)",
+			})
+			return
+		}
+		if err := checkImportReplace(app.DB, req.Table); err != nil {
+			refuseImport(w, r, app, err)
+			return
+		}
+	}
+
 	gz := 0
 	if req.Gzip {
 		gz = 1
@@ -339,10 +362,10 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 	lookupErr := app.DB.QueryRow(`SELECT id FROM _benmore_imports
 		WHERE state='staging' AND table_name=? AND format=? AND gzip=?
 		  AND sha256=? AND bytes_total=? AND null_as=? AND uncompressed_bytes=?
-		  AND created_by=? AND created_by_subject=? AND owner_user_id=?
+		  AND created_by=? AND created_by_subject=? AND owner_user_id=? AND replace_rows=?
 		ORDER BY created_at DESC LIMIT 1`,
 		table, req.Format, gz, req.SHA256, req.Bytes, req.NullAs, req.UncompressedBytes,
-		session.UserID, session.Email, ownerID).Scan(&resumeID)
+		session.UserID, session.Email, ownerID, req.Replace).Scan(&resumeID)
 	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
 		serverError(w, r, app, "_import create", lookupErr, "Server error")
 		return
@@ -352,6 +375,7 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 			"import_id":  resumeID,
 			"chunk_size": int64(maxImportChunkBytes),
 			"state":      "staging",
+			"replace":    req.Replace,
 		})
 		return
 	}
@@ -413,10 +437,10 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 	}
 	_, err = app.DB.Exec(`INSERT INTO _benmore_imports
 		(id, table_name, format, gzip, bytes_total, uncompressed_bytes, sha256,
-		 null_as, state, created_by, created_by_subject, owner_user_id, owner_email)
-		VALUES (?,?,?,?,?,?,?,?, 'staging', ?, ?, ?, ?)`,
+		 null_as, state, created_by, created_by_subject, owner_user_id, owner_email, replace_rows)
+		VALUES (?,?,?,?,?,?,?,?, 'staging', ?, ?, ?, ?, ?)`,
 		id, table, req.Format, gz, req.Bytes, req.UncompressedBytes, req.SHA256,
-		req.NullAs, session.UserID, session.Email, ownerID, ownerEmail)
+		req.NullAs, session.UserID, session.Email, ownerID, ownerEmail, req.Replace)
 	if err != nil {
 		serverError(w, r, app, "_import create", err, "Server error")
 		return
@@ -426,6 +450,7 @@ func handleImportCreate(w http.ResponseWriter, r *http.Request, app *App) {
 		"import_id":  id,
 		"chunk_size": int64(maxImportChunkBytes),
 		"state":      "staging",
+		"replace":    req.Replace,
 	})
 }
 
@@ -731,6 +756,10 @@ func handleImportStatus(w http.ResponseWriter, r *http.Request, app *App) {
 	// importCallerAuthorized staying at least this strict (admin-or-owner,
 	// never a broader "any authenticated write-scoped member") - if that
 	// gate is ever relaxed, this passthrough must be revisited.
+	ignored := sess.IgnoredKeys
+	if ignored == nil {
+		ignored = []importIgnoredKey{}
+	}
 	httpJSON(w, http.StatusOK, map[string]any{
 		"import_id":       sess.ID,
 		"table":           sess.TableName,
@@ -739,6 +768,8 @@ func handleImportStatus(w http.ResponseWriter, r *http.Request, app *App) {
 		"bytes_total":     sess.BytesTotal,
 		"received_chunks": chunks,
 		"error":           sess.Error,
+		"replace":         sess.Replace,
+		"ignored_keys":    ignored,
 	})
 }
 

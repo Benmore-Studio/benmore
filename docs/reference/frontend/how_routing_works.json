@@ -5,6 +5,9 @@
   "GET /<x>/<y> → static/<x>/<y>.html",
   "GET /static/<name>.js → check for static/<name>.tsx → compile (or pass through if real .js)",
   "GET /.well-known/<name> → static/.well-known/<name> when the app ships that file, or the document the framework serves under that name (security.txt, llms.txt, the OAuth metadata). Any other /.well-known name returns 404 whatever the request accepts, and that 404 is left out of the request log.",
-  "Anything else (Accept: text/html) → static/index.html  (SPA fallback). Never for a /.well-known path, a dot-prefixed path segment or a scanner-probe name: those return 404.",
+  "Anything else (Accept: text/html) → static/index.html  (SPA fallback), with status 200, so the client router shows its own not-found view for an address it does not know. Never for a /.well-known path, a dot-prefixed path segment or a scanner-probe name: those return 404. With `static_fallback: \"404\"` in app.yaml such an address answers static/404.html with status 404 instead (the ordinary not-found page without that file). Use it for a site of separate pages; keep the default `index` for a client router. Without the key static/404.html is not used, and `benmore check` says so.",
+  "An address with an id or a token (/invite/<token>): use a root page with a parameter in its file name and `engine: raw`, for example `invite-:token.html` starting with `---\\nengine: raw\\n---` and then a whole HTML document that loads /static/invite.js (ssr_path_params), or let static/index.html answer it and read `location.pathname` there (client_router).",
+  "GET /admin → the app's own page when it has one (admin.html at the root, static/admin.html or static/admin/index.html), else a redirect to the admin panel at /_admin.",
+  "Every address below /platform/ on a hosted app belongs to the hosting platform: a page or flow there is never reached. `benmore check` names such a page.",
   "Asset-extension paths (.js, .css, .png, etc.) → real 404 if missing AND no .tsx counterpart"
 ]

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -190,6 +191,10 @@ type ndjsonSource struct {
 	// derive the effective column list; the first Next() call drains it
 	// instead of reading the decoder again.
 	pending map[string]any
+	// ignored holds the keys no importable column has, in the order met, at
+	// most importIgnoredKeysMax and one more that says the list was cut.
+	ignored    []string
+	ignoredSet map[string]bool
 	// refuse, when set, rejects an object the table does not let a bulk import
 	// write (a command-owned column, a membership row naming another member: a
 	// hard error, not a silent drop). Set by the loader through refuseObjects.
@@ -258,13 +263,31 @@ func newNDJSONSource(r io.Reader, cols []Column) (rowSource, []Column, error) {
 		return nil, nil, fmt.Errorf("NDJSON first object shares no keys with this table's columns")
 	}
 
-	return &ndjsonSource{
-		dec:      dec,
-		cols:     eff,
-		allNames: allNames,
-		effNames: effNames,
-		pending:  first,
-	}, eff, nil
+	src := &ndjsonSource{
+		dec:        dec,
+		cols:       eff,
+		allNames:   allNames,
+		effNames:   effNames,
+		pending:    first,
+		ignoredSet: map[string]bool{},
+	}
+	src.noteIgnoredKeys(first)
+	return src, eff, nil
+}
+
+// importIgnoredKeysMax bounds the ignored keys one load reports by name.
+const importIgnoredKeysMax = 50
+
+func (s *ndjsonSource) noteIgnoredKeys(obj map[string]any) {
+	var fresh []string
+	for k := range obj {
+		if !s.allNames[k] && !s.ignoredSet[k] && len(s.ignoredSet) <= importIgnoredKeysMax {
+			s.ignoredSet[k] = true
+			fresh = append(fresh, k)
+		}
+	}
+	slices.Sort(fresh)
+	s.ignored = append(s.ignored, fresh...)
 }
 
 func (s *ndjsonSource) Next() ([]any, error) {
@@ -284,6 +307,7 @@ func (s *ndjsonSource) Next() ([]any, error) {
 				return nil, fmt.Errorf("NDJSON object has key %q absent from the first object; cannot add columns mid-stream", k)
 			}
 		}
+		s.noteIgnoredKeys(obj)
 	}
 	out := make([]any, len(s.cols))
 	for i, c := range s.cols {

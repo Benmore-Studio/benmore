@@ -59,6 +59,7 @@ func TestSDKSignInStepURL(t *testing.T) {
 		{"protocol-relative step", `signInStepURL('/login', {data: {otp_required: true, redirect: '//evil.test/x'}}, PAGE(''))`, "null"},
 		{"absolute step", `signInStepURL('/login', {data: {otp_required: true, redirect: 'https://evil.test/x'}}, PAGE(''))`, "null"},
 		{"backslash step", `signInStepURL('/login', {data: {otp_required: true, redirect: '/\\evil.test'}}, PAGE(''))`, "null"},
+		{"temporary password", `signInStepURL('/login', {data: {ok: true, user: {id: 1}, password_change_required: true, redirect: '/settings/change-password'}}, PAGE(''))`, "/settings/change-password"},
 		{"signed in", `signInStepURL('/login', {data: {ok: true, user: {id: 1}}}, PAGE(''))`, "null"},
 		{"no page, redirect", `signInStepURL('/login', {redirected: true, url: 'https://a.test/verify-mfa'}, null)`, "null"},
 		{"no page, step", `signInStepURL('/login', {data: {otp_required: true, redirect: '/verify-otp'}}, null)`, "null"},

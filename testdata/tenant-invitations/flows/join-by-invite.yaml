@@ -1,0 +1,48 @@
+# A person without an account: the invitation makes one. The token reached the
+# address by email, so the address counts as verified. The page then posts the
+# address to /forgot-password, and the emailed link sets the password.
+on:
+  request:
+    method: POST
+    path: /api/invites/join
+    auth: none
+    rate_limit: "20/hour per ip"
+    transaction: true
+    inputs:
+      token: { type: text, required: true }
+jobs:
+  join:
+    steps:
+      - id: link
+        run: compute
+        with: { module: invite-token, function: hash, args: { token: "${{ params.token }}" } }
+      - id: invite
+        run: sql
+        with:
+          query: |
+            SELECT i.id, i.org_id, i.email, i.role, u.id IS NOT NULL AS has_account
+            FROM invites i LEFT JOIN _benmore_users u ON u.email = i.email COLLATE NOCASE
+            WHERE i.token_hash = :hash AND i.accepted_at IS NULL AND i.expires_at > datetime('now')
+          params: { hash: "${{ steps.link.outputs.hash }}" }
+      - if: ${{ !steps.invite.outputs.rows }}
+        run: respond
+        with: { status: 404, json: { error: invitation_not_valid } }
+      - if: ${{ steps.invite.outputs.has_account == 1 }}
+        run: respond
+        with: { status: 409, json: { error: sign_in_to_accept } }
+      - run: sql
+        expect_rows: "=1"
+        with:
+          query: "UPDATE invites SET accepted_at = datetime('now') WHERE id = :invite AND accepted_at IS NULL"
+          params: { invite: "${{ steps.invite.outputs.id }}" }
+      - id: account
+        run: sql
+        with:
+          query: "INSERT INTO _benmore_users (username, email, password_hash, role, verified) VALUES (:address, :address, '', 'user', 1) RETURNING id"
+          params: { address: "${{ steps.invite.outputs.email }}" }
+      - run: sql
+        with:
+          query: "INSERT INTO org_members (org_id, user_id, member_role) VALUES (:org, :member, :role)"
+          params: { org: "${{ steps.invite.outputs.org_id }}", member: "${{ steps.account.outputs.id }}", role: "${{ steps.invite.outputs.role }}" }
+      - run: respond
+        with: { status: 201, json: { email: "${{ steps.invite.outputs.email }}" } }

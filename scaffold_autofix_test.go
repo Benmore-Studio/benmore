@@ -39,7 +39,7 @@ func assertScaffoldNeedsNoAutoFix(t *testing.T, dir string, wantFiles ...string)
 		}
 		content := string(data)
 		checked[rel] = true
-		if fixed, applied := AutoFixOnWrite(rel, content); len(applied) > 0 || fixed != content {
+		if fixed, applied := AutoFixOnWrite(content); len(applied) > 0 || fixed != content {
 			t.Errorf("push would rewrite scaffold file %s (%s):\n%s", rel, strings.Join(applied, "; "), autoFixAddedLines(content, fixed))
 		}
 		if fixed, applied, refusal := autoFixOrRefuse(root, rel, content); refusal != "" || len(applied) > 0 || fixed != content {

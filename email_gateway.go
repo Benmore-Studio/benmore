@@ -41,6 +41,9 @@ type emailGatewayReq struct {
 	Attachments []EmailAttachment `json:"attachments,omitempty"`
 	// An app name alone never authorizes sending on behalf of another app.
 	App string `json:"app,omitempty"`
+	// Stream marks mail to an address nobody has confirmed. A caller that
+	// sends no mark, or another value, sends ordinary mail.
+	Stream mailStream `json:"stream,omitempty"`
 }
 
 // emailGatewayResp is the response to a send request.
@@ -48,6 +51,8 @@ type emailGatewayResp struct {
 	MessageID string `json:"message_id,omitempty"`
 	From      string `json:"from,omitempty"` // the resolved from-address actually used
 	Error     string `json:"error,omitempty"`
+	// Transient says that nothing was sent and a later try can succeed.
+	Transient bool `json:"transient,omitempty"`
 }
 
 // emailGatewayReachable reports whether the broker socket exists - the
@@ -64,7 +69,7 @@ func emailGatewayReachable() bool {
 func requestGatewayEmailSend(req emailGatewayReq) (*emailGatewayResp, error) {
 	conn, err := net.DialTimeout("unix", emailGatewaySocketPath(), 3*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, messageCallError(err)
 	}
 	defer conn.Close()
 	// Allow time for the provider to accept the message.
@@ -81,7 +86,11 @@ func requestGatewayEmailSend(req emailGatewayReq) (*emailGatewayResp, error) {
 		return nil, err
 	}
 	if resp.Error != "" {
-		return nil, fmt.Errorf("platform email: %s", resp.Error)
+		err := fmt.Errorf("platform email: %s", resp.Error)
+		if resp.Transient {
+			return nil, flowTransientError{err}
+		}
+		return nil, err
 	}
 	return &resp, nil
 }

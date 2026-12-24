@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,7 +45,7 @@ func runLocalSourceCheck(args []string, out, errOut io.Writer) int {
 		}
 		err = json.NewEncoder(out).Encode(report)
 	} else {
-		_, err = fmt.Fprint(out, "Local source only. Deployment, runtime and database checks are excluded.\n", FormatReport(report))
+		_, err = fmt.Fprint(out, "Local source only. Deployment, runtime and database checks are excluded.\n"+checkTypesNote+"\n", FormatReport(report))
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "check --local:", err)
@@ -87,7 +88,7 @@ func checkLocalSourceExcept(dir string, exclude func(string, bool) bool) (CheckR
 		return empty, fmt.Errorf("use a local source workspace instead of a hosted instance")
 	}
 	if !hasLocalAppSource(root) {
-		return empty, fmt.Errorf("expected an app folder containing app.yaml, schema.prisma or schema.sql")
+		return empty, errNoLocalAppSource
 	}
 	tmp, err := os.MkdirTemp("", "benmore-check-*")
 	if err != nil {
@@ -108,6 +109,9 @@ func checkLocalSourceExcept(dir string, exclude func(string, bool) bool) (CheckR
 	}
 	return checkWorkspaceSource(resolved), nil
 }
+
+// errNoLocalAppSource: a command that reads an app folder was given another.
+var errNoLocalAppSource = errors.New("expected an app folder containing app.yaml, schema.prisma or schema.sql")
 
 func hasLocalAppSource(dir string) bool {
 	for _, name := range []string{"app.yaml", "schema.prisma", "schema.sql"} {

@@ -58,6 +58,8 @@ var appYAMLKeyedSections = []appYAMLKeyedSection{
 		Keys: keySet("name short_name icon theme_color background_color start_url display offline offline_page service_worker")},
 	{Section: "recording",
 		Keys: keySet("enabled production mask_inputs")},
+	{Section: "request_log",
+		Keys: keySet("client_ip")},
 	{Section: "roles", Entries: true,
 		Keys: keySet("scopes inherits")},
 	{Section: "auto_memberships", Entries: true,
@@ -160,6 +162,7 @@ func appYAMLUnreadWarnings(content string) []string {
 			out = append(out, section.unreadKeys(section.Section+"."+name, entry)...)
 		}
 	}
+	out = append(out, cspSeparatorWarnings(doc)...)
 	return append(out, appYAMLSwitchWarnings(doc)...)
 }
 

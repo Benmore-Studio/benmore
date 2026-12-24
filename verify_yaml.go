@@ -43,6 +43,8 @@ type VerifyAction struct {
 	Y     int     `yaml:"y,omitempty" json:"y,omitempty"`
 	// File is the file of an `upload` action.
 	File *VerifyUploadFile `yaml:"file,omitempty" json:"file,omitempty"`
+	// Dialog answers a confirm(), alert() or prompt() the action opens.
+	Dialog string `yaml:"dialog,omitempty" json:"dialog,omitempty"`
 }
 
 type VerifyTextAssertion struct {
@@ -81,13 +83,29 @@ type VerifyJourney struct {
 	User                   string                        `yaml:"user,omitempty" json:"user,omitempty"`
 	Path                   string                        `yaml:"path" json:"path"`
 	Viewport               VerifyViewport                `yaml:"viewport,omitempty" json:"viewport"`
+	Viewports              []VerifyViewport              `yaml:"viewports,omitempty" json:"viewports,omitempty"`
 	Screenshot             bool                          `yaml:"screenshot,omitempty" json:"screenshot,omitempty"`
 	Wait                   int                           `yaml:"wait,omitempty" json:"wait,omitempty"`
 	Actions                []VerifyAction                `yaml:"actions,omitempty" json:"actions,omitempty"`
 	SequentialActions      bool                          `yaml:"sequential_actions,omitempty" json:"sequential_actions,omitempty"`
+	ScriptFile             string                        `yaml:"script_file,omitempty" json:"script_file,omitempty"`
 	Assertions             []VerifyAssertion             `yaml:"assertions" json:"assertions"`
 	ExpectedFailedRequests []VerifyExpectedFailedRequest `yaml:"expected_failed_requests,omitempty" json:"expected_failed_requests,omitempty"`
 	Source                 string                        `yaml:"-" json:"source"`
+	// Script is the text of ScriptFile, read when the journeys are loaded to
+	// be run.
+	Script string `yaml:"-" json:"-"`
+}
+
+// How a browser action answers a JavaScript dialog; "" leaves it to the
+// browser tools' default.
+const (
+	browserDialogAccept  = "accept"
+	browserDialogDismiss = "dismiss"
+)
+
+func browserDialogAnswerValid(answer string) bool {
+	return answer == "" || answer == browserDialogAccept || answer == browserDialogDismiss
 }
 
 // journeyUploadTakes says what the action takes in a journey file.
@@ -192,5 +210,49 @@ func (j VerifyJourney) checkContract(c VerifyContract) error {
 	if len(j.Assertions) == 0 {
 		return fmt.Errorf("journey %q has zero assertions", j.Name)
 	}
+	for i, action := range j.Actions {
+		if !browserDialogAnswerValid(action.Dialog) {
+			return fmt.Errorf("journey %q action %d: `dialog` is accept or dismiss, not %q", j.Name, i+1, action.Dialog)
+		}
+	}
+	return j.checkViewports()
+}
+
+// checkViewports checks a `viewports` list: whole sizes, each of them once,
+// and no `viewport` beside it. The loader fills in a missing Viewport after
+// this, so a size here is one the file wrote.
+func (j VerifyJourney) checkViewports() error {
+	if len(j.Viewports) == 0 {
+		return nil
+	}
+	if j.Viewport != (VerifyViewport{}) {
+		return fmt.Errorf("journey %q has both `viewport` and `viewports`; keep one", j.Name)
+	}
+	seen := map[VerifyViewport]bool{}
+	for _, v := range j.Viewports {
+		if v.Width <= 0 || v.Height <= 0 {
+			return fmt.Errorf("journey %q: each of `viewports` needs a width and a height", j.Name)
+		}
+		if seen[v] {
+			return fmt.Errorf("journey %q lists the viewport %dx%d twice", j.Name, v.Width, v.Height)
+		}
+		seen[v] = true
+	}
 	return nil
+}
+
+// runs is the journey once per size it names; each run carries the size in
+// its name.
+func (j VerifyJourney) runs() []VerifyJourney {
+	if len(j.Viewports) == 0 {
+		return []VerifyJourney{j}
+	}
+	out := make([]VerifyJourney, 0, len(j.Viewports))
+	for _, v := range j.Viewports {
+		run := j
+		run.Name = fmt.Sprintf("%s [%dx%d]", j.Name, v.Width, v.Height)
+		run.Viewport, run.Viewports = v, nil
+		out = append(out, run)
+	}
+	return out
 }

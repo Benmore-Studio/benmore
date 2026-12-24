@@ -1,0 +1,24 @@
+[
+  "A blog or help section: rows in an `articles` table, one page per article at /article/<slug>, a list at /articles, and a sitemap. The pages are server-rendered, so crawlers and link previews read them without script.",
+  {
+    "file": "schema.prisma",
+    "content": "model Article {\n  id          Int      @id @default(autoincrement())\n  slug        String   @unique\n  title       String\n  summary     String   @default(\"\")\n  body        String\n  published   Boolean  @default(false)\n  publishedAt DateTime @default(now()) @map(\"published_at\")\n  @@map(\"articles\")\n}"
+  },
+  {
+    "file": "article-:slug.html",
+    "content": "<page title=\"{{article.title}}\" description=\"{{article.summary}}\">\n<link rel=\"stylesheet\" href=\"/_internal/markdown.css\">\n<query sql=\"SELECT title, summary, body FROM articles WHERE slug = {{param_slug}} AND published = 1\" as=\"article\">\n{{#article}}<article class=\"benmark\"><h1>{{title}}</h1>{{body | markdown}}</article>{{/article}}\n{{^article}}<h1>There is no such article</h1>{{/article}}\n</query>\n</page>"
+  },
+  {
+    "file": "articles.html",
+    "content": "<page title=\"Articles\">\n<h1>Articles</h1>\n<query sql=\"SELECT slug, title, summary FROM articles WHERE published = 1 ORDER BY published_at DESC LIMIT 100\" as=\"articles\">\n<ul>{{#articles}}<li><a href=\"/article/{{slug}}\">{{title}}</a> {{summary}}</li>{{/articles}}</ul>\n{{^articles}}<p>Nothing is published yet.</p>{{/articles}}\n</query>\n</page>"
+  },
+  {
+    "file": "flows/sitemap-articles.yaml",
+    "content": "on:\n  request:\n    method: GET\n    path: /sitemap-articles.xml\n    auth: none\njobs:\n  sitemap:\n    steps:\n      - id: list\n        run: sql\n        with: { query: \"SELECT coalesce(group_concat('<url><loc>https://www.example.com/article/' || slug || '</loc></url>', ''), '') AS urls FROM articles WHERE published = 1\" }\n      - run: respond\n        with:\n          status: 200\n          content_type: application/xml\n          body: '<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">${{ steps.list.outputs.urls }}</urlset>'"
+  },
+  {
+    "file": "static/robots.txt",
+    "content": "User-agent: *\nAllow: /\nSitemap: https://www.example.com/sitemap.xml\nSitemap: https://www.example.com/sitemap-articles.xml"
+  },
+  "Put `articles: { all: admin }` under access: in app.yaml: the pages read published rows themselves, and only an admin writes them through /api/articles. Keep slugs to a-z, 0-9 and `-`. Set `seo.url` to your address for canonical links. /sitemap.xml lists /articles; it leaves out pages with a parameter, which is what the flow is for."
+]

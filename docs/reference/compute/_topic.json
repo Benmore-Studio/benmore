@@ -10,6 +10,7 @@
     "sandbox",
     "crypto_global",
     "referencing_outputs",
+    "testing",
     "gotchas",
     "see_also"
   ]

@@ -17,7 +17,7 @@ import (
 
 // OAuth token storage: stores access and refresh tokens per user per provider.
 // Tokens are encrypted at rest (reuses field-level encryption from encryption.go).
-// Available in flows/hooks as {{user_oauth_token.provider}} for external API calls.
+// A flow uses its caller's own token through `run: oauth_token`.
 
 // EnsureOAuthTokensTable creates the token storage table.
 func EnsureOAuthTokensTable(db *sql.DB) {
@@ -82,7 +82,8 @@ func sealOAuthTokens(tx *sql.Tx, access, refresh string) (encAccess string, encR
 }
 
 // GetOAuthToken retrieves the access token for a user+provider.
-// Auto-refreshes if expired and a refresh token is available.
+// Auto-refreshes if expired and a refresh token is available; an expired token
+// that cannot be refreshed is "", like a missing one.
 func GetOAuthToken(db *sql.DB, appDir string, userID int64, provider string) string {
 	var accessToken, refreshToken, tokenURL string
 	var expiresAt sql.NullString
@@ -107,8 +108,10 @@ func GetOAuthToken(db *sql.DB, appDir string, userID int64, provider string) str
 	// Check if expired
 	if expiresAt.Valid && expiresAt.String != "" {
 		t, err := time.Parse(time.RFC3339, expiresAt.String)
-		if err == nil && t.Before(time.Now()) && refreshToken != "" {
-			// Try to refresh
+		if err == nil && t.Before(time.Now()) {
+			if refreshToken == "" {
+				return ""
+			}
 			p, ok := oauthProvidersForApp(appDir)[provider]
 			if ok {
 				tokenURL = p.TokenURL
@@ -121,6 +124,7 @@ func GetOAuthToken(db *sql.DB, appDir string, userID int64, provider string) str
 					return refreshed.AccessToken
 				}
 			}
+			return ""
 		}
 	}
 

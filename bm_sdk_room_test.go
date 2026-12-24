@@ -61,7 +61,14 @@ WebSocket.prototype.close = function (code) {
 };
 // Test drivers: the server accepts, sends a frame, or drops the connection
 // (a restart: TCP close with no close frame, which browsers report as 1006).
-WebSocket.prototype.accept = function () { this.readyState = 1; if (this.onopen) this.onopen({}); };
+// acks says whether the server confirms a join; one that does not (a refusal,
+// a server without the confirmation) sends no joined frame.
+var acks = true;
+WebSocket.prototype.accept = function () {
+  this.readyState = 1;
+  if (this.onopen) this.onopen({});
+  if (acks && this.sent[0] && this.sent[0].ack) this.recv({ type: 'joined', room: this.sent[0].room });
+};
 WebSocket.prototype.recv = function (o) { if (this.onmessage) this.onmessage({ data: JSON.stringify(o) }); };
 WebSocket.prototype.drop = function (code) {
   this.readyState = 3;
@@ -163,7 +170,7 @@ advance(2000);
 sockets[0].drop(1006);
 var queued = r.send({ kind: 'chat', text: 'during' });
 `)
-	roomWant(t, vm, `sockets[0].sent`, `[{"type":"join","room":"lobby"},{"type":"broadcast","room":"lobby","payload":{"kind":"chat","text":"before"}}]`)
+	roomWant(t, vm, `sockets[0].sent`, `[{"type":"join","room":"lobby","ack":true},{"type":"broadcast","room":"lobby","payload":{"kind":"chat","text":"before"}}]`)
 	roomWant(t, vm, `{sentOpen: sentOpen, queued: queued, state: r.state, sockets: sockets.length, discarded: sockets[0].discarded}`,
 		`{"sentOpen":true,"queued":false,"state":"reconnecting","sockets":1,"discarded":[]}`)
 	roomWant(t, vm, `events.filter(function (e) { return e.kind === 'presence'; })`, `[{"kind":"presence","payload":{"join":true},"from":3}]`)
@@ -175,7 +182,7 @@ var queued = r.send({ kind: 'chat', text: 'during' });
 	roomWant(t, vm, `sockets.length`, `1`)
 	roomRun(t, vm, `advance(1); sockets[1].accept();`)
 	roomWant(t, vm, `{url: sockets[1].url, sent: sockets[1].sent, raw: r.raw === sockets[1], state: r.state}`,
-		`{"url":"wss://app.test/ws","sent":[{"type":"join","room":"lobby"},{"type":"broadcast","room":"lobby","payload":{"kind":"chat","text":"during"}}],"raw":true,"state":"open"}`)
+		`{"url":"wss://app.test/ws","sent":[{"type":"join","room":"lobby","ack":true},{"type":"broadcast","room":"lobby","payload":{"kind":"chat","text":"during"}}],"raw":true,"state":"open"}`)
 	roomWant(t, vm, `lastStatus()`, `{"state":"open","reconnected":true}`)
 
 	// The new socket delivers; a late frame from the old one does not.
@@ -245,6 +252,7 @@ func TestBMRoomSurfacesJoinRefusalAndStops(t *testing.T) {
 var r = track(room('channel-7'));
 var errs = [];
 r.on('bm:error', function (e, from) { errs.push({ e: e, from: from }); });
+acks = false;
 sockets[0].accept();
 sockets[0].recv({ type: 'error', room: 'channel-7', body: 'not a member of this room' });
 advance(120000);
@@ -254,6 +262,38 @@ advance(120000);
 		`{"state":"closed","last":{"state":"closed","reason":"refused"},"sockets":1,"closed":[1000],"probes":0}`)
 	roomWant(t, vm, `sendErr(r, { kind: 'chat' })`, `{"code":"room_closed","message":"bm.room('channel-7') is closed (refused); call bm.room() to join again"}`)
 	roomWant(t, vm, `sockets[0].discarded`, `[]`)
+	// A refused join was never open.
+	roomWant(t, vm, `statuses()`, `[{"state":"closed","reason":"refused"}]`)
+}
+
+// `open` waits for the server's confirmation, so a page that loads its data on
+// `open` misses no message. A send before it goes out right after the join. A
+// server that confirms no joins counts as joined after three seconds, and a
+// socket that drops before the confirmation was never open.
+func TestBMRoomOpensWhenTheServerConfirmsTheJoin(t *testing.T) {
+	vm := bmRoomVM(t)
+	roomRun(t, vm, `
+var r = track(room('lobby'));
+acks = false;
+sockets[0].accept();
+var before = r.state, sent = r.send({ n: 1 });
+sockets[0].recv({ type: 'joined', room: 'other' });
+var other = r.state;
+sockets[0].recv({ type: 'joined', room: 'lobby' });
+sockets[0].recv({ type: 'joined', room: 'lobby' });
+advance(5000);
+`)
+	roomWant(t, vm, `{before: before, other: other, sent: sent, frames: sockets[0].sent.length, statuses: statuses(), timers: timers.length}`,
+		`{"before":"connecting","other":"connecting","sent":true,"frames":2,"statuses":[{"state":"open"}],"timers":0}`)
+
+	// No confirmation: open after three seconds, once, still a reconnect.
+	roomRun(t, vm, `sockets[0].drop(1006); advance(375); sockets[1].accept(); advance(2999); var waiting = r.state; advance(1);`)
+	roomWant(t, vm, `{waiting: waiting, state: r.state, last: lastStatus(), timers: timers.length}`,
+		`{"waiting":"reconnecting","state":"open","last":{"state":"open","reconnected":true},"timers":0}`)
+
+	// Dropped before the confirmation: the pending wait goes with the socket.
+	roomRun(t, vm, `events = []; sockets[1].drop(1006); advance(750); sockets[2].accept(); sockets[2].drop(1006);`)
+	roomWant(t, vm, `{states: statuses().map(function (s) { return s.state; }), timers: timers.length}`, `{"states":["reconnecting","reconnecting"],"timers":1}`)
 }
 
 // An app may send a table subscribe on the room's socket (room.raw). The
@@ -305,7 +345,7 @@ func TestBMRoomLeaveStopsReconnect(t *testing.T) {
 		vm := bmRoomVM(t)
 		roomRun(t, vm, `var r = track(room('lobby')); sockets[0].accept(); r.leave(); advance(120000);`)
 		roomWant(t, vm, `{sent: sockets[0].sent, closed: sockets[0].closeCodes, sockets: sockets.length, state: r.state, last: lastStatus()}`,
-			`{"sent":[{"type":"join","room":"lobby"},{"type":"leave","room":"lobby"}],"closed":[1000],"sockets":1,"state":"closed","last":{"state":"closed","reason":"left"}}`)
+			`{"sent":[{"type":"join","room":"lobby","ack":true},{"type":"leave","room":"lobby"}],"closed":[1000],"sockets":1,"state":"closed","last":{"state":"closed","reason":"left"}}`)
 		roomWant(t, vm, `_sessionListeners.size`, `0`)
 	})
 	t.Run("retry timer", func(t *testing.T) {
@@ -347,7 +387,7 @@ gone.leave();
 	roomRun(t, vm, `_sessionListeners.forEach(function (fn) { fn(true); });`)
 	roomWant(t, vm, `{sockets: sockets.length, state: r.state, url: sockets[2].url}`, `{"sockets":3,"state":"connecting","url":"wss://app.test/ws"}`)
 	roomRun(t, vm, `sockets[2].accept();`)
-	roomWant(t, vm, `{sent: sockets[2].sent, state: r.state, gone: gone.state}`, `{"sent":[{"type":"join","room":"lobby"}],"state":"open","gone":"closed"}`)
+	roomWant(t, vm, `{sent: sockets[2].sent, state: r.state, gone: gone.state}`, `{"sent":[{"type":"join","room":"lobby","ack":true}],"state":"open","gone":"closed"}`)
 
 	// An open room's socket still carries the old session: it is replaced.
 	roomRun(t, vm, `_sessionListeners.forEach(function (fn) { fn(false); }); advance(0);`)

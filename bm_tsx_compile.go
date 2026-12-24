@@ -89,7 +89,23 @@ type tsxServed struct {
 	gz   []byte // gzip of body; nil when compression doesn't pay
 }
 
-func newTSXServed(body []byte) *tsxServed {
+// servedBundleBytes is a compiled module as visitors get it: without the
+// source map, which holds the app's original source. The cached build keeps
+// it to decode error reports (sourcemap.go), and a dev instance sends it.
+// The map is the last line, so lines and columns stay as they are.
+func servedBundleBytes(body []byte) []byte {
+	if hostedDevInstance() {
+		return body
+	}
+	i := bytes.LastIndex(body, []byte(inlineSourceMapMarker))
+	if i < 0 || bytes.IndexByte(bytes.TrimRight(body[i:], "\n"), '\n') >= 0 {
+		return body
+	}
+	return body[:i:i]
+}
+
+func newTSXServed(compiled []byte) *tsxServed {
+	body := servedBundleBytes(compiled)
 	sum := sha256.Sum256(body)
 	s := &tsxServed{body: body, etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
 	if len(body) >= 1024 {
@@ -668,7 +684,7 @@ func serveTSXIfPresent(w http.ResponseWriter, r *http.Request, app *App, urlRel 
 func writeTSXAsset(w http.ResponseWriter, r *http.Request, s *tsxServed, immutable bool) {
 	h := w.Header()
 	if immutable {
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.Set("Cache-Control", immutableCacheControl)
 	} else {
 		setRevalidateCacheHeaders(w)
 	}

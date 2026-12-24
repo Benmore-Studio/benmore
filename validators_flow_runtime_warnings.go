@@ -4,9 +4,11 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -89,29 +91,86 @@ func appWriteTxLimit(dir string) (time.Duration, string) {
 	return d, d.String()
 }
 
-// Keep the source path so a single-file push shows the same warning as check.
-func backgroundRespondWarnings(dir string) []CheckFinding {
-	var findings []CheckFinding
-	for _, f := range LoadFlowsGHA(dir) {
-		var message string
-		switch {
-		case f.Async && flowHasRespondStep(f.Steps):
-			message = "is `mode: async` but has a respond:/redirect: step. It is a no-op because the caller already received 202 and a job_id. Signal completion by writing a row or notification the client can read."
-		case f.Trigger.Type == "cron" && scheduledResponseFallsThrough(f.Steps):
-			message = "runs on a schedule. A respond or redirect step does nothing here and does not stop later steps. Put the later work inside an `if:` block that runs only when needed."
-		default:
+// flowVerifySecretProblems names each `verify:` secret of the flow that points
+// at an environment value the app does not have: such a route refuses every
+// delivery with 401, and so does a set previous_secret that is empty. env is
+// the app's own environment.
+func flowVerifySecretProblems(f *Flow, env map[string]string) []string {
+	type secretRef struct{ field, ref, fix string }
+	const set = "Set it with `benmore env set`."
+	var refs []secretRef
+	switch {
+	case f.VerifyConfig != nil:
+		refs = []secretRef{
+			{"verify.secret", f.VerifyConfig.Secret, set},
+			{"verify.previous_secret", f.VerifyConfig.PreviousSecret, "Remove the line, or set the variable."},
+		}
+	case f.Verify != "":
+		refs = []secretRef{{"secret", f.Secret, set}}
+	}
+	var out []string
+	for _, r := range refs {
+		ref := strings.TrimSpace(normVerifyEnv(r.ref))
+		if !verifyEnvReference(ref) {
 			continue
 		}
-		file := f.Source
-		if file == "" {
-			file = "flows.yaml"
+		name := strings.TrimSuffix(strings.TrimPrefix(ref, "{{env."), "}}")
+		if env[name] == "" {
+			out = append(out, fmt.Sprintf("flow %q: %s points at %s, which is empty in this app's environment, so every delivery is refused with 401. %s", f.Name, r.field, name, r.fix))
 		}
-		findings = append(findings, CheckFinding{
-			Severity: "warning", Source: "flows", File: file,
-			Message: fmt.Sprintf("flow %q %s", f.Name, message),
-		})
+	}
+	return out
+}
+
+// flowVerifySecretWarnings is flowVerifySecretProblems for `benmore check` and
+// a push. It says nothing where the directory holds no environment file (a
+// source checkout on a developer's machine): the app's values are then not
+// known here.
+func flowVerifySecretWarnings(dir, writtenPath string) []CheckFinding {
+	files := flowFilesFor(dir, writtenPath)
+	if len(files) == 0 {
+		return nil
+	}
+	known := false
+	for _, name := range []string{".benmore/env", "env.yaml"} {
+		if data, err := readOptionalConfig(dir, name); err == nil && data != nil {
+			known = true
+		}
+	}
+	if !known {
+		return nil
+	}
+	env, err := readAppEnv(dir)
+	if err != nil {
+		return nil // reported by the environment check
+	}
+	var findings []CheckFinding
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			continue
+		}
+		flows, err := parseGHAFlowFileWarn(rel, data, nil)
+		if err != nil {
+			continue
+		}
+		for i := range flows {
+			for _, message := range flowVerifySecretProblems(&flows[i], env) {
+				findings = append(findings, CheckFinding{Severity: "warning", Source: "flows", File: filepath.ToSlash(rel), Message: message})
+			}
+		}
 	}
 	return findings
+}
+
+// logEmptyVerifySecrets writes the same problems to the app log, for the load
+// that serves the app.
+func (c *runtimeConfig) logEmptyVerifySecrets(env map[string]string) {
+	for i := range c.flows {
+		for _, message := range flowVerifySecretProblems(&c.flows[i], env) {
+			log.Printf("WARNING: %s", message)
+		}
+	}
 }
 
 // A response inside a branch also falls through to the next outer step.
@@ -127,18 +186,35 @@ func scheduledResponseFallsThrough(steps []FlowStep) bool {
 		scheduledResponseFallsThrough(last.OnError)
 }
 
+var stepStatusRefRe = regexp.MustCompile(`(?:steps\.)?([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.status\b`)
+
+// readsUpstreamStatus reports a status that reads an api step's. A step of
+// another type has a `status` of its own (a column, a returned field).
+func readsUpstreamStatus(status string, runTypes map[string]string) bool {
+	for _, m := range stepStatusRefRe.FindAllStringSubmatch(status, -1) {
+		if runType, known := runTypes[m[1]]; !known || runType == "api" {
+			return true
+		}
+	}
+	return false
+}
+
 // upstreamStatusRespondSteps names each respond step whose status passes a
 // `run: api` step's `outputs.status` through: an upstream 502 or 504 then
 // reaches the caller as Cloudflare's "error code: 502" page when Cloudflare
 // proxies the app (edgeReplacedStatus), whatever body the step writes.
 func upstreamStatusRespondSteps(file FlowFileGHA) []string {
 	var out []string
+	runTypes := map[string]string{}
 	var walk func(job, path string, steps []FlowStepGHA)
 	walk = func(job, path string, steps []FlowStepGHA) {
 		for i, s := range steps {
 			here := fmt.Sprintf("%s[%d]", path, i)
+			if s.ID != "" {
+				runTypes[s.ID] = ghaStepRunType(s)
+			}
 			if ghaStepRunType(s) == "respond" {
-				if raw, ok := s.With["status"].(string); ok && strings.Contains(raw, ".outputs.status") {
+				if raw, ok := s.With["status"].(string); ok && readsUpstreamStatus(raw, runTypes) {
 					name := ""
 					if s.ID != "" {
 						name = fmt.Sprintf(" (%q)", s.ID)

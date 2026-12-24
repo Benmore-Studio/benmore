@@ -31,7 +31,13 @@ func scrubErrorEvent(app *App, ev errorEvent) errorEvent {
 	}
 	ev.Type = sc.scrub(ev.Type)
 	ev.Message = sc.scrub(ev.Message)
-	ev.Route = sc.scrub(clientErrorLocation(ev.Route))
+	// Only a browser's route is a URL; a server route is a mux pattern or a
+	// path, which parsing as a URL would escape.
+	if ev.Source == "client" {
+		ev.Route = clientErrorLocation(ev.Route)
+	}
+	ev.Route = sc.scrub(ev.Route)
+	ev.Culprit = sc.scrub(ev.Culprit)
 	ev.Method = sc.scrub(ev.Method)
 	ev.Kind = sc.scrub(ev.Kind)
 	ev.Mechanism = sc.scrub(ev.Mechanism)

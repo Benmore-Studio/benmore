@@ -15,7 +15,8 @@ import (
 )
 
 // fakeMediaCDN is an httptest TLS server standing in for the media CDN. It
-// serves one object and records what it was asked for.
+// serves one object (a private one only to a signed URL) and records what it
+// was asked for.
 type fakeMediaCDN struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
@@ -35,7 +36,7 @@ func startFakeMediaCDN(t *testing.T, key string, body []byte) *fakeMediaCDN {
 		c.mu.Lock()
 		c.seen = append(c.seen, r.Clone(r.Context()))
 		c.mu.Unlock()
-		if strings.TrimPrefix(r.URL.Path, "/") != key || r.URL.Query().Get("Signature") == "" {
+		if strings.TrimPrefix(r.URL.Path, "/") != key || strings.HasPrefix(key, "private/") && r.URL.Query().Get("Signature") == "" {
 			http.Error(w, "AccessDenied", http.StatusForbidden)
 			return
 		}

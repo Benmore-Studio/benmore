@@ -4,8 +4,10 @@ package main
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A flow HTTP gate that compared auth against the exact string "required"
@@ -100,5 +102,31 @@ func TestFlowWriteGateRefusesUnhonoredValues(t *testing.T) {
 		if msg := ValidateOnWrite("flows/x.yaml", flowGateFile("    auth: "+auth, "")); msg != "" {
 			t.Errorf("auth: %s refused: %s", auth, msg)
 		}
+	}
+}
+
+// A client that waits as long as Retry-After says is let in: the wait is the
+// time until the limit frees a call, not the length of its window.
+func TestFlowRateLimitSaysWhenToComeBack(t *testing.T) {
+	app := flowRealtimeApp(t)
+	flow := &Flow{
+		Name:      "ping",
+		Auth:      "none",
+		RateLimit: parseRateLimit("1/3s per ip"),
+		Trigger:   FlowTrigger{Type: "http", Method: http.MethodPost, Path: "/api/ping"},
+		Steps:     []FlowStep{respondOK()},
+	}
+	if rec := runFlowAs(t, app, flow, ""); rec.Code != http.StatusOK {
+		t.Fatalf("first call: %d %s", rec.Code, rec.Body)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	rec := runFlowAs(t, app, flow, "")
+	wait, _ := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if rec.Code != http.StatusTooManyRequests || wait < 1 || wait > 2 {
+		t.Fatalf("second call: %d, Retry-After %q; want 429 and the 1 or 2 seconds that are left", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	time.Sleep(time.Duration(wait) * time.Second)
+	if rec := runFlowAs(t, app, flow, ""); rec.Code != http.StatusOK {
+		t.Errorf("after waiting as told: %d %s", rec.Code, rec.Body)
 	}
 }

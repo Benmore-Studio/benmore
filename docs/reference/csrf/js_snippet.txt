@@ -1,12 +1,23 @@
-const csrf = document.querySelector('meta[name="csrf-token"]').content;
+let csrf = document.querySelector('meta[name="csrf-token"]').content;
 
-// Header-based (cleanest for fetch + JSON)
-await fetch('/api/notes', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-  credentials: 'same-origin',
-  body: JSON.stringify({ title: 'Hello' }),
-});
+// Header-based (cleanest for fetch + JSON). A sign-in in another tab or a day-old
+// page makes the token stale: on that 403, fetch a new one and send once more.
+// Nothing ran before the refusal. bm.api and bm.fetch do all of this already.
+async function send(path, body) {
+  const post = () => fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  });
+  let res = await post();
+  if (res.status === 403 && (await res.clone().json().catch(() => ({}))).code === 'csrf_invalid') {
+    csrf = (await (await fetch('/api/_csrf', { credentials: 'same-origin' })).json()).token;
+    res = await post();
+  }
+  return res;
+}
+await send('/api/notes', { title: 'Hello' });
 
 // Native HTML form - the runtime auto-injects the hidden _csrf input.
 // You only need this if you want a known token:

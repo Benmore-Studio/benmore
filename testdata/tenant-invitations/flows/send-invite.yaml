@@ -1,0 +1,25 @@
+# Queued by invite-member.yaml. The token exists only here and in the email.
+on:
+  request:
+    method: POST
+    path: /api/org/invites/send
+    role: admin                     # the queue runs it; only a global admin may call it directly
+jobs:
+  send:
+    steps:
+      - id: link
+        run: compute
+        with: { module: invite-token, function: mint }
+      - id: invite
+        run: sql
+        expect_rows: "=1"
+        with:
+          query: |
+            UPDATE invites SET token_hash = :hash, expires_at = datetime('now', '+7 days')
+            WHERE id = :invite_id AND accepted_at IS NULL RETURNING email
+          params: { hash: "${{ steps.link.outputs.hash }}" }
+      - run: email
+        with:
+          to: "${{ steps.invite.outputs.email }}"
+          subject: "You are invited"
+          text: "Accept your invitation: ${{ env.APP_URL }}/invite?token=${{ steps.link.outputs.token }}"

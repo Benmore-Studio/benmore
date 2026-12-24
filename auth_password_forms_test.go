@@ -32,7 +32,7 @@ func TestResetPasswordRetryKeepsTheLinkToken(t *testing.T) {
 	appOAuthEnsureTables(app)
 	mustExec(t, app.DB, `INSERT INTO _benmore_users (id, username, email, password_hash) VALUES (7, 'ada', 'ada@example.com', 'old-hash')`)
 	token := "reset-token-for-retry"
-	if !storeResetLink(app.DB, "ada@example.com", token) {
+	if !storeResetLink(app.DB, "ada@example.com", token, time.Hour) {
 		t.Fatal("reset link not stored")
 	}
 	post := func(tok, password, confirm string) *httptest.ResponseRecorder {

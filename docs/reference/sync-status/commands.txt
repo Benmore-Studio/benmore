@@ -1,8 +1,16 @@
-benmore sync-status [dir] [--app NAME] [--env dev|prod] [--json]
-benmore sync-status --all [--env dev|prod]
+benmore sync-status [dir] [--app NAME] [--env dev|prod] [--diff | --json [--all-files]]
+benmore sync-status --all [--env dev|prod] [--json [--all-files]]
 benmore hooks [status|check]
 benmore pull <app> [dir] [--env dev|prod] [--force]
-benmore push <path> [--app NAME] [--env dev|prod] [--force]
-benmore delete-file <path> [--app NAME] [--env dev|prod] [--force]
-benmore deploy [dir] [--name NAME] [--env dev|prod] [--force]
+benmore push <path> [<path> ...] [--app NAME] [--env dev|prod] [--force] [--partial] [--wait[=DURATION]] [--message TEXT] [--json]
+benmore delete-file <path> [--app NAME] [--env dev|prod] [--force] [--message TEXT]
+benmore deploy [dir] [--name NAME] [--env dev|prod] [--force] [--partial] [--wait[=DURATION]] [--message TEXT]
 benmore sync [--force]
+
+`sync-status` prints conflicts first, then files changed on the server, changed here, deleted, and held by one side only. It names 30 files and then the number of the rest; `--json` lists every file that needs attention.
+
+`sync-status --diff` also prints a diff, from the deployed copy (`deployed/<path>`) to yours (`here/<path>`), of each file both sides hold with different content. It needs git, reads the deployed copies without a pull and changes nothing here. A file larger than 4 MiB or that is not UTF-8 text is named and not compared. The exit code is that of `sync-status`. `--diff` does not go with `--all` or `--json`.
+
+`sync-status --all --json` prints an array with one `{dir, app, report}` per pulled app, where `report` is what `sync-status --json` prints for that app; an app that could not be compared has `error` in place of `report`. The exit code is the highest that applies to any app (0, 1, 2 or 3). With no pulled app the array is empty.
+
+To read one deployed file without a pull: `benmore tool read_file app=<app> path=<file> env=<env>`. It prints the file and writes nothing here, so the baseline in .benmore/remote.json stays as it is and a push is judged as before.

@@ -55,11 +55,15 @@ func bmQueryVM(t *testing.T) *goja.Runtime {
 	js := string(src)
 	// From the first query helper through the end of the query object.
 	start := strings.Index(js, "function stableStringify(value) {")
-	end := strings.Index(js, "\nconst bm = {")
-	if start < 0 || end < start || !strings.Contains(js[start:end], "export const query = {") {
+	object := strings.Index(js, "export const query = {")
+	if start < 0 || object < start {
 		t.Fatal("embedded/bm.js: the bm.query block was not found")
 	}
-	block := strings.Replace(js[start:end], "export const query", "const query", 1)
+	body, _, ok := strings.Cut(js[object:], "\n};\n")
+	if !ok {
+		t.Fatal("embedded/bm.js: the bm.query object has no end")
+	}
+	block := js[start:object] + strings.TrimPrefix(body, "export ") + "\n};\n"
 	vm := goja.New()
 	if _, err := vm.RunString(bmQueryHarness + block); err != nil {
 		t.Fatalf("bm.js query block does not load: %v", err)

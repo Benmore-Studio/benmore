@@ -305,6 +305,7 @@ var noEffectStored = map[string]func(*DesignConfig){
 var noEffectRefs = map[string]map[string]string{
 	"description": {
 		"idx description SEO *":                            "seo.description, the key that works",
+		"idx description d *":                              "the description of a documented route, being built",
 		"idx description args *":                           "an MCP tool's `description` argument",
 		"idx description attrs *":                          "a <page> tag's description attribute",
 		"idx description custom *":                         "the body of a custom-field request",
@@ -694,8 +695,10 @@ var everyAppYAMLKey = map[string]string{
 	"groups":           "groups:\n  table: members\n  key: org_id\n  user_field: user_id\n",
 	"pwa":              "pwa:\n  name: \"P\"\n",
 	"recording":        "recording:\n  mask_inputs: true\n",
+	"request_log":      "request_log:\n  client_ip: false\n",
 	"backup":           "backup:\n  interval: \"12h\"\n  keep: 3\n",
 	"versioned":        "versioned: [notes]\n",
+	"audit":            "audit:\n  mask:\n    notes: [title]\n",
 	"aggregates":       "aggregates:\n  note_count:\n    sql: \"SELECT COUNT(*) FROM notes\"\n    refresh: \"5m\"\n",
 	"database":         "database:\n  mode: per_user\n",
 	"head":             "head: \"<meta name=zz>\"\n",
@@ -706,6 +709,7 @@ var everyAppYAMLKey = map[string]string{
 	"auto_memberships": "auto_memberships:\n  notes:\n    table: members\n",
 	"csp":              "csp:\n  img_src: \"https://img.example.com\"\n",
 	"table_scopes":     "table_scopes: access\n",
+	"static_fallback":  "static_fallback: \"404\"\n",
 	"compliance":       "compliance: hipaa\n",
 	"push":             "push: true\n",
 	"push_contact":     "push_contact: \"mailto:ops@example.com\"\n",

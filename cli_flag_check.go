@@ -35,16 +35,25 @@ import (
 type cliFlagSpec struct {
 	valueFlags map[string]bool // take one argument: "--body X" or "--body=X"
 	boolFlags  map[string]bool // take none
+	// optionalValue are the boolFlags that also take one, as "--wait=90s" only:
+	// "--wait x" is the bare flag and a positional.
+	optionalValue map[string]bool
 	// usageExit is the exit status for a rejected flag; 0 means 2 (usage).
 	usageExit int
+	// alwaysJSON: the command prints JSON whatever it is given, so --json is
+	// accepted and dropped before the command runs.
+	alwaysJSON bool
 }
 
 // cliFlags builds a spec. A trailing "=" marks a flag that takes a value:
-// cliFlags("--body=", "--keep-session").
+// cliFlags("--body=", "--keep-session"). A trailing "[=]" marks one that can
+// take a value or stand alone.
 func cliFlags(names ...string) cliFlagSpec {
-	spec := cliFlagSpec{valueFlags: map[string]bool{}, boolFlags: map[string]bool{}}
+	spec := cliFlagSpec{valueFlags: map[string]bool{}, boolFlags: map[string]bool{}, optionalValue: map[string]bool{}}
 	for _, name := range names {
-		if flag, ok := strings.CutSuffix(name, "="); ok {
+		if flag, ok := strings.CutSuffix(name, "[=]"); ok {
+			spec.boolFlags[flag], spec.optionalValue[flag] = true, true
+		} else if flag, ok := strings.CutSuffix(name, "="); ok {
 			spec.valueFlags[flag] = true
 		} else {
 			spec.boolFlags[name] = true
@@ -68,7 +77,7 @@ func (s cliFlagSpec) exitCode() int {
 }
 
 func (s cliFlagSpec) accepts(flag string) bool {
-	return s.valueFlags[flag] || s.boolFlags[flag]
+	return s.valueFlags[flag] || s.boolFlags[flag] || s.alwaysJSON && flag == "--json"
 }
 
 // names lists the accepted flags, value flags marked with " <value>".
@@ -79,6 +88,9 @@ func (s cliFlagSpec) names() []string {
 	}
 	for f := range s.boolFlags {
 		out = append(out, f)
+	}
+	if s.alwaysJSON {
+		out = append(out, "--json")
 	}
 	sort.Strings(out)
 	return out
@@ -121,8 +133,8 @@ func init() {
 		"version": cliFlags("--json"),
 		"docs":    cliFlags("--full", "--reference", "--search="),
 		"new":     cliFlags("--list", "--starter="),
-		"serve":   cliFlags("--port=", "--mcp-local", "--mcp-writes"),
-		"test":    cliFlags("--app", "--framework", "--json"),
+		"serve":   cliFlags("--port=", "--mcp-local", "--mcp-writes", "--no-cron", "--trace"),
+		"test":    cliFlags("--app", "--framework", "--json", "--trace"),
 	})
 	if editionName == "framework" {
 		cliCommandFlagSpecs["check"] = cliFlags("--local", "--json")
@@ -192,10 +204,14 @@ func (s cliFlagSpec) check(args []string) ([]string, error) {
 				i++
 			}
 		case s.boolFlags[name]:
-			if hasValue {
+			if hasValue && !s.optionalValue[name] {
 				return nil, fmt.Errorf("%s does not take a value", name)
 			}
+			if hasValue && value == "" {
+				return nil, fmt.Errorf("%s= needs a value", name)
+			}
 			out = append(out, a)
+		case s.alwaysJSON && a == "--json":
 		default:
 			msg := "unknown flag " + name
 			if hint := s.suggest(name); hint != "" {

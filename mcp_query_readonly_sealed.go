@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -59,6 +60,9 @@ type readOnlySealedReads struct {
 	sealed  map[string]bool
 	selects int
 	read    bool
+	// hidden lists the framework credential columns the statement read as
+	// NULL, once each, as table.column.
+	hidden []string
 	// unrecorded: the statement, or a view it reads, holds a FULL join by
 	// column name.
 	unrecorded bool
@@ -73,7 +77,13 @@ func (r *readOnlySealedReads) authorize(action int, arg1, arg2, database string)
 			r.read = true
 		}
 	}
-	return authorizeReadOnlyQuery(action, arg1, arg2, database)
+	answer := authorizeReadOnlyQuery(action, arg1, arg2, database)
+	if answer == sqlite3.SQLITE_IGNORE {
+		if name := arg1 + "." + arg2; !slices.Contains(r.hidden, name) {
+			r.hidden = append(r.hidden, name)
+		}
+	}
+	return answer
 }
 
 // readOnlyDeclaredColumns reports, per result column, whether SQLite gives it
@@ -181,8 +191,9 @@ func readOnlyMayCombine(ctx context.Context, conn *sql.Conn, query string) bool 
 // through a subquery or CTE has exactly one expression behind it.
 //
 // Not proven, so masked: COUNT(col), `col IS NULL`, length(col), and a column
-// created without a type. NULL stays NULL, as under the field mask.
-func readOnlyMaskDerived(rows []map[string]any, cols []string, declared []bool, oneOrigin bool) {
+// created without a type. NULL stays NULL, as under the field mask. It returns
+// the names of the masked columns.
+func readOnlyMaskDerived(rows []map[string]any, cols []string, declared []bool, oneOrigin bool) []string {
 	var masked []string
 	for i, name := range cols {
 		// Checked per column, not per name: two result columns may share a
@@ -198,4 +209,5 @@ func readOnlyMaskDerived(rows []map[string]any, cols []string, declared []bool, 
 			}
 		}
 	}
+	return masked
 }

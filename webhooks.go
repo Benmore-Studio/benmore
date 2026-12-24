@@ -112,7 +112,7 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer auth)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 
@@ -270,7 +270,7 @@ func registerWebhookRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer auth)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 

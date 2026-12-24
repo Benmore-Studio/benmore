@@ -52,6 +52,12 @@ func ExtractTableRefs(sql string) []string {
 					break
 				}
 				name := unquoteIdent(tokens[j])
+				// A column list may stand between the name and AS:
+				// `WITH pieces(i, piece) AS (...)`. It holds names only.
+				if j+1 < len(tokens) && tokens[j+1] == "(" {
+					for j++; j < len(tokens)-1 && tokens[j] != ")"; j++ {
+					}
+				}
 				// The next token should be "AS"; if it is, the one
 				// after that is a "(" which opens the CTE body.
 				if j+1 >= len(tokens) || strings.ToUpper(tokens[j+1]) != "AS" {

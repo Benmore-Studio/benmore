@@ -1,0 +1,29 @@
+# flows/order-pay.yaml - the buyer pays the organisation's account; the app keeps 5%
+on:
+  request: { method: POST, path: /api/orders/:id/pay, auth: required }
+jobs:
+  pay:
+    steps:
+      - id: order
+        run: sql
+        expect_rows: "=1"
+        with: { query: "SELECT o.id, o.amount, o.currency, MAX(1, o.amount * 5 / 100) AS fee, g.stripe_account_id FROM orders o JOIN organizations g ON g.id = o.org_id WHERE o.id = :id AND o.user_id = :user_id AND o.status = 'pending' AND o.amount > 1 AND g.stripe_ready = 1" }
+      - id: session
+        run: api
+        with:
+          url: https://api.stripe.com/v1/checkout/sessions
+          method: POST
+          headers:
+            Authorization: "Bearer ${{ env.STRIPE_SECRET_KEY }}"
+            Stripe-Account: "${{ steps.order.outputs.first.stripe_account_id }}"   # the charge is made on this account
+          form:
+            mode: payment
+            "line_items[0][price_data][currency]": "${{ steps.order.outputs.first.currency }}"
+            "line_items[0][price_data][product_data][name]": "Order ${{ steps.order.outputs.first.id }}"
+            "line_items[0][price_data][unit_amount]": "${{ steps.order.outputs.first.amount }}"
+            "line_items[0][quantity]": "1"
+            "payment_intent_data[application_fee_amount]": "${{ steps.order.outputs.first.fee }}"
+            "metadata[order_id]": "${{ steps.order.outputs.first.id }}"
+            success_url: "${{ env.BENMORE_INSTANCE_ORIGIN }}/orders?paid=${{ steps.order.outputs.first.id }}"
+      - run: respond
+        with: { status: 200, json: { url: "${{ steps.session.outputs.json.url }}" } }

@@ -604,8 +604,24 @@ func (t *bundleTree) build(entries []string) ([]bundleProblem, bool) {
 	if err != nil {
 		return nil, false
 	}
+	problems := t.problems(result.Errors)
+	bundleCheckMemo.Lock()
+	if len(bundleCheckMemo.m) >= bundleCheckMemoMax {
+		for k, e := range bundleCheckMemo.m {
+			if now.Sub(e.at) >= bundleCheckMemoTTL || len(bundleCheckMemo.m) >= bundleCheckMemoMax {
+				delete(bundleCheckMemo.m, k)
+			}
+		}
+	}
+	bundleCheckMemo.m[key] = bundleCheckMemoEntry{problems: problems, at: now}
+	bundleCheckMemo.Unlock()
+	return problems, true
+}
+
+// problems are a build's errors, located by app-relative file.
+func (t *bundleTree) problems(errors []esbuild.Message) []bundleProblem {
 	var problems []bundleProblem
-	for _, m := range redactOutsideBuildMessages(result.Errors, t.staticRoot, t.staticRoot) {
+	for _, m := range redactOutsideBuildMessages(errors, t.staticRoot, t.staticRoot) {
 		p := bundleProblem{text: m.Text,
 			containment: m.PluginName == staticContainmentPluginName || strings.Contains(m.Text, errOutsideStatic.Error())}
 		if m.Location != nil && m.Location.File != "" {
@@ -620,17 +636,7 @@ func (t *bundleTree) build(entries []string) ([]bundleProblem, bool) {
 		}
 		problems = append(problems, p)
 	}
-	bundleCheckMemo.Lock()
-	if len(bundleCheckMemo.m) >= bundleCheckMemoMax {
-		for k, e := range bundleCheckMemo.m {
-			if now.Sub(e.at) >= bundleCheckMemoTTL || len(bundleCheckMemo.m) >= bundleCheckMemoMax {
-				delete(bundleCheckMemo.m, k)
-			}
-		}
-	}
-	bundleCheckMemo.m[key] = bundleCheckMemoEntry{problems: problems, at: now}
-	bundleCheckMemo.Unlock()
-	return problems, true
+	return problems
 }
 
 // bundleSourceChange reports whether a change to rel (app-relative) can change
@@ -692,6 +698,64 @@ func bundleWriteRefusal(appDir, rel, content string, deferred bool) string {
 	writeBundleHints(&b, own)
 	b.WriteString("Fix the file and write it again.")
 	return b.String()
+}
+
+// bundleState is how the bundles that hold a script stand once it is written.
+type bundleState int
+
+const (
+	bundleStateUnchecked bundleState = iota // the tree or the build could not be judged
+	bundleStateCompile
+	bundleStateFail
+)
+
+// bundleStateOf builds the bundles that hold the script at rel, as static/ is
+// on disk (the memo answers for the build the write gate just ran), and
+// reports whether another entry imports it.
+func bundleStateOf(appDir, rel string) (state bundleState, imported bool) {
+	t, ok := loadBundleTree(appDir)
+	if !ok || !t.readContents() {
+		return bundleStateUnchecked, false
+	}
+	entries := t.affectedEntries(rel)
+	imported = slices.ContainsFunc(entries, func(entry string) bool { return entry != t.abs(rel) })
+	problems, ok := t.build(entries)
+	switch {
+	case !ok:
+		return bundleStateUnchecked, imported
+	case len(problems) > 0:
+		return bundleStateFail, imported
+	}
+	return bundleStateCompile, imported
+}
+
+// exportedFunctionRe finds a module that exports a function, by declaration
+// or as an arrow function: what a `run: compute` step calls.
+var exportedFunctionRe = regexp.MustCompile(`(?m)^\s*export\s+(?:default\s+)?(?:(?:async\s+)?function\b|const\s+\w+[^=\n]*=\s*(?:async\s*)?(?:\(|\w+\s*=>))`)
+
+// maybeComputeModule reports a script that exports a function and that no
+// page of the app root names by its compiled URL: possibly a compute module
+// pushed before the flow that runs it.
+func maybeComputeModule(appDir, rel, url string) bool {
+	root, err := os.OpenRoot(appDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	source, err := readBundleSource(root, rel, bundleCheckStubBytes)
+	if err != nil || !exportedFunctionRe.Match(source) {
+		return false
+	}
+	pages, err := fs.Glob(root.FS(), "*.html")
+	if err != nil {
+		return false
+	}
+	for _, page := range pages {
+		if html, err := readBundleSource(root, page, bundleCheckStubBytes); err != nil || strings.Contains(string(html), url) {
+			return false
+		}
+	}
+	return true
 }
 
 var bundleUnresolvedRe = regexp.MustCompile(`^Could not resolve "([^"]*)"`)

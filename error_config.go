@@ -32,6 +32,8 @@ func validateAppEnvValue(key, value string) error {
 		if err != nil || u.Scheme != "https" || u.User != nil || outboundURLCheck(value) != nil {
 			return fmt.Errorf("ERROR_SLACK_WEBHOOK requires a public, resolvable HTTPS URL")
 		}
+	case errorEmailEnv:
+		return validateErrorEmail(value)
 	case "SENTRY_MIN_LEVEL":
 		if value != "" && value != "error" && value != "warning" {
 			return fmt.Errorf("SENTRY_MIN_LEVEL must be error or warning")
@@ -53,7 +55,7 @@ func appEnvSourceFindings(dir string) []CheckFinding {
 		return []CheckFinding{{Severity: "error", Source: "environment", File: "env.yaml", Message: err.Error(), Docs: gateRuleDocs[gateEnvYAML].At}}
 	}
 	var findings []CheckFinding
-	for _, key := range []string{"SENTRY_DSN", "ERROR_SLACK_WEBHOOK", "SENTRY_MIN_LEVEL"} {
+	for _, key := range []string{"SENTRY_DSN", "ERROR_SLACK_WEBHOOK", errorEmailEnv, "SENTRY_MIN_LEVEL"} {
 		if err := validateAppEnvValue(key, vars[key]); err != nil {
 			findings = append(findings, CheckFinding{Severity: "warning", Source: "environment", File: "env.yaml", Message: err.Error()})
 		}

@@ -304,6 +304,12 @@ var strictOutboundTransport = &http.Transport{
 	IdleConnTimeout:       60 * time.Second,
 	MaxIdleConns:          256,
 	MaxIdleConnsPerHost:   8,
+	// A custom DialContext turns HTTP/2 off unless it is asked for. The dial
+	// check still sees every connection, and a connection is only ever reused
+	// for the host it was opened to. The ping finds a connection whose peer
+	// went away, which would otherwise hold every later call to that host.
+	ForceAttemptHTTP2: true,
+	HTTP2:             &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
 }
 
 // strictOutboundDialControl refuses a connection whose resolved address is

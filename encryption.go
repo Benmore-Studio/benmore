@@ -819,9 +819,9 @@ func benmoreSQLiteDriver(enforceStorageLimit bool) *sqlite3.SQLiteDriver {
 			// Secrets sealed at rest (mfa_secret_store.go) are opened here
 			// with this connection's key; one that can't be opened fails
 			// closed, like a malformed secret.
-			if err := conn.RegisterFunc("benmore_totp_valid", func(secret, code string) bool {
+			if err := conn.RegisterFunc("benmore_totp_valid", func(secret string, codeArg any) bool {
 				secret = strings.TrimSpace(secret)
-				code = strings.TrimSpace(code)
+				code := totpCodeArgument(codeArg)
 				if secret == "" || code == "" || strings.HasPrefix(secret, totpPendingPrefix) {
 					return false
 				}
@@ -836,7 +836,10 @@ func benmoreSQLiteDriver(enforceStorageLimit bool) *sqlite3.SQLiteDriver {
 			}, false); err != nil {
 				return err
 			}
-			if err := registerBenmoreToday(conn, time.Now); err != nil {
+			if err := registerTimeZoneFunctions(conn, time.Now); err != nil {
+				return err
+			}
+			if err := registerMathFunctions(conn); err != nil {
 				return err
 			}
 			if err := registerVersionHistoryClock(conn, time.Now); err != nil {
@@ -2302,7 +2305,7 @@ func RegisterEncryptionRotationRoute(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		var body struct {

@@ -473,7 +473,7 @@ func appMCPFileRecordAuthorizedWithUploadTenantFrom(q appMCPFileSnapshotQueryer,
 		if column != "" && columnNames[i] != column {
 			continue
 		}
-		if text, ok := value.(string); ok && text != "" {
+		for _, text := range storedFileReferences(value) {
 			if uploadRelPath(text) == want {
 				referenced = true
 				break

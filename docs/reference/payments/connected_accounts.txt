@@ -1,0 +1,18 @@
+Take payments for the businesses that use your app (its tenants): each one has its own Stripe account connected to yours, the buyer pays that account directly, and your app keeps a fee. Your own Stripe account must have Connect turned on, and STRIPE_SECRET_KEY is your key (`payments.summary`). Tables used here: `organizations` (`stripe_account_id` text default '', `stripe_ready` int default 0), `org_members` (`org_id`, `user_id`, `member_role`) and `orders` (`org_id`, `user_id`, `amount` in cents, `currency`, `status`). Turn generic writes of the two `stripe_*` columns and of `orders.amount` and `orders.status` off.
+
+The account id always comes from the tenant's row, never from the request: whoever could name an account could charge for it or read its state.
+
+Four flows, each a key of this topic and a whole file:
+- connect_start: an organisation admin creates the account and is sent to Stripe's onboarding form.
+- connect_status: asks Stripe whether the account can take payments and stores the answer.
+- order_pay: the buyer pays the organisation's account with Stripe Checkout, less your fee.
+- connect_webhook: receives the events of the connected accounts and marks the order paid.
+
+Notes
+- Register the webhook in Stripe with **Events from: Connected accounts**. An endpoint for your own account does not receive these events, and this endpoint has its own signing secret: `benmore env <app> set STRIPE_CONNECT_WEBHOOK_SECRET=whsec_...`. Each event names its account in the top-level `account`.
+- A production endpoint for connected accounts receives test events as well as live ones; check `livemode` before you act when you use both.
+- An onboarding link works once and for a few minutes. Send the browser to it at once, and create a new one on the refresh page. Coming back to the return page does not mean the form is finished: read the account's state.
+- `controller[losses][payments]: stripe` makes Stripe carry negative balances and needs your platform to meet Stripe's Managed Risk requirements. With `application` your platform carries them, and `controller[fees][payer]` must then be `application` too. These choices and the country are made when the account is created.
+- The fee is a whole number in the smallest unit of the currency, more than 0 and less than the amount. A refund does not return your fee unless you ask Stripe to refund it as well.
+- Stripe recommends its newer Accounts v2 API for new platforms; the calls above are the v1 ones.
+- Try the whole path with test keys on dev before you go live.

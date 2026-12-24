@@ -113,8 +113,7 @@ func cronMonitorSlug(sub, id string) string {
 
 func cronMonitorSchedule(schedule string) map[string]any {
 	schedule = strings.TrimSpace(schedule)
-	aliases := map[string]string{"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"}
-	if expr, ok := aliases[schedule]; ok {
+	if expr, ok := cronNamed[schedule]; ok {
 		schedule = expr
 	}
 	if strings.HasPrefix(schedule, "every ") {
@@ -139,10 +138,14 @@ func cronMonitorSchedule(schedule string) map[string]any {
 	return map[string]any{"type": "crontab", "value": schedule}
 }
 
-// cronShouldFire uses time.Local. Resolve that same IANA zone, rather than
-// labelling a local-time schedule UTC. A copied, unnamed zone cannot safely be
-// guessed from today's numeric offset (DST may change it).
-func cronMonitorTimezone() string {
+// cronMonitorTimezone names the zone job's schedule is read in: its own, else
+// time.Local. That is resolved to its IANA zone, rather than labelling a
+// local-time schedule UTC. A copied, unnamed zone cannot safely be guessed
+// from today's numeric offset (DST may change it).
+func cronMonitorTimezone(job CronJob) string {
+	if job.Zone != nil {
+		return job.Zone.String()
+	}
 	if name := time.Local.String(); name != "Local" {
 		if _, err := time.LoadLocation(name); err == nil {
 			return name
@@ -239,7 +242,7 @@ func (r *errorReporter) sendCheckIn(ctx context.Context, item *cronCheckIn) {
 		r.counters.rejected.Add(1)
 		return
 	}
-	zone := cronMonitorTimezone()
+	zone := cronMonitorTimezone(item.Job)
 	if zone == "" && schedule["type"] == "crontab" {
 		log.Printf("cron monitor: cannot identify the scheduler's IANA timezone; configure the host TZ before enabling monitoring")
 		r.counters.rejected.Add(1)
@@ -275,7 +278,9 @@ func (r *errorReporter) sendCheckIn(ctx context.Context, item *cronCheckIn) {
 	}
 }
 
-func cronMonitorFindings(dir string) []CheckFinding {
+// cronFindings are the check's warnings about cron.yaml: an interval shorter
+// than the scheduler's step, and monitoring that cannot report.
+func cronFindings(dir string) []CheckFinding {
 	b, err := readOptionalConfig(dir, "cron.yaml")
 	if err != nil || len(b) == 0 {
 		return nil
@@ -290,6 +295,9 @@ func cronMonitorFindings(dir string) []CheckFinding {
 	}
 	var out []CheckFinding
 	for _, job := range cfg.Jobs {
+		if msg := cronIntervalWarning(job.Schedule); msg != "" {
+			out = append(out, CheckFinding{Severity: "warning", Source: "cron", File: "cron.yaml", Message: fmt.Sprintf("cron %s: %s", job.ID, msg)})
+		}
 		if job.Monitor == nil {
 			continue
 		}
@@ -299,7 +307,7 @@ func cronMonitorFindings(dir string) []CheckFinding {
 		if vars["SENTRY_DSN"] == "" && GetEnv(dir, "SENTRY_DSN") == "" {
 			out = append(out, CheckFinding{Severity: "warning", Source: "environment", File: "cron.yaml", Message: fmt.Sprintf("cron %s: monitor: true has no effect without SENTRY_DSN", job.ID)})
 		}
-		if cronMonitorSchedule(job.Schedule)["type"] == "crontab" && cronMonitorTimezone() == "" {
+		if cronMonitorSchedule(job.Schedule)["type"] == "crontab" && cronMonitorTimezone(job) == "" {
 			out = append(out, CheckFinding{Severity: "warning", Source: "environment", File: "cron.yaml", Message: "cron monitor requires an identifiable IANA host timezone (TZ)"})
 		}
 	}

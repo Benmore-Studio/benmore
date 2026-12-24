@@ -241,16 +241,17 @@ func (ctx *FlowContext) taintStepOutputs(step *FlowStep) {
 	}
 }
 
-// markErrorValueTaint carries a failed step's request taint to
-// `${{ error }}`, the failure text its on_error handler reads. The text can
+// markErrorValueTaint carries a failed step's request taint to key, the data
+// key that holds its failure text: `error`, which its on_error handler reads,
+// or `<id>.error` of a step with continue_on_error. The text can
 // quote any value the step read (an api URL, a compute argument), so it is
 // request input when the step - or, for an if/for_each/parallel block, one
 // of its nested steps - read request input; otherwise a handler could pass
 // request text through `error` and a `run: set` into sql_dynamic. Secret
-// values are handled by redaction instead (flowFailureText): marking `error`
+// values are handled by redaction instead (flowFailureText): marking the key
 // secret-derived would make the redactor treat the error's own text as a
 // secret and blank step_error for every flow with a logging handler.
-func (ctx *FlowContext) markErrorValueTaint(step *FlowStep) {
+func (ctx *FlowContext) markErrorValueTaint(key string, step *FlowStep) {
 	if ctx == nil || step == nil {
 		return
 	}
@@ -268,13 +269,13 @@ func (ctx *FlowContext) markErrorValueTaint(step *FlowStep) {
 	walk(step)
 	for _, tmpl := range templates {
 		if ctx.sqlTextRef(tmpl) != "" {
-			ctx.markSQLText("error")
+			ctx.markSQLText(key)
 			break
 		}
 	}
 	for _, tmpl := range templates {
 		if ctx.taintedRef(tmpl) != "" {
-			ctx.markTainted("error")
+			ctx.markTainted(key)
 			return
 		}
 	}

@@ -10,4 +10,20 @@ Choose the client before starting.
 2. Open `/oauth/authorize` on the issuer with exactly seven URL-encoded parameters: `response_type=code`, `client_id`, `redirect_uri`, `state`, `scope`, `code_challenge_method=S256` and `code_challenge`. Fixed clients require 22–128 base64url state characters. Always specify least-privilege scopes. An omitted or invalid scope on a dynamically registered client can grant full access.
 3. Verify the exact callback and state against a single pending attempt. Reject errors and missing codes. In a cookie-free native HTTP client send a form-encoded POST to `/oauth/token` on the original issuer with exactly `grant_type=authorization_code`, `client_id`, `redirect_uri`, `code` and `code_verifier`. Use the code once within 10 minutes. Fixed clients reject Cookie, Origin and Sec-Fetch-Site headers. Verify the returned scope, store access_token in OS credential storage and send it as `Authorization: Bearer <access_token>`. Reauthorize after expiry or revocation. Removing the client blocks new exchanges. Revoke existing tokens separately.
 
+One sign-in, start to finish, for the fixed client `native_ios` above (line breaks added):
+
+GET https://app.example.com/oauth/authorize?response_type=code&client_id=native_ios
+    &redirect_uri=https%3A%2F%2Flinks.example.com%2Flogin&state=<state>
+    &scope=notes%3Aread%20tasks%3Awrite&code_challenge_method=S256&code_challenge=<challenge>
+the system browser comes back to https://links.example.com/login?code=<code>&state=<state>
+
+curl -X POST https://app.example.com/oauth/token -d grant_type=authorization_code -d client_id=native_ios \
+     --data-urlencode redirect_uri=https://links.example.com/login -d code=<code> -d code_verifier=<verifier>
+{"access_token":"bma_...","token_type":"Bearer","expires_in":2592000,"scope":"notes:read tasks:write"}
+
+curl https://app.example.com/api/notes -H 'Authorization: Bearer bma_...'
+401: the token expired or was revoked. There is no refresh token: open /oauth/authorize again.
+
+Sign-up and "forgot password" on native screens: GET /api/_csrf with a cookie jar, then POST /signup or /forgot-password with those cookies, `X-CSRF-Token: <token>`, `Content-Type: application/json` and `Accept: application/json`. Handle the answer as a page does (api(at:"auth.redirects")), drop the cookies, and run the flow above for the credential the app keeps. These routes check the token for every caller.
+
 If your integrations allow it, `auth.api_tokens: false` disables personal token creation, the password exchange and their marked credentials while leaving OAuth access tokens available. Check existing clients first. See api(at:"auth.self_service_controls"). This setting cannot disable custom exchanges. Remove any app route that trades a browser cookie for a readable token. The sign-in flow never needs to return a token to the page. An inline flow can inspect inbound headers with `run: parse` and `with: { source: headers }`, documented at api(at:"parse"). Missing Origin or fetch metadata cannot prove a caller is a native app.

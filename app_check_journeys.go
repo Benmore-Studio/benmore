@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 // checkWorkspaceSource runs on the disposable workspace used by check --local,
@@ -27,6 +28,13 @@ func checkWorkspaceSource(dir string) CheckReport {
 		return r
 	}
 	defer root.Close()
+	if line := outdatedAgentGuideLine(root); line != "" {
+		f := CheckFinding{File: "CLAUDE.md", Source: "agent_guide", Severity: "warning",
+			Message: fmt.Sprintf("holds generated instructions that name commands and tools this version does not have (%q). Replace the generated text with a line `@AGENTS.md` and keep app instructions in AGENTS.md", line)}
+		f.Docs = checkFindingDocs(f)
+		r.Findings = append(r.Findings, f)
+		r.Warnings++
+	}
 	var c VerifyContract
 	data, err := readRegularInRoot(root, "verify.yaml", checkSourceMaxFileBytes)
 	if err == nil {
@@ -67,4 +75,31 @@ func checkWorkspaceSource(dir string) CheckReport {
 		}
 	}
 	return r
+}
+
+// outdatedAgentGuideLines are lines the starters wrote into CLAUDE.md before it
+// imported AGENTS.md. Each belongs to a generated guide that names commands and
+// tools which are gone.
+var outdatedAgentGuideLines = []string{
+	"## Styling + componentization (READ FIRST - non-negotiable)",
+	"## What the framework adds at serve time",
+	"1. **Understand the backend.** Call the `api` MCP tool",
+	"- benmore dev ",
+	"- `benmore dev ",
+}
+
+// outdatedAgentGuideLine is the first such line in the app's CLAUDE.md, or "".
+func outdatedAgentGuideLine(root *os.Root) string {
+	data, err := readRegularInRoot(root, "CLAUDE.md", checkSourceMaxFileBytes)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(data)) {
+		for _, old := range outdatedAgentGuideLines {
+			if strings.HasPrefix(line, old) {
+				return strings.TrimSpace(old)
+			}
+		}
+	}
+	return ""
 }

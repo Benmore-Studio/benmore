@@ -18,6 +18,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -95,7 +96,18 @@ type importSession struct {
 	// (CreatedBy) and an owner-token import leaves them unowned.
 	OwnerUserID int64
 	OwnerEmail  string
+	// Replace: the load first deletes the table's rows, in its own transaction
+	// (import_replace.go). Owner token only.
+	Replace bool
+	// IgnoredKeys lists the NDJSON keys a finished load left out of every row.
+	IgnoredKeys []importIgnoredKey
 	stop        <-chan struct{}
+}
+
+// importIgnoredKey is a key of the file that no column took, and why.
+type importIgnoredKey struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
 }
 
 // EnsureImportsTable creates the import bookkeeping table and recovers
@@ -138,6 +150,8 @@ func EnsureImportsTable(app *App) {
 	db.Exec(`ALTER TABLE _benmore_imports ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''`)
 	// The lease a running row carries (importLeaseTTL).
 	db.Exec(`ALTER TABLE _benmore_imports ADD COLUMN lease_expires_at DATETIME`)
+	db.Exec(`ALTER TABLE _benmore_imports ADD COLUMN replace_rows INTEGER NOT NULL DEFAULT 0`)
+	db.Exec(`ALTER TABLE _benmore_imports ADD COLUMN ignored_keys TEXT NOT NULL DEFAULT ''`)
 	recoverInterruptedImports(app)
 }
 
@@ -269,26 +283,11 @@ func failImportsNoWait(app *App, where, errMsg string, args ...any) int {
 		return 0
 	}
 	ctx := context.Background()
-	conn, err := db.Conn(ctx)
+	conn, release, err := noWaitConn(ctx, db)
 	if err != nil {
 		return 0
 	}
-	defer conn.Close()
-	var wait int
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil {
-		return 0
-	}
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
-		return 0
-	}
-	defer func() {
-		// A pooled connection left at busy_timeout=0 would fail ordinary
-		// writes with "database is locked"; drop it instead.
-		if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout="+strconv.Itoa(wait)); err != nil {
-			log.Printf("IMPORT sweep: could not restore busy_timeout (%v); discarding the connection", err)
-			conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}()
+	defer release()
 	failed := 0
 	for _, id := range ids {
 		res, err := conn.ExecContext(ctx, `UPDATE _benmore_imports
@@ -303,6 +302,33 @@ func failImportsNoWait(app *App, where, errMsg string, args ...any) int {
 		}
 	}
 	return failed
+}
+
+// noWaitConn returns a connection of the pool that answers a busy error at
+// once instead of waiting for the write lock. release puts it back as it was:
+// a pooled connection left at busy_timeout=0 would fail ordinary writes with
+// "database is locked", so one that cannot be restored is discarded.
+func noWaitConn(ctx context.Context, db *sql.DB) (*sql.Conn, func(), error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var wait int
+	err = conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait)
+	if err == nil {
+		_, err = conn.ExecContext(ctx, "PRAGMA busy_timeout=0")
+	}
+	if err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return conn, func() {
+		if _, err := conn.ExecContext(context.Background(), "PRAGMA busy_timeout="+strconv.Itoa(wait)); err != nil {
+			log.Printf("could not restore busy_timeout (%v); discarding the connection", err)
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		conn.Close()
+	}, nil
 }
 
 // Import states (_benmore_imports.state). The table has no CHECK
@@ -797,15 +823,21 @@ var freeDiskBytes = realFreeDiskBytes
 func loadImportSession(db *sql.DB, id string) (*importSession, error) {
 	var s importSession
 	var gz int
+	var ignored string
 	err := db.QueryRow(`SELECT id, table_name, format, gzip, bytes_total,
 		uncompressed_bytes, sha256, null_as, state, rows_loaded, error,
-		created_by, created_by_subject, owner_user_id, owner_email
+		created_by, created_by_subject, owner_user_id, owner_email, replace_rows, ignored_keys
 		FROM _benmore_imports WHERE id = ?`, id).
 		Scan(&s.ID, &s.TableName, &s.Format, &gz, &s.BytesTotal,
 			&s.UncompressedBytes, &s.SHA256, &s.NullAs, &s.State, &s.RowsLoaded,
-			&s.Error, &s.CreatedBy, &s.CreatedBySubject, &s.OwnerUserID, &s.OwnerEmail)
+			&s.Error, &s.CreatedBy, &s.CreatedBySubject, &s.OwnerUserID, &s.OwnerEmail, &s.Replace, &ignored)
 	if err != nil {
 		return nil, err
+	}
+	if ignored != "" {
+		if err := json.Unmarshal([]byte(ignored), &s.IgnoredKeys); err != nil {
+			return nil, fmt.Errorf("import %s: ignored_keys: %w", id, err)
+		}
 	}
 	s.Gzip = gz != 0
 	return &s, nil

@@ -89,7 +89,7 @@ func TestUpsertWhereValidationUsesOuterSQLClauses(t *testing.T) {
 			}
 			source := upsertFlowSource(tt.query)
 			if !tt.reject {
-				fixed, applied := AutoFixOnWrite("flows/build-report.yaml", source)
+				fixed, applied := AutoFixOnWrite(source)
 				if fixed != source || len(applied) != 0 {
 					t.Fatalf("valid SQL was changed by autofix: %v\n%s", applied, fixed)
 				}
@@ -102,26 +102,19 @@ func TestUpsertWhereValidationUsesOuterSQLClauses(t *testing.T) {
 	}
 }
 
-func TestUpsertWhereAutoFixStillRepairsAmbiguousOuterSelect(t *testing.T) {
-	t.Parallel()
-	const query = `INSERT INTO dest(id) SELECT id FROM src ON CONFLICT(id) DO NOTHING`
-	count, fixed := autoFixMissingWhereTrue(query)
-	if count != 1 || fixed == query || upsertSelectNeedsWhere(fixed) {
-		t.Fatalf("autofix count=%d query=%s", count, fixed)
+// A push never rewrites SQL: the file's text is not the SQL, and a predicate
+// after an escaped line break reads as none.
+func TestPushNeverRewritesSQL(t *testing.T) {
+	const missing = `INSERT INTO dest(id) SELECT id FROM src ON CONFLICT(id) DO NOTHING`
+	for _, source := range []string{
+		upsertFlowSource(missing),
+		upsertFlowSource("INSERT INTO dest(id) SELECT id FROM src\nWHERE id > 1\nON CONFLICT(id) DO NOTHING"),
+	} {
+		if fixed, applied := AutoFixOnWrite(source); fixed != source || len(applied) != 0 {
+			t.Fatalf("source rewritten: %v\n%s", applied, fixed)
+		}
 	}
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE src(id INTEGER); CREATE TABLE dest(id INTEGER PRIMARY KEY); INSERT INTO src VALUES(7)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(fixed); err != nil {
-		t.Fatal(err)
-	}
-	var id int
-	if err := db.QueryRow(`SELECT id FROM dest`).Scan(&id); err != nil || id != 7 {
-		t.Fatalf("repaired SQL effect id=%d err=%v", id, err)
+	if msg := ValidateOnWrite("flows/build-report.yaml", upsertFlowSource(missing)); !strings.Contains(msg, "WHERE true") {
+		t.Fatalf("missing predicate not refused with its fix: %q", msg)
 	}
 }

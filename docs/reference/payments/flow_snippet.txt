@@ -22,7 +22,7 @@ jobs:
             mode: payment
             "line_items[0][price]": "${{ steps.price.outputs.first.stripe_price_id }}"
             "line_items[0][quantity]": "1"
-            success_url: "https://${{ env.BENMORE_APP_NAME }}.benmore.ai/thanks"
-            cancel_url: "https://${{ env.BENMORE_APP_NAME }}.benmore.ai/cancel"
+            success_url: "${{ env.BENMORE_INSTANCE_ORIGIN }}/thanks"    # set on every hosted app; self-hosted: APP_URL
+            cancel_url: "${{ env.BENMORE_INSTANCE_ORIGIN }}/cancel"
       - run: respond
         with: { json: { url: "${{ steps.session.outputs.json.url }}" } }

@@ -20,6 +20,7 @@ const (
 	flowCookieOAuthState = "_oauth_state"
 	flowCookieOAuthPKCE  = "_oauth_pkce"
 	flowCookieOAuthNonce = "_oauth_nonce"
+	flowCookieOAuthNext  = "_oauth_next"
 	flowCookieOTP        = "_benmore_otp_uid"
 	flowCookieMFA        = "_benmore_mfa_uid"
 	flowCookieMFACLI     = "_benmore_mfa_cli"

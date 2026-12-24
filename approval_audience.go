@@ -292,7 +292,7 @@ func (b *approvalBinding) bind(ctx context.Context, tx *sql.Tx, approvalID int64
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return nil, err
 	}
-	id, kind, err := insertNotification(ctx, tx, b.userID, approvalNoticeTitle, approvalNotificationText(title), "info", "")
+	id, kind, err := insertNotification(ctx, tx, b.userID, 0, approvalNoticeTitle, approvalNotificationText(title), "info", "")
 	if errors.Is(err, errNotificationRecipientMissing) {
 		// The account went away after it was looked up: the request waits
 		// for whoever proves the address, as one naming no account does.

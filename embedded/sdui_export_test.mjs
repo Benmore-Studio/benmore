@@ -100,5 +100,36 @@ async function exportCSV(opts) {
   assert.ok(rows.some((r) => r.id.startsWith('00000000-')), 'the lowest id is included');
 }
 
+// 5. Rows the page already has, and a call with nothing to export.
+{
+  const { rows, requests: sent } = await exportCSV({ rows: async () => [{ a: 1 }, { a: 2 }] });
+  assert.deepEqual(rows.map((r) => r.a), ['1', '2']);
+  assert.deepEqual(sent, []);
+  assert.throws(() => ExportButton(fakeEl('div'), { columns: 'a' }), /table .* or rows/);
+}
+
+// 6. bm.table().all: the whole result or an error, never a part.
+{
+  const { default: bm } = await import(new URL('./bm.js', import.meta.url).href);
+  let hooked = 0;
+  const off = bm.table.before('read', (opts, ctx) => { hooked++; assert.equal(ctx.op, 'list'); return { ...opts, limit: 7, where: { ...opts.where, kind: 'in' } }; });
+  requests.length = 0;
+  const rows = await bm.table('ledger').all({ fields: 'note' });
+  off();
+  assert.equal(rows.length, 617);
+  assert.deepEqual(Object.keys(rows[0]), ['note'], 'only the asked column');
+  assert.equal(hooked, 1, 'the read hook runs once, not per page');
+  assert.equal(requests.length, 2);
+  const cut = await bm.table('ledger').all({ maxRows: 600 }).catch((err) => err);
+  assert.equal(cut.code, 'too_many_rows');
+  assert.equal(cut.rows.length, 600);
+  assert.equal((await bm.table('ledger').all({ maxRows: 1234 })).length, 1234, 'exactly the bound is not too many');
+  for (const opts of [{ sort: 'note' }, { orderBy: 'note:asc' }, { limit: 5 }, { page: 2 }, { offset: 1 }]) {
+    await assert.rejects(bm.table('ledger').all(opts), /not accepted/);
+  }
+  await assert.rejects(bm.table('ledger').all({ signal: AbortSignal.abort() }), { name: 'AbortError' });
+  await assert.rejects(bm.table('_auth/profile').all(), /did not answer a list/);
+}
+
 console.log('ExportButton exports every row passed');
 process.exit(0);

@@ -14,6 +14,7 @@
     "signin_steps",
     "session_identity",
     "signup_limits",
+    "signup_gate",
     "cli_user_provisioning",
     "support_sessions",
     "session_list",
@@ -34,16 +35,22 @@
     "api_tokens",
     "admin_actions_on_others",
     "admin_panel_accounts",
+    "admin_panel_delete",
+    "who_makes_admins",
     "admin_panel_tables",
     "admin_panel_config",
     "recovery_hardening",
     "burst_log_lines",
     "step_pages",
+    "otp",
+    "suspend_account",
+    "admin_create_account",
     "summary",
     "endpoints",
     "js_snippet",
     "gotchas",
     "account_erasure",
-    "account_erasure_files"
+    "account_erasure_files",
+    "account_erasure_flow"
   ]
 }

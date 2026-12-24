@@ -31,7 +31,7 @@ await section('api: request options preserve CSRF and same-origin credentials', 
   globalThis.document = { querySelector: () => ({ content: 'framework-csrf' }) };
   globalThis.fetch = async (path, init) => {
     calls.push({ path, init });
-    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"ok":true}' };
+    return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => '{"ok":true}' };
   };
   try {
     const options = {
@@ -470,7 +470,7 @@ await section('sdk: an id encoded as one segment still cannot be a dot segment',
   const hadDocument = 'document' in globalThis;
   if (!hadDocument) globalThis.document = { querySelector: () => null };
   for (const m of Object.keys(real)) bm.api[m] = async (p) => { seen.push(p); return {}; };
-  globalThis.fetch = async (p) => { seen.push(String(p)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' }; };
+  globalThis.fetch = async (p) => { seen.push(String(p)); return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => '{}' }; };
   try {
     const calls = (id) => [
       ['users.get', () => bm.users.get(id)],
@@ -529,7 +529,7 @@ function mockFetch(routes) {
     const route = routes[path.split('?')[0]];
     const [status, data] = typeof route === 'function' ? route(path, init) : (route || [404, { error: 'not found' }]);
     const body = JSON.stringify(data);
-    return { ok: status < 300, status, headers: { get: () => 'application/json' }, text: async () => body, json: async () => JSON.parse(body) };
+    return { ok: status < 300, status, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => body, json: async () => JSON.parse(body) };
   };
   return {
     seen,
@@ -622,7 +622,7 @@ await section('errors: a failed answer that is not JSON never becomes a page-lon
   if (!hadDocument) globalThis.document = { querySelector: () => null };
   globalThis.fetch = async (path) => {
     const [status, type, text] = answers[path];
-    return { ok: false, status, headers: { get: () => type }, text: async () => text };
+    return { ok: false, status, headers: new Headers({ 'Content-Type': type }), text: async () => text };
   };
   try {
     let e = null;
@@ -712,7 +712,7 @@ await section('flows: a path param cannot be a dot segment', async () => {
       ? JSON.stringify({ removeMember: { path: '/api/orgs/:org/members/:member', method: 'DELETE' } })
       : '{}';
     if (String(p) !== '/_internal/flows.json') seen.push(String(p));
-    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => body, json: async () => JSON.parse(body) };
+    return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => body, json: async () => JSON.parse(body) };
   };
   try {
     for (const bad of ['..', '.']) {
@@ -777,7 +777,7 @@ await section('notifications: drain bursts once and stop pending callbacks', asy
       .sort((a, b) => q.has('after_id') ? a.id - b.id : a.read - b.read || b.id - a.id)
       .slice(Number(q.get('offset') || 0), Number(q.get('offset') || 0) + Number(q.get('limit') || 20));
     if (block) await new Promise(r => { releaseFetch = r; });
-    return {ok: true, status: 200, headers: {get: () => 'application/json'},
+    return {ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }),
       text: async () => JSON.stringify({notifications: selected, latest_id: Math.max(...rows.map(n => n.id))})};
   };
   let stop;
@@ -820,7 +820,7 @@ await section('notifications: transient initialization failure can recover', asy
     if (++calls === 1) throw new Error('temporary network failure');
     const q = new URL(path, 'https://fixture.example').searchParams;
     const rows = q.has('after_id') && Number(q.get('after_id')) < latest ? [{id: latest, read: 0}] : [];
-    return {ok:true, status:200, headers:{get:()=> 'application/json'}, text:async()=>JSON.stringify({latest_id:latest,notifications:rows})};
+    return {ok:true, status:200, headers: new Headers({ 'Content-Type': 'application/json' }), text:async()=>JSON.stringify({latest_id:latest,notifications:rows})};
   };
   const flush = async () => { for (let i=0;i<12;i++) await new Promise(r=>setImmediate(r)); };
   const received=[];

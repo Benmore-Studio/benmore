@@ -1,0 +1,33 @@
+A flow that pays out, exports or deletes can ask the signed-in caller to prove again that they are the account's owner. Two keys under `on.request`, one or both:
+
+    on:
+      request:
+        method: POST
+        path: /api/payouts/release
+        role: finance
+        recent_sign_in: 10m        # the browser signed in at most 10 minutes ago (1m to 24h)
+        confirm_password: true     # the request carries the account's password or authenticator code
+        inputs:
+          payout_id: { type: number, required: true }
+
+The flow needs `auth: required` or a `role:`. The proof is checked after the role gate and the inputs, before any step runs. Only the person's own browser session from a direct sign-in passes, with either key: an API token, a session sent as a Bearer token, a scoped or token-exchange session, an act-as session, a support session and `benmore probe --as` are always refused with `recent_sign_in_required`.
+
+`confirm_password` takes `current_password`, or `totp_code` from an account with an authenticator, in the JSON or form body of a POST, PUT or PATCH. Never put them in the address: that answers 400. The runtime takes both fields out of the request, so the flow, its log, a `run: parse` step and an error report never hold them, and neither may be a declared input. Wrong tries count with the account's other password and code checks: five lock the check for 15 minutes. A code works once.
+
+| Answer | `error` | What the page does |
+|---|---|---|
+| 403 | `recent_sign_in_required` (with `sign_in`, the sign-in page) | send the person to sign in again, then back |
+| 403 | `confirm_password_required` | ask for the password or code |
+| 403 | `confirm_password_refused` | it was wrong; ask again |
+| 429 | `confirm_password_locked` | wait 15 minutes |
+
+    try {
+      await bm.api.post('/api/payouts/release', { payout_id: 7, current_password: form.password.value });
+    } catch (err) {
+      if (err.code === 'recent_sign_in_required') location.href = err.body.sign_in + '?next=' + encodeURIComponent(location.pathname);
+      else showError(err.message);
+    }
+
+An account that only signs in with a social provider has no password it knows, so `confirm_password` cannot pass until the person sets a password or enrolls an authenticator. Use `recent_sign_in` for such an app.
+
+Both keys are refused when the file is written on a `mode: async` flow, a webhook, and a scheduled, queued or data-event flow, because nobody is there to answer. The flow cannot be scheduled, queued with `run: enqueue`, run by cron or called by a connector tool. A deployed file whose value cannot be read is not served.

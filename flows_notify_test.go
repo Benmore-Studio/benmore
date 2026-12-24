@@ -308,6 +308,65 @@ jobs:
 // The write gate (and `benmore check`, and the loader, which share
 // validateGHAFlowsContents) refuses a notify step that could never create a
 // notification, and the step-key gate refuses a key the step does not read.
+func TestFlowNotifyStepSender(t *testing.T) {
+	app, _ := auditApp(t)
+	alice := createCrudScopeSession(t, app, "alice@example.com", "user", "", "")
+	bob := createCrudScopeSession(t, app, "bob@example.com", "user", "", "")
+	aliceID, bobID := notifyUserID(t, app, alice), notifyUserID(t, app, bob)
+	flows := notifyFlows(t, "flows/ping-user.yaml", strings.Replace(notifyRequestFlow, "          type: success\n", "          type: success\n          sender_id: ${{ params.from }}\n", 1))
+	for _, tc := range []struct {
+		from any
+		want any // nil = stored without a sender
+	}{{aliceID, float64(aliceID)}, {"", nil}, {987654, nil}} {
+		if status, out := postFlow(t, app, &flows[0], alice, map[string]any{"to": bobID, "message": "hi", "from": tc.from}); status != http.StatusOK {
+			t.Fatalf("from %v: %d %v", tc.from, status, out)
+		}
+		rows, _, _ := notifyInbox(t, app, bob)
+		if got, ok := rows[0]["sender_id"]; !ok || got != tc.want {
+			t.Errorf("from %v: sender_id = %v, want %v", tc.from, got, tc.want)
+		}
+	}
+	if status, _ := postFlow(t, app, &flows[0], alice, map[string]any{"to": bobID, "message": "hi", "from": "alice"}); status != http.StatusInternalServerError {
+		t.Errorf("a sender that is no id: %d, want the step to fail", status)
+	}
+
+	// A hook names its sender with notify_sender_id, through the job queue; a
+	// value that is no user leaves the notification without one.
+	EnsureJobsTable(app.DB)
+	dir := writeApp(t, map[string]string{"hooks.yaml": "on_insert:\n  notes:\n    - notify: \"{{to}}\"\n      notify_title: \"Shared\"\n      notify_sender_id: \"{{user_id}}\"\n"})
+	hooks := LoadHooks(dir).OnInsert["notes"]
+	if len(hooks) != 1 {
+		t.Fatalf("hooks: %v", hooks)
+	}
+	for _, tc := range []struct{ from, want any }{{aliceID, float64(aliceID)}, {"nobody", nil}} {
+		EnqueueHookJob(app, hooks[0], "notes", map[string]any{"to": bobID, "user_id": tc.from})
+		if !processNextJob(app) {
+			t.Fatal("hook job was not claimed")
+		}
+		if rows, _, _ := notifyInbox(t, app, bob); rows[0]["title"] != "Shared" || rows[0]["sender_id"] != tc.want {
+			t.Errorf("hook from %v: %v, want sender %v", tc.from, rows[0], tc.want)
+		}
+	}
+}
+
+// A table made before sender_id existed gets the column at the next start and
+// keeps its rows; a second start changes nothing.
+func TestNotificationsTableGainsSender(t *testing.T) {
+	app, _ := auditApp(t)
+	mustExec(t, app.DB, `DROP TABLE _benmore_notifications`)
+	mustExec(t, app.DB, `CREATE TABLE _benmore_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT DEFAULT '', type TEXT DEFAULT 'info', read INTEGER DEFAULT 0, link TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+	mustExec(t, app.DB, `INSERT INTO _benmore_notifications (user_id, title) VALUES (1, 'kept')`)
+	for range 2 {
+		if err := EnsureNotificationsTableChecked(app.DB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var title string
+	if err := app.DB.QueryRow(`SELECT title FROM _benmore_notifications WHERE sender_id IS NULL`).Scan(&title); err != nil || title != "kept" {
+		t.Fatalf("row after the column was added: %q %v", title, err)
+	}
+}
+
 func TestFlowNotifyStepWriteGate(t *testing.T) {
 	file := func(with string) string {
 		return "on:\n  request:\n    method: POST\n    path: /api/n\n    auth: required\njobs:\n  n:\n    steps:\n      - id: n\n        run: notify\n        with:\n" + with +
@@ -324,6 +383,7 @@ func TestFlowNotifyStepWriteGate(t *testing.T) {
 		{"list recipient", "          user_id: [1, 2]\n          title: Hi\n", "`with.user_id` must be"},
 		{"map body", "          user_id: 4\n          title: Hi\n          body: { a: 1 }\n", "`with.body` must be text"},
 		{"unknown type", "          user_id: 4\n          title: Hi\n          type: urgent\n", "`with.type` \"urgent\""},
+		{"sender name", "          user_id: 4\n          title: Hi\n          sender_id: bob\n", "`with.sender_id` \"bob\" is not a user id"},
 		{"unknown key", "          user_id: 4\n          title: Hi\n          recipient: 5\n", "`with.recipient`"},
 		{"hook spelling", "          user_id: 4\n          notify_title: Hi\n", "`with.notify_title`"},
 	} {

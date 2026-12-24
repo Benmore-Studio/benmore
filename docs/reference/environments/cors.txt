@@ -1,0 +1,11 @@
+CORS_ORIGIN is the env var that lets pages on another origin call the app. Set it with `benmore env <app> set CORS_ORIGIN=https://app.example.com,capacitor://localhost --env prod`. The value is a comma-separated list of exact origins (scheme, host and port, no path and no trailing slash), or `*` for any origin. Without it the app sends no CORS headers, and a browser blocks a page on another origin from reading its answers.
+
+With a list, a listed origin gets `Access-Control-Allow-Credentials: true`. With `*` it does not. Allowed methods: GET, POST, PATCH, DELETE, OPTIONS. Allowed request headers: Content-Type, Authorization, X-CSRF-Token, HX-Request, X-Benmore-Background. A request with any other custom header fails its preflight. A browser may cache the preflight for a day.
+
+CORS does not sign anyone in. The session cookie is SameSite=Lax, and a write that carries it from another origin is refused by the CSRF check, so a page on another origin signs in with a token and sends `Authorization: Bearer <token>` (api(at:"auth.token_exchange")).
+
+Which clients need it:
+
+- A web app on another domain, or a mobile app that shows bundled web files in a web view: list its own origin, such as `capacitor://localhost`.
+- A native app that sends HTTP requests itself: nothing to set, because it sends no Origin header.
+- A mobile shell that opens the live URL: nothing to set, because its pages are on the app's own origin.

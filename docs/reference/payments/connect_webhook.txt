@@ -1,0 +1,23 @@
+# flows/connect-webhook.yaml - events of the connected accounts
+on:
+  request:
+    method: POST
+    path: /api/webhooks/stripe-connect
+    verify: stripe
+    secret: "${{ env.STRIPE_CONNECT_WEBHOOK_SECRET }}"
+jobs:
+  receive:
+    steps:
+      - if: ${{ params.type == 'account.updated' }}
+        run: sql
+        with:
+          query: "UPDATE organizations SET stripe_ready = :ready WHERE stripe_account_id = :account AND stripe_account_id <> ''"
+          params: { ready: "${{ params.data.object.charges_enabled }}", account: "${{ params.account }}" }
+      - if: ${{ (params.type == 'checkout.session.completed' || params.type == 'checkout.session.async_payment_succeeded') && params.data.object.payment_status == 'paid' }}
+        run: sql
+        with:
+          # only an order of the organisation whose account sent the event
+          query: "UPDATE orders SET status = 'paid' WHERE id = :order AND amount = :total AND org_id = (SELECT id FROM organizations WHERE stripe_account_id = :account AND stripe_account_id <> '')"
+          params: { order: "${{ params.data.object.metadata.order_id }}", total: "${{ params.data.object.amount_total }}", account: "${{ params.account }}" }
+      - run: respond
+        with: { status: 200, json: { received: true } }

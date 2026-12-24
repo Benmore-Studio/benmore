@@ -37,10 +37,10 @@ func TestWebhookEmptyBodyRefusedForRequestChosenURL(t *testing.T) {
 	}
 	// A fixed URL keeps the whole-context default, and an explicit body to a
 	// request-chosen URL is unchanged: both reach the SSRF guard.
-	if err := run("https://hooks.invalid/notify", "", "?target=x"); err == nil || !strings.Contains(err.Error(), "blocked webhook") {
+	if err := run("https://hooks.invalid/notify", "", "?target=x"); err == nil || !strings.Contains(err.Error(), "did not resolve") {
 		t.Fatalf("fixed URL with no body: got %v", err)
 	}
-	if err := run("{{target}}", `{"ok":true}`, "?target=https%3A%2F%2Fevil.invalid%2Fcollect"); err == nil || !strings.Contains(err.Error(), "blocked webhook") {
+	if err := run("{{target}}", `{"ok":true}`, "?target=https%3A%2F%2Fevil.invalid%2Fcollect"); err == nil || !strings.Contains(err.Error(), "did not resolve") {
 		t.Fatalf("request URL with a body: got %v", err)
 	}
 
@@ -71,7 +71,7 @@ func TestWebhookEmptyBodyToRequestURLAllowedForDirectAdmin(t *testing.T) {
 		"admin session":      {UserID: 1, Role: "admin"},
 		"scoped admin token": {UserID: 1, Role: "admin", CredentialScopes: "flows:call"},
 	} {
-		if err := run(s); err == nil || !strings.Contains(err.Error(), "blocked webhook") {
+		if err := run(s); err == nil || !strings.Contains(err.Error(), "did not resolve") {
 			t.Fatalf("%s: want to pass the body check and stop at the SSRF guard, got %v", name, err)
 		}
 	}

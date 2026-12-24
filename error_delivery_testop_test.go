@@ -3,11 +3,14 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestErrorReportingSyntheticBypassesOnlyGroupThrottle(t *testing.T) {
@@ -64,5 +67,63 @@ func TestErrorReportingSyntheticBypassesOnlyGroupThrottle(t *testing.T) {
 	result, err = testErrorReporting(t.Context(), app)
 	if err != nil || result.Sentry.Configured || result.Slack.Configured {
 		t.Fatalf("unconfigured result: %+v %v", result, err)
+	}
+}
+
+// ERROR_EMAIL mails an error group once an hour, scrubbed, within its own
+// budget, and a mail that cannot be sent starts nothing.
+func TestErrorEmail(t *testing.T) {
+	app := errorGroupsFixture(t)
+	t.Cleanup(func() { stopReportingTest(app) })
+	storeAppEnv(app.Dir, map[string]string{"ERROR_EMAIL": "alerts@example.test", "UPSTREAM_KEY": "privatevalue123"})
+	var sent []EmailOpts
+	var failure error
+	registerAppMailSender(app.Dir, func(m EmailOpts) error { sent = append(sent, m); return failure })
+	t.Cleanup(func() { appMailSenders.Delete(filepath.Clean(app.Dir)) })
+	report := func(evs ...errorEvent) {
+		t.Helper()
+		for _, ev := range evs {
+			reportError(app, ev)
+		}
+		if err := flushErrorReports(t.Context(), app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boom := errorEvent{Source: "server", Kind: "job", Level: "error", Culprit: "flow sync / step save", RequestID: "abcdef0123456789",
+		Message: "upstream said <b>privatevalue123</b> for owner@example.com"}
+	warning := boom
+	warning.Level, warning.Message = "warning", "only a warning"
+	report(boom, boom, warning)
+	if len(sent) != 1 {
+		t.Fatalf("%d mails, want 1: %+v", len(sent), sent)
+	}
+	mail := sent[0].Subject + sent[0].BodyText + sent[0].BodyHTML
+	if sent[0].To != "alerts@example.test" || !strings.Contains(sent[0].Subject, "flow sync / step save") || !strings.Contains(mail, "abcdef0123456789") ||
+		strings.Contains(mail, "privatevalue123") || strings.Contains(mail, "owner@example.com") || strings.Contains(sent[0].BodyHTML, "<b>") {
+		t.Errorf("mail: %+v", sent[0])
+	}
+	app.getErrorReporter().now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+	failure = errors.New("no provider for alerts@example.test")
+	report(boom)
+	var groups int
+	if err := app.DB.QueryRow("SELECT COUNT(*) FROM _benmore_error_groups WHERE level = 'error'").Scan(&groups); err != nil || len(sent) != 2 || groups != 1 {
+		t.Errorf("an hour later, failing: %d mails, %d groups (%v)", len(sent), groups, err)
+	}
+	failure = nil
+	for i := range 20 {
+		next := boom
+		next.Culprit = "flow other / step " + strings.Repeat("x", i+1)
+		report(next)
+	}
+	if len(sent) != errorEmailBudget {
+		t.Errorf("%d mails in an hour, want at most %d", len(sent), errorEmailBudget)
+	}
+	if result, err := testErrorReporting(t.Context(), app); err != nil || !result.Email.OK || result.Slack.Configured || len(sent) != errorEmailBudget+1 {
+		t.Errorf("the delivery test: %+v %v", result.Email, err)
+	}
+	for value, ok := range map[string]bool{"": true, "a@example.test": true, "Ops <a@example.test>": true, "a@example.test, b@example.test": false, "nobody": false, " ": false} {
+		if err := validateAppEnvValue("ERROR_EMAIL", value); (err == nil) != ok {
+			t.Errorf("ERROR_EMAIL=%q: %v", value, err)
+		}
 	}
 }

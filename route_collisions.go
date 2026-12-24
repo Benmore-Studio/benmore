@@ -297,7 +297,7 @@ func routeCandidateApp(dir string) (*App, []string, error) {
 	if err != nil {
 		pages = nil
 	}
-	app := &App{Dir: dir, Pages: pages, Paths: DiscoverAuthPaths(pages), Design: design,
+	app := &App{Dir: dir, Pages: pages, Paths: appAuthPaths(pages, design), Design: design,
 		Workflows: workflows, Group: parseGroupConfig(appYAML), Access: access,
 		// A visitor password can be set at any time without a source
 		// change, so its login route is always reserved. No env is read.

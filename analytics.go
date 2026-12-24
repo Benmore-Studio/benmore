@@ -648,12 +648,14 @@ const analyticsConsentPrintStub = `<script>window.bmCookieConsent=function(){ret
 // seo.privacy_url (analyticsNoticeCopy).
 func AnalyticsCookieNotice(app *App) string {
 	text, link := analyticsNoticeCopy(app)
-	return `<div id="bm-cookie" role="region" aria-label="Cookie consent" style="display:none;position:fixed;bottom:16px;left:16px;z-index:99990;max-width:380px;padding:14px 16px;border-radius:10px;background:#18181b;border:1px solid #27272a;box-shadow:0 8px 24px rgba(0,0,0,0.3);font-family:system-ui,sans-serif;font-size:12px;color:#a1a1aa;line-height:1.5;">
-  <div style="margin-bottom:10px;">` + text + link + `</div>
-  <div style="display:flex;gap:8px;">
-    <button id="bm-cookie-accept" type="button" style="padding:6px 14px;border-radius:6px;border:1px solid #52525b;background:#27272a;color:#e4e4e7;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;">Accept</button>
-    <button id="bm-cookie-decline" type="button" style="padding:6px 14px;border-radius:6px;border:1px solid #3f3f46;background:transparent;color:#a1a1aa;font-size:11px;font-weight:500;cursor:pointer;font-family:inherit;">Decline</button>
+	return `<style>@media print{#bm-cookie{display:none!important}}</style>
+<div id="bm-cookie" role="region" aria-label="Cookie consent" tabindex="-1" style="display:none;position:fixed;bottom:12px;left:12px;z-index:99990;box-sizing:border-box;max-width:min(320px,calc(100vw - 24px));padding:10px 12px;flex-wrap:wrap;align-items:center;gap:8px;outline:none;border-radius:var(--bm-cookie-radius,10px);background:var(--bm-cookie-bg,#18181b);border:1px solid var(--bm-cookie-border,#27272a);box-shadow:0 8px 24px rgba(0,0,0,0.3);font-family:system-ui,sans-serif;font-size:var(--bm-cookie-font-size,12px);color:var(--bm-cookie-fg,#a1a1aa);line-height:1.5;">
+  <div style="flex:1 1 170px;max-height:max(36px,calc(40vh - 62px));overflow:auto;">` + text + link + `</div>
+  <div style="display:flex;flex:1 1 140px;gap:8px;">
+    <button id="bm-cookie-accept" type="button" style="` + cookieButtonStyle + `">Accept</button>
+    <button id="bm-cookie-decline" type="button" style="` + cookieButtonStyle + `">Decline</button>
   </div>
+  <button id="bm-cookie-pill" type="button" aria-label="Cookies: accept or decline" style="display:none;min-width:80px;height:28px;padding:0 12px;border:0;border-radius:14px;background:transparent;color:var(--bm-cookie-button-fg,#e4e4e7);font:600 12px/1 system-ui,sans-serif;cursor:pointer;">Cookies</button>
 </div>
 <script>
 (function(){
@@ -666,39 +668,220 @@ func AnalyticsCookieNotice(app *App) string {
     var c = document.cookie.split('; ').find(function(c){ return c.startsWith('bm_cookie_consent='); });
     return c ? c.slice('bm_cookie_consent='.length) : '';
   }
-  function show(on){ var el = document.getElementById('bm-cookie'); if (el) el.style.display = on ? 'block' : 'none'; }
+  function tell(v){ try { document.dispatchEvent(new CustomEvent('bm:cookie-consent', { detail: v })); } catch(e) {} }
   function setConsent(v){
     // 1 year, SameSite=Lax. Secure flag set automatically when served over https.
     var maxAge = 365*24*3600;
     var secure = location.protocol === 'https:' ? '; Secure' : '';
     document.cookie = 'bm_cookie_consent=' + v + '; Max-Age=' + maxAge + '; Path=/; SameSite=Lax' + secure;
-    show(false);
-    try { document.dispatchEvent(new CustomEvent('bm:cookie-consent', { detail: v })); } catch(e) {}
+    off();
+    tell(v);
   }
+` + overlayPlaceJS + `
+  // state, one of:
+  //   off       answered, a frame, or an automated browser: nothing drawn
+  //   card      the banner, in a place that covers no control
+  //   pill      no room for the card: a "Cookies" button that opens it
+  //   waiting   no room at all: nothing drawn, tried again on each change
+  //   reopened  asked for by the person: stays until answered or closed
+  // Unanswered means no visitor cookie and no page row, so waiting is safe.
+  var state = 'off';
+  var root = document.getElementById('bm-cookie');
+  var words = root.children[0], choices = root.children[1], pill = root.children[2];
+  var M = 12;             // px from the edges
+  var at = null;          // {x, y} while placed; null when the app's CSS places it
+  var hover = false;      // the pointer rests on it
+  var answer = '';        // the choice when it was drawn
+  var from = null;        // focus goes back here when a reopened banner closes
+  var stops = [], scrolled = 0, frame = 0, size = null;
+
+  // Automated browsers (navigator.webdriver) get no banner, so it does not
+  // cover the page under test, and a frame gets none beside its page's own.
+  // Consent stays unset there, which already means no analytics;
+  // bmCookieSettings() still shows it on demand.
+  function wanted(){ return !read() && !navigator.webdriver && window.self === window.top; }
+  function own(el){ return root.contains(el); }
+  function pinned(){ return hover || root.contains(document.activeElement); }
+
+  function draw(form){
+    root.style.display = form ? 'flex' : 'none';
+    words.style.display = form === 'card' ? 'block' : 'none';
+    choices.style.display = form === 'card' ? 'flex' : 'none';
+    pill.style.display = form === 'pill' ? 'block' : 'none';
+    root.style.padding = form === 'pill' ? '0' : '10px 12px';
+    if (!form) { hover = false; at = null; }
+  }
+  function put(x, y){
+    var s = root.style;
+    s.left = x + 'px'; s.top = y + 'px'; s.right = 'auto'; s.bottom = 'auto';
+    at = { x: x, y: y };
+  }
+  // An app stylesheet that sets the position with !important keeps it: the
+  // banner then does not move where it is put, or stretches between edges.
+  function heldByPage(){
+    put(0, 0);
+    var w = root.offsetWidth, h = root.offsetHeight;
+    put(10, 10);
+    var cs = getComputedStyle(root);
+    return cs.position !== 'fixed' || Math.abs(parseFloat(cs.left) - 10) > 1 || Math.abs(parseFloat(cs.top) - 10) > 1 ||
+      Math.abs(root.offsetHeight - h) > 1 || (Math.abs(root.offsetWidth - w) > 1 && parseFloat(cs.right) > 1);
+  }
+  // place finds where the form now drawn covers no control: the corners, the
+  // bottom centre, then along the bottom and the top edge.
+  function place(meets){
+    var a = bmArea(), w = root.offsetWidth, h = root.offsetHeight;
+    if (w + 2*M > a.w + 1 || h + 2*M > a.h + 1) return false;
+    var L = a.x + M, R = Math.max(L, a.x + a.w - w - M), T = a.y + M, B = Math.max(T, a.y + a.h - h - M);
+    var spots = [[L, B], [R, B], [a.x + (a.w - w)/2, B], [R, T], [L, T]], x;
+    for (x = L + 24; x < R; x += 24) spots.push([x, B]);
+    for (x = L + 24; x < R; x += 24) spots.push([x, T]);
+    for (var i = 0; i < spots.length; i++) {
+      if (!meets(spots[i][0], spots[i][1], w, h)) { put(spots[i][0], spots[i][1]); return true; }
+    }
+    return false;
+  }
+  // Keeps the banner on screen without looking for another place.
+  function clamp(){
+    if (!at) return;
+    var a = bmArea(), w = root.offsetWidth, h = root.offsetHeight;
+    put(Math.max(a.x, Math.min(at.x, a.x + a.w - w - M)), Math.max(a.y, Math.min(at.y, a.y + a.h - h - M)));
+  }
+  function covers(meets){ return !!at && meets(at.x, at.y, root.offsetWidth, root.offsetHeight); }
+
+  function layout(resized){
+    if (state === 'off' || !root.isConnected) return;
+    // Under the pointer or with focus inside it never moves away or hides,
+    // so a press on Accept cannot land elsewhere.
+    if (state !== 'waiting' && pinned() && at) { if (resized) clamp(); return publish(); }
+    if (state === 'reopened' && at && !resized) return;
+    var meets = bmMeets(own);
+    if (!resized && state === 'card' && at && !covers(meets)) { root.style.visibility = 'visible'; return publish(); }
+    var was = at, form = state;
+    draw('card');
+    if (heldByPage()) {
+      var s = root.style;
+      s.left = M + 'px'; s.top = 'auto'; s.right = 'auto'; s.bottom = M + 'px';
+      at = null;
+      if (state !== 'reopened') state = 'card';
+    } else if (state === 'reopened') {
+      if (!place(meets)) {
+        var a = bmArea();
+        at = { x: a.x + (a.w - root.offsetWidth)/2, y: a.y + a.h - root.offsetHeight - M };
+        clamp();
+      }
+    } else if (place(meets)) {
+      state = 'card';
+    } else {
+      draw('pill');
+      state = 'pill';
+      if (form === 'pill' && was && !resized && !meets(was.x, was.y, root.offsetWidth, root.offsetHeight)) put(was.x, was.y);
+      else if (!place(meets)) { draw(''); state = 'waiting'; }
+    }
+    root.style.visibility = 'visible';
+    publish();
+  }
+  // --bm-cookie-height on <html> is what the page's own content can leave
+  // free at the bottom.
+  function publish(){
+    var r = root.getBoundingClientRect(), a = bmArea(), html = document.documentElement.style, edge = a.y + a.h;
+    if (r.height > 0 && edge - r.bottom < 2*M) html.setProperty('--bm-cookie-height', Math.ceil(edge - r.top) + 'px');
+    else html.removeProperty('--bm-cookie-height');
+  }
+
+  function onFrame(){
+    if (!frame) frame = requestAnimationFrame(function(){
+      frame = 0;
+      if (state === 'off') return;
+      if (scrolled) { if ((state === 'card' || state === 'pill') && !pinned() && covers(bmMeets(own))) root.style.visibility = 'hidden'; }
+      else layout(false);
+    });
+  }
+  function onScroll(e){
+    if (root.contains(e.target)) return;
+    clearTimeout(scrolled);
+    scrolled = setTimeout(function(){ scrolled = 0; layout(false); }, 150);
+    onFrame();
+  }
+  function onFocus(e){ if (!root.contains(e.target)) onFrame(); }
+  function onLeave(){ hover = false; onFrame(); }
+  function onEnter(){ hover = true; }
+  function onAnswer(){
+    var now = read();
+    if (document.visibilityState === 'visible' && now && now !== answer) { off(); tell(now); }
+  }
+  function onKey(e){ if (state === 'reopened' && e.key === 'Escape') close(); }
+  function onPress(e){ if (state === 'reopened' && !root.contains(e.target)) close(); }
+
+  function on(target, type, fn, how){
+    target.addEventListener(type, fn, how);
+    stops.push(function(){ target.removeEventListener(type, fn, how); });
+  }
+  function start(){
+    if (stops.length) return;
+    answer = read();
+    stops.push(bmWatch(root, layout));
+    on(document, 'scroll', onScroll, { capture: true, passive: true });
+    on(document, 'focusin', onFocus);
+    on(document, 'visibilitychange', onAnswer);
+    on(window, 'pageshow', onAnswer);
+    on(document, 'keydown', onKey);
+    on(document, 'pointerdown', onPress, true);
+    on(root, 'pointerenter', onEnter);
+    on(root, 'pointerleave', onLeave);
+    on(root, 'focusout', onFrame);
+    if (window.ResizeObserver) {
+      size = new ResizeObserver(function(){ if (state !== 'off') { if (at) clamp(); publish(); } });
+      size.observe(root);
+      stops.push(function(){ size.disconnect(); });
+    }
+  }
+  function off(){
+    state = 'off';
+    while (stops.length) stops.pop()();
+    clearTimeout(scrolled); cancelAnimationFrame(frame); scrolled = 0; frame = 0;
+    var inside = root.contains(document.activeElement);
+    draw('');
+    publish();
+    if (inside && from && from.isConnected) from.focus({ preventScroll: true });
+    from = null;
+  }
+  function open(){
+    if (!root.isConnected) document.body.appendChild(root);
+    if (state !== 'reopened') from = root.contains(document.activeElement) ? null : document.activeElement;
+    start();
+    state = 'reopened'; at = null; hover = false;
+    if (root.contains(document.activeElement)) document.activeElement.blur();
+    layout(true);
+    root.focus({ preventScroll: true });
+  }
+  function close(){
+    var lost = root.contains(document.activeElement) && !from;
+    off();
+    if (wanted()) show();
+    if (lost && state === 'pill') pill.focus({ preventScroll: true });
+  }
+  function show(){ start(); state = 'waiting'; layout(true); }
+
   window.bmCookieConsent = read;
-  window.bmCookieSettings = function(){ show(true); };
+  window.bmCookieSettings = open;
+  pill.onclick = open;
+  document.getElementById('bm-cookie-accept').onclick = function(){ setConsent('accepted'); };
+  document.getElementById('bm-cookie-decline').onclick = function(){ setConsent('declined'); };
   // A choice stored as localStorage.bm_cookie_ok, which the server can't
   // read, is carried forward as an explicit accept and the key is removed.
-  // Automated browsers (navigator.webdriver) get no banner, so it does not
-  // cover the page under test. Their consent stays unset, which already
-  // means no analytics; bmCookieSettings() still shows it on demand.
-  if (!read() && !navigator.webdriver) {
-    try {
-      if (localStorage.getItem('bm_cookie_ok') === '1') {
-        setConsent('accepted');
-        localStorage.removeItem('bm_cookie_ok');
-      } else {
-        show(true);
-      }
-    } catch(e) { show(true); /* localStorage may be blocked */ }
+  if (wanted()) {
+    var stored = false;
+    try { stored = localStorage.getItem('bm_cookie_ok') === '1'; if (stored) localStorage.removeItem('bm_cookie_ok'); } catch(e) { /* storage may be blocked */ }
+    if (stored) setConsent('accepted');
+    else show();
   }
-  var accept = document.getElementById('bm-cookie-accept');
-  var decline = document.getElementById('bm-cookie-decline');
-  if (accept) accept.onclick = function(){ setConsent('accepted'); };
-  if (decline) decline.onclick = function(){ setConsent('declined'); };
 })();
 </script>`
 }
+
+// cookieButtonStyle is shared by Accept and Decline: neither choice is drawn
+// smaller or weaker than the other.
+const cookieButtonStyle = `flex:1 1 0;min-width:64px;min-height:30px;padding:4px 12px;border-radius:6px;border:1px solid #52525b;background:var(--bm-cookie-button-bg,#27272a);color:var(--bm-cookie-button-fg,#e4e4e7);font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;`
 
 // analyticsDefaultNotice is what the banner says unless the app sets
 // seo.cookie_notice. It describes only the framework's own analytics: a

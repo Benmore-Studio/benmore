@@ -4,6 +4,7 @@ const csrf = document.querySelector('meta[name="csrf-token"]').content;
 // 2+3. Sign up / sign in. POST JSON so the server answers with a status:
 // a form-encoded POST always answers 303 (back to the page with ?error=
 // on failure), fetch follows it, and res.ok is true for a wrong password.
+// `Accept: application/json` on a form-encoded POST gets the JSON answer too.
 // (Or use bm.auth.signUp / bm.auth.signIn from 'bm', which do exactly this.)
 async function authPost(path, fields) {
   const res = await fetch(path, {
@@ -13,15 +14,19 @@ async function authPost(path, fields) {
     body: JSON.stringify(fields),
   });
   const data = await res.json().catch(() => ({}));
-  // 400/401/403/429 {ok:false, error} (403 email_verification_required adds a message to show)
+  // 400/401/403/429 {ok:false, error, code} - the codes are in redirects (403 email_verification_required adds a message to show)
   if (!res.ok) throw new Error(data.message || data.error || 'Request failed');
-  // A second step (emailed code, authenticator code, MFA enrollment): no session yet.
-  if (data.otp_required || data.mfa_required || data.mfa_setup_required) {
+  // A second step (emailed code, authenticator code, MFA enrollment, a temporary
+  // password to replace): go where the server says, or the person cannot finish.
+  if (data.otp_required || data.mfa_required || data.mfa_setup_required || data.password_change_required) {
     location.href = data.redirect;
     return new Promise(() => {});
   }
   return data.user; // 200 {ok:true, user} + session cookie
 }
+
+// Before a new password is sent: what the server would refuse, or null.
+// import bm from 'bm'; hint.textContent = bm.auth.passwordProblem(input.value) ?? '';
 
 async function signUp({ email, password, first_name }) {
   await authPost('/signup', { email, password, first_name });
@@ -33,10 +38,13 @@ async function signIn({ email, password }) {
   location.href = '/';
 }
 
-// 4. Who's logged in? Returns 401 when anonymous.
+// 4. Who's logged in? 401 means nobody. Any other failure (429, 502) says
+// nothing about the session, so do not treat it as signed out.
 async function whoami() {
   const res = await fetch('/api/_auth/profile', { credentials: 'same-origin' });
-  return res.ok ? res.json() : null;
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error('Could not check who is signed in');
+  return res.json();
 }
 
 // 5. Sign out.

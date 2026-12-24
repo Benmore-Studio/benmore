@@ -32,7 +32,7 @@ func flowFailureReason(stepType string, err error) string {
 		}
 		return false
 	}
-	if has("unresolved template reference") {
+	if has("unresolved template reference", flowNoValueText) {
 		return "a ${{ }} reference in the step had no value when it ran"
 	}
 	switch stepType {
@@ -82,7 +82,13 @@ func flowFailureReason(stepType string, err error) string {
 		switch {
 		case has("paginate:"):
 			return "the step's paginate block cannot be run as written"
-		case has("ssrf", "private", "blocked"):
+		case has("context canceled"):
+			return "the caller disconnected"
+		case has("the url is empty"):
+			return "the outbound URL was empty"
+		case has("did not resolve"):
+			return "the upstream host could not be resolved"
+		case has("security: blocked"):
 			return "the outbound URL was refused"
 		case has("success_when"):
 			return "the response did not meet success_when"
@@ -138,6 +144,9 @@ func flowFailureReason(stepType string, err error) string {
 	case "email":
 		if has("attachment") {
 			return "an attachment could not be built, so nothing was sent"
+		}
+		if has("`to` is empty") {
+			return "the email had no recipient"
 		}
 		return "the email could not be sent"
 	case "sms":

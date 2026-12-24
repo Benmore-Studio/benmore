@@ -33,9 +33,9 @@ import (
 // rollbackUnlessHandled fires and finalizes the tx; on the normal
 // success/error paths it becomes a no-op.
 //
-// Both runCronJob (cron.go) and executeFlowJob (below) need it: a panic
+// Both runCron (cron.go) and runFlowJob (below) need it: a panic
 // inside executeSteps unwinds straight past the commit/rollback logic to an
-// OUTER recover() (runCronJob's own, or processNextJob's top-level one),
+// OUTER recover() (runCron's own, or processNextJob's top-level one),
 // which only logs the panic and does not finalize the *sql.Tx. Without the
 // guard its connection would not return to the pool, and under SQLite WAL
 // an unreturned write-tx holds the app's write lock until restart. See
@@ -122,6 +122,9 @@ func EnsureJobsTable(db *sql.DB) {
 	// its original position and never jumps behind later stages. Best-effort
 	// ALTER covers fresh + upgraded tables.
 	db.Exec("ALTER TABLE _benmore_jobs ADD COLUMN not_before DATETIME")
+	// How many rows a completed cron or flow job wrote; NULL for other job
+	// types and for a run that did not complete.
+	db.Exec("ALTER TABLE _benmore_jobs ADD COLUMN rows_written INTEGER")
 	// Partial index over ONLY the pending, backing-off rows (not_before set).
 	// processNextJob's scoped ordering gate runs a correlated NOT EXISTS looking
 	// for an earlier same-project predecessor that is currently in backoff; that
@@ -846,14 +849,16 @@ func processNextJob(app *App) (worked bool) {
 		jobErr = appMCPEffectGate(app, data)
 	}
 
-	cronRan := false // runCronJob reports its own failures
+	// Rows the run's SQL wrote; only a cron or flow job counts them.
+	var rowsWritten any
+	cronRan := false // runCron reports its own failures
 	switch {
 	case jobErr != nil:
 	case jobType == "hook":
 		jobErr = executeHookJob(app, data)
 	case jobType == "cron":
 		cronRan = true
-		jobErr = executeCronJob(app, flowName, data)
+		rowsWritten, jobErr = runQueuedCron(app, flowName, data)
 	case jobType == "webhook_subscription":
 		jobErr = executeWebhookSubscriptionJob(data, app)
 	case jobType == appMCPTransferJobType:
@@ -863,7 +868,7 @@ func processNextJob(app *App) (worked bool) {
 			jobErr = run(app, flowName, data)
 			break
 		}
-		jobErr = executeFlowJob(app, flowName, data)
+		rowsWritten, jobErr = runFlowJob(app, flowName, data)
 	}
 
 	// Every terminal/transition below clears lease_expires_at so a finished or
@@ -907,10 +912,10 @@ func processNextJob(app *App) (worked bool) {
 			if finishJobRow(app, id, attempts+1, "UPDATE _benmore_jobs SET status = 'failed', error = ?, completed_at = datetime('now'), lease_expires_at = NULL"+claimed, errText, id, attempts+1) {
 				appMCPRecordEffectTelemetry(app, data, appMCPJobEffectOutcome(jobErr), 1)
 				// A cron run reports its own failure with the job and step
-				// (runCronJob); a second job_failed report would report
+				// (runCron); a second job_failed report would report
 				// every failed run twice.
 				if !cronRan {
-					reportError(app, errorEvent{Source: "server", Kind: "job", Level: "error", Type: "job_failed", Message: errText, Handled: true, Tags: map[string]string{"job_type": jobType, "flow": flowName, "attempts": fmt.Sprint(attempts + 1)}})
+					reportError(app, errorEvent{Source: "server", Kind: "job", Level: "error", Type: "job_failed", Message: errText, Culprit: jobCulprit(jobType, flowName, jobErr), Handled: true, Tags: map[string]string{"job_type": jobType, "flow": flowName, "attempts": fmt.Sprint(attempts + 1)}})
 				}
 			}
 			log.Printf("JOB FAILED [%s/%s] #%d: %s (no more retries)", jobType, flowName, id, errText)
@@ -935,7 +940,7 @@ func processNextJob(app *App) (worked bool) {
 			log.Printf("JOB RETRY [%s/%s] #%d: %s (attempt %d, not_before %s)", jobType, flowName, id, errText, attempts+1, notBefore.Format("15:04:05"))
 		}
 	default:
-		if finishJobRow(app, id, attempts+1, "UPDATE _benmore_jobs SET status = 'completed', completed_at = datetime('now'), lease_expires_at = NULL"+claimed, id, attempts+1) {
+		if finishJobRow(app, id, attempts+1, "UPDATE _benmore_jobs SET status = 'completed', rows_written = ?, completed_at = datetime('now'), lease_expires_at = NULL"+claimed, rowsWritten, id, attempts+1) {
 			appMCPRecordEffectTelemetry(app, data, appMCPJobEffectOutcome(nil), 1)
 		}
 	}
@@ -1195,7 +1200,9 @@ func startJobLeaseHeartbeat(app *App, id int64, attempt int) func() {
 // production; job types never reach it from a payload.
 var testJobExecutors = map[string]func(app *App, flowName string, data map[string]any) error{}
 
-func executeFlowJob(app *App, flowName string, data map[string]any) error {
+// runFlowJob runs a queued flow and returns how many rows its SQL wrote
+// (flowWriteLog.rowsWritten).
+func runFlowJob(app *App, flowName string, data map[string]any) (int64, error) {
 	var targetFlow *Flow
 	// Snapshot app.Flows under the lock: reloadAppConfig reassigns it on hot
 	// reload, and this is the busiest reader (every flow job + the scheduler
@@ -1211,10 +1218,13 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 		}
 	}
 	if targetFlow == nil {
-		return fmt.Errorf("flow not found: %s", flowName)
+		return 0, fmt.Errorf("flow not found: %s", flowName)
 	}
 	if targetFlow.Command != nil || targetFlow.Trigger.Type == "command" {
-		return fmt.Errorf("command declarations cannot execute as ordinary jobs")
+		return 0, fmt.Errorf("command declarations cannot execute as ordinary jobs")
+	}
+	if targetFlow.asksStepUp() {
+		return 0, jobNotRetryable{errFlowStepUpUnattended}
 	}
 
 	// An async HTTP flow's payload is request input; restore its taint set so
@@ -1231,13 +1241,13 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 	computedKeys := takeFlowComputedKeys(data)
 	actor, err := takeFlowJobActor(data)
 	if err != nil {
-		return jobNotRetryable{err}
+		return 0, jobNotRetryable{err}
 	}
 	var session *Session
 	if actor != nil {
 		session, err = flowJobActorLive(app, targetFlow, actor, data)
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 	ctx := &FlowContext{
@@ -1252,6 +1262,7 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 		queuedBody:    queuedBody,
 		computedKeys:  computedKeys,
 		backgroundRun: true,
+		runLog:        &flowRunLog{flow: flowName},
 	}
 	// An async HTTP flow's request fields named like a step id, set key or
 	// loop variable were put in the shadow store before queuing;
@@ -1288,6 +1299,9 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 			}
 		}
 	}
+	if err := bindQueueFlowInputs(ctx, targetFlow, data); err != nil {
+		return 0, err
+	}
 	// guard guarantees the *sql.Tx is finalized exactly once on every path -
 	// success (commit), step failure (rollback), AND a panic inside
 	// executeSteps. See the txCommitGuard doc comment above for the full
@@ -1298,7 +1312,7 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 	if targetFlow.Transaction {
 		tx, err := app.DB.BeginTx(withWriteTxLabel(context.Background(), "job:"+flowName), nil)
 		if err != nil {
-			return fmt.Errorf("begin transaction: %w", err)
+			return 0, fmt.Errorf("begin transaction: %w", err)
 		}
 		ctx.Tx = tx
 		guard = &txCommitGuard{tx: tx}
@@ -1315,7 +1329,7 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 				log.Printf("job flow %s: tx rollback error: %s", flowName, rbErr)
 			}
 			announceFlowWrites(ctx, false)
-			return flowRunFailure(ctx, ctx.Error)
+			return 0, flowRunFailure(ctx, ctx.Error)
 		}
 		commitErr := ctx.Tx.Commit()
 		// Whether Commit succeeded or failed, the tx is done from
@@ -1324,14 +1338,14 @@ func executeFlowJob(app *App, flowName string, data map[string]any) error {
 		guard.MarkHandled()
 		announceFlowWrites(ctx, commitErr == nil)
 		if commitErr != nil {
-			return fmt.Errorf("commit transaction: %w", commitErr)
+			return 0, fmt.Errorf("commit transaction: %w", commitErr)
 		}
-		return nil
+		return ctx.Writes.rowsWritten(), nil
 	}
 	announceFlowWrites(ctx, false)
 	// The step error leaves the run redacted against its own env and
 	// secret-derived values, as the synchronous path logs it.
-	return flowRunFailure(ctx, ctx.Error)
+	return ctx.Writes.rowsWritten(), flowRunFailure(ctx, ctx.Error)
 }
 
 // restoreJobRowIntegers turns a queued row's whole numbers back into the
@@ -1426,6 +1440,10 @@ func executeHookJob(app *App, data map[string]any) error {
 		owner := hookRowText(rowData, "user_id")
 		refreshes := make([]hookRefresh, 0, len(targets))
 		for _, target := range targets {
+			if target == sessionStateTable {
+				announceSessionState(app, 0)
+				continue
+			}
 			groupID, userID, public := triggeredWriteScope(app, target, tenant, owner)
 			refreshes = append(refreshes, hookRefresh{table: target, groupID: groupID, userID: userID, public: public})
 		}
@@ -1790,7 +1808,7 @@ func RegisterJobsAPI(mux appRouteRegistrar, app *App) {
 		status := r.URL.Query().Get("status") // optional filter: pending, running, completed, failed
 		limit := min(max(queryInt(r, "limit", 50), 1), 500)
 
-		query := "SELECT id, job_type, flow_name, status, attempts, max_attempts, error, run_at, started_at, completed_at, created_at FROM _benmore_jobs"
+		query := "SELECT id, job_type, flow_name, status, attempts, max_attempts, rows_written, error, run_at, started_at, completed_at, created_at FROM _benmore_jobs"
 		var args []any
 		if status != "" {
 			query += " WHERE status = ?"

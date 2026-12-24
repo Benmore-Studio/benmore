@@ -86,7 +86,7 @@ func RegisterPresenceRoutes(mux appRouteRegistrar, app *App) {
 		}
 		decodeErr := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body)
 		if !isBearerAuth(r) && !(body.CSRF != "" && validateCSRFToken(r, body.CSRF)) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if decodeErr != nil {

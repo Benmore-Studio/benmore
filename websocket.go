@@ -119,6 +119,9 @@ type wsClientMsg struct {
 	Tables  []string        `json:"tables,omitempty"`
 	Room    string          `json:"room,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`
+	// Ack asks for a `joined` frame when a join succeeds. A client that does
+	// not ask gets no new frame type.
+	Ack bool `json:"ack,omitempty"`
 }
 
 type wsServerMsg struct {
@@ -583,6 +586,15 @@ func wsReadLoop(client *wsClient, app *App) {
 					// user_id so clients can update presence lists.
 					if !alreadyJoined {
 						broadcastToRoom(client, msg.Room, "presence", json.RawMessage([]byte(`{"join":true}`)))
+					}
+					// The connection is in the room from here on: a message
+					// sent after this frame was queued reaches it.
+					if msg.Ack {
+						joined, _ := json.Marshal(wsServerMsg{Type: "joined", Room: msg.Room})
+						select {
+						case client.send <- joined:
+						default:
+						}
 					}
 				}
 			case "leave":

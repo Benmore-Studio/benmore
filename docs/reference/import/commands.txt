@@ -4,3 +4,4 @@ benmore import <app> --sql <dump.sql[.gz]>       # Mode B: owner-only SQL restor
 benmore import <app> <table> <file> --dir PATH   # self-hosted target (<app> is an http(s):// URL)
 
 benmore import myapp products products.csv
+benmore import <app> <table> <file> --replace --confirm        # delete the table's rows and load the file, in one transaction (owner only)

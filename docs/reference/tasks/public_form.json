@@ -22,7 +22,7 @@
       "Set the owner's address once: `benmore env <app> set OWNER_EMAIL=<address>`. Without it the job fails (GET /api/_jobs lists it for an admin) and the message row is kept, unstamped.",
       "The email is queued, not sent in the request: a `transaction: true` flow refuses `run: email`, and a mail failure never loses the visitor's message (`flows.transactional_sends`).",
       "The limit is per client address, not per person; several visitors behind one address share it (`flows.gotchas_request_input`).",
-      "The form mails only the owner. Mailing an address a visitor typed lets a stranger cause bounces on your sender (`email.gotchas`).",
+      "The form mails only the owner. Mailing an address a visitor typed lets a stranger cause bounces on your sender (`email.sending_health`).",
       "From page code: `bm.flows.contact({}, { name, email, message })` (path parameters first, then the body)."
     ],
     "read_next": [

@@ -40,6 +40,7 @@ const realtimeDispatchQueueSize = 4096
 type realtimeChange struct {
 	table, action, groupID string
 	userID                 int64
+	at                     time.Time // when it was raised, after the write's COMMIT
 }
 
 type realtimeDispatchItem struct {
@@ -71,6 +72,7 @@ func dispatchRealtimeChange(app *App, change realtimeChange) {
 	if app == nil {
 		return
 	}
+	change.at = time.Now()
 	realtimeDispatchers.mu.Lock()
 	d := realtimeDispatchers.m[app]
 	if d == nil || d.closed {
@@ -302,7 +304,14 @@ func deliverRealtimeChange(app *App, change realtimeChange) {
 		deliverRealtimeRefresh(app)
 		return
 	}
+	if change.table == sessionStateTable {
+		deliverSessionChanged(app, change.userID, change.at)
+		return
+	}
 	policyView := realtimePolicySnapshot(app)
+	if sessionStateWrite(policyView, change.table) {
+		defer deliverSessionChanged(app, 0, change.at)
+	}
 	audience := realtimeAudienceFor(policyView, change.table, change.groupID, change.userID)
 
 	sseMsg := fmt.Sprintf(`{"table":"%s","action":"%s"}`, change.table, change.action)

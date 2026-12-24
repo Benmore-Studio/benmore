@@ -573,7 +573,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -704,6 +704,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "roles grant", fmt.Errorf("grant user_id=%d role=%s: %w", uid, role, err), "grant failed")
 			return
 		}
+		announceSessionState(app, uid)
 		httpJSON(w, http.StatusOK, map[string]any{
 			"user_id":    uid,
 			"role":       role,
@@ -723,7 +724,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -817,6 +818,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "roles update", err, "update failed")
 			return
 		}
+		announceSessionState(app, uid)
 		httpJSON(w, http.StatusOK, map[string]any{"status": "updated"})
 	})
 
@@ -844,7 +846,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -929,6 +931,7 @@ func RegisterRoleRoutes(mux appRouteRegistrar, app *App) {
 			serverErrorJSON(w, r, app, "roles revoke", err, "revoke failed")
 			return
 		}
+		announceSessionState(app, uid)
 		httpJSON(w, http.StatusOK, map[string]any{"status": "revoked", "group_id": auditScope})
 	})
 }

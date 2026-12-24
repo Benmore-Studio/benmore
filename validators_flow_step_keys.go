@@ -39,6 +39,9 @@ type flowStepTypeKeys struct {
 	with []string
 	// anyWith: every `with:` key is data (the variables of `run: set`).
 	anyWith bool
+	// mustSucceed says why a failure of this step type cannot be stepped over:
+	// it takes no `continue_on_error`. "" when it can.
+	mustSucceed string
 }
 
 var (
@@ -47,7 +50,14 @@ var (
 	// an `if:`.
 	flowStepRootKeysEvery = []string{"id", "run", "if", "else", "on_error"}
 	// Read at the root of every step that is one action, not a block.
-	flowStepRootKeysAction = []string{"retry", "retry_delay"}
+	flowStepRootKeysAction = []string{"retry", "retry_delay", "continue_on_error"}
+)
+
+// mustSucceed values of the table.
+const (
+	flowStepAnswers     = "is the step that answers the request, and a failed answer has nothing to continue to; `on_error:` can answer something else"
+	flowStepGivesValues = "gives the later steps the values they read"
+	flowStepEndsAccess  = "must stop the flow when it fails"
 )
 
 // flowStepKeyTable is the SINGLE SOURCE OF TRUTH for the keys each step type
@@ -66,7 +76,7 @@ var flowStepKeyTable = map[string]flowStepTypeKeys{
 	"sql_dynamic": {root: []string{"query", "expect_rows"}, with: []string{"query", "expect_rows"}},
 	"api": {root: []string{"timeout"}, with: []string{
 		"method", "url", "auth", "headers", "query", "json", "form", "body",
-		"sign", "handled_statuses", "paginate", "success_when", "timeout",
+		"sign", "handled_statuses", "paginate", "success_when", "max_bytes", "body_upload", "timeout",
 	}},
 	"compute":    {root: []string{"timeout"}, with: []string{"module", "function", "args", "timeout"}},
 	"transcribe": {root: []string{"timeout"}, with: []string{"file", "model", "language", "timeout"}},
@@ -76,25 +86,28 @@ var flowStepKeyTable = map[string]flowStepTypeKeys{
 	}},
 	"sms":        {with: []string{"to", "body", "text"}},
 	"webhook":    {with: []string{"url", "body", "payload"}},
-	"redirect":   {with: []string{"to", "allow_hosts"}},
-	"respond":    {with: []string{"status", "body", "json", "content_type", "headers", "session_from", "sign_in_code"}},
-	"serve_file": {with: []string{"path", "disposition", "filename", "expires_in", "record"}},
+	"redirect":   {with: []string{"to", "allow_hosts", "allow_schemes"}, mustSucceed: flowStepAnswers},
+	"respond":    {with: []string{"status", "body", "json", "content_type", "headers", "session_from", "sign_in_code"}, mustSucceed: flowStepAnswers},
+	"serve_file": {with: []string{"path", "disposition", "filename", "expires_in", "record"}, mustSucceed: flowStepAnswers},
 	"proxy": {root: []string{"timeout"}, with: []string{
 		"url", "method", "auth", "headers", "body", "json",
 		"content_types", "max_bytes", "timeout", "disposition", "filename", "cache_control", "path_slashes",
-	}},
+	}, mustSucceed: flowStepAnswers},
 	"delete_upload":          {with: []string{"path", "record"}},
 	"inspect_private_upload": {with: []string{"source_path", "kind", "record", "normalize"}},
 	"extract_text":           {with: []string{"source_path", "ocr", "record"}},
 	"render_pdf_signatures":  {with: []string{"source_path", "source_sha256", "placements_json", "flatten", "record"}},
 	"convert_to_pdf":         {with: []string{"source_path", "record"}},
 	"export_docx":            {with: []string{"source_path", "record"}},
-	"purge_current_user":     {with: []string{"confirm"}},
-	"revoke_user_sessions":   {with: []string{"user_id"}},
+	"purge_current_user":     {with: []string{"confirm"}, mustSucceed: flowStepEndsAccess},
+	"revoke_user_sessions":   {with: []string{"user_id"}, mustSucceed: flowStepEndsAccess},
+	"end_sessions":           {with: []string{"user_id"}, mustSucceed: flowStepEndsAccess},
+	"oauth_token":            {with: []string{"provider"}, mustSucceed: flowStepGivesValues},
 	"broadcast":              {with: []string{"room", "payload"}},
-	"notify":                 {with: []string{"user_id", "title", "body", "type", "link"}},
-	"parse":                  {with: []string{"source"}},
-	"set":                    {anyWith: true},
+	"notify":                 {with: []string{"user_id", "title", "body", "type", "link", "sender_id"}},
+	"log":                    {with: []string{"message", "level"}},
+	"parse":                  {with: []string{"source"}, mustSucceed: flowStepGivesValues},
+	"set":                    {anyWith: true, mustSucceed: flowStepGivesValues},
 	"if":                     {block: true, root: []string{"steps"}},
 	"for_each":               {block: true, root: []string{"for_each", "as", "steps"}},
 	"parallel":               {block: true, root: []string{"steps"}},
@@ -108,7 +121,7 @@ func (k flowStepTypeKeys) readsRoot(key string) bool {
 	case key == "with":
 		return k.anyWith || len(k.with) > 0
 	}
-	return !k.block && slices.Contains(flowStepRootKeysAction, key)
+	return !k.block && slices.Contains(flowStepRootKeysAction, key) && (key != "continue_on_error" || k.mustSucceed == "")
 }
 
 // readsWith reports whether a step of this type reads key under `with:`.
@@ -295,6 +308,9 @@ func (w *flowStepKeyWalk) step(job, path string, s FlowStepGHA, raw map[string]a
 	// executeSteps, which retries it and runs its handler; any other child's
 	// own modifiers are never looked at.
 	if parallelChild && (strings.TrimSpace(s.If) == "" || runType == "if") {
+		if _, present := raw["continue_on_error"]; present && keys.readsRoot("continue_on_error") {
+			refuse("`continue_on_error` is not read on a direct child of `run: parallel`: the block fails with a child's first error. Gate the child with an `if:` of its own, or handle the failure on the parallel block with `on_error:`.")
+		}
 		for _, key := range []string{"on_error", "retry", "retry_delay"} {
 			if _, present := raw[key]; present && keys.readsRoot(key) {
 				note("`%s` is ignored on a direct child of `run: parallel`: the block runs each child once and fails with the first error (only a child gated by its own `if:` is retried and runs its handler). Put `on_error:` on the parallel block.", key)
@@ -353,6 +369,11 @@ func flowStepRootKeyRefusal(key, written, runType, kind string) string {
 		return fmt.Sprintf("%s is not read on %s: it names the loop variable of a `for_each:` step.", written, kind)
 	case "with":
 		return fmt.Sprintf("%s is not read on %s, which has no options of its own. Put `with:` on the step that needs it, under `steps:`.", written, kind)
+	case "continue_on_error":
+		if block {
+			return fmt.Sprintf("%s is on %s. Put it on the step inside that may fail: the block then goes on with its next step, and a loop with its next item.", written, kind)
+		}
+		return fmt.Sprintf("%s is on %s, which %s. Remove it.", written, kind, flowStepKeyTable[runType].mustSucceed)
 	case "retry", "retry_delay":
 		return fmt.Sprintf("%s is on %s. A retried block runs its steps again from the top, those that already succeeded included, and still fails with the first error. Put `retry:` on the step that should be retried.", written, kind)
 	}
@@ -388,6 +409,18 @@ func flowStepNoStatement(s FlowStepGHA, runType string) string {
 		return "its query holds only a comment or whitespace"
 	}
 	return ""
+}
+
+// flowStepsWithoutContinue lists the action step types that take no
+// `continue_on_error`.
+func flowStepsWithoutContinue() []string {
+	var out []string
+	for _, runType := range slices.Sorted(maps.Keys(flowStepKeyTable)) {
+		if flowStepKeyTable[runType].mustSucceed != "" {
+			out = append(out, "`"+runType+"`")
+		}
+	}
+	return out
 }
 
 // flowStepKeysReference renders flowStepKeyTable for api(at:"flows") →
@@ -426,7 +459,7 @@ func flowStepKeysReference() map[string]any {
 	)
 	return map[string]any{
 		"rule":       "Each step type reads a fixed set of keys (by_type, plus the step-level keys in every_step). A key outside that set is refused when the file is written: the write gate and `benmore check` name the step and the key, and a deployed app logs the same line as a `WARNING` each time it loads its flows. On `run: set` every `with:` key is a variable and may have any name.",
-		"every_step": "Step-level keys go next to `run:`, never under `with:`: `id`, `if`, `else` (the steps to run when the step's `if:` is false, on an `if:` block and on a gated `if:` + `run:` step alike), `on_error`, and on a step that is one action `retry` and `retry_delay`. An `if:` block, a `for_each:` loop and `run: parallel` take no `retry` (a retried block would run its finished steps again; put `retry:` on the step to retry), no `with:` and no `timeout`. `steps:` belongs to those three only, `for_each:` and `as:` to the loop only: next to a `run:` they would be dropped and the step would run once. What each does: `step_retry` (retry, retry_delay), `on_error`, `else`, `for_each`, `parallel`.",
+		"every_step": "Step-level keys go next to `run:`, never under `with:`: `id`, `if`, `else` (the steps to run when the step's `if:` is false, on an `if:` block and on a gated `if:` + `run:` step alike), `on_error`, and on a step that is one action `retry`, `retry_delay` and `continue_on_error` (not on " + strings.Join(flowStepsWithoutContinue(), ", ") + "). An `if:` block, a `for_each:` loop and `run: parallel` take no `retry` (a retried block would run its finished steps again; put `retry:` on the step to retry), no `continue_on_error`, no `with:` and no `timeout`. `steps:` belongs to those three only, `for_each:` and `as:` to the loop only: next to a `run:` they would be dropped and the step would run once. What each does: `step_retry` (retry, retry_delay), `continue_on_error`, `on_error`, `else`, `for_each`, `parallel`.",
 		"by_type":    byType,
 		"timeout":    "`timeout` caps a `run: api`, `run: proxy`, `run: compute` or `run: transcribe` step. Write it under `with:` or at the step root; when both are set the step root wins. No other step type can be cut off, and `timeout` is refused on it at either position.",
 		"sql":        "A SQL step's statement is `query:` at the step root or `with.query` (not `with.sql`); written in both places with different text it is refused. `params` binds at either position on `run: sql`; `run: sql_dynamic` binds nothing and refuses `params`. A SQL step with no statement (no query, an empty one, one that is only a comment) is refused, and at run time it fails the flow with `no SQL statement`; a `run: sql_dynamic` template that renders nothing fails the same way.",

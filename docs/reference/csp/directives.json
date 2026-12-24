@@ -1,9 +1,11 @@
 {
   "script_src": "JavaScript origins in default mode or exact quoted SHA-256 hashes in strict mode.",
   "style_src": "stylesheet sources (Mapbox GL CSS, custom CDN themes)",
-  "img_src": "image sources, including map tiles (OSM: https://*.tile.openstreetmap.org)",
+  "img_src": "image sources, including map tiles (OSM: https://*.tile.openstreetmap.org). 'self', data: and blob: are included, so an image made in the page (URL.createObjectURL) shows without an entry",
+  "media_src": "<audio> and <video> sources on another host. 'self', data:, blob: and the media CDN are included",
   "font_src": "@font-face sources",
   "connect_src": "XHR / fetch / WebSocket destinations (Mapbox tile API: https://api.mapbox.com; a WebSocket feed: wss://stream.example.com)",
-  "frame_src": "iframe sources (Google Maps embed: https://www.google.com, Stripe checkout: https://js.stripe.com)",
-  "strict_scripts": "Boolean, default false. Restrict scripts to this origin and approved hashes (see strict_scripts)."
+  "frame_src": "iframe sources (Google Maps embed: https://www.google.com, Stripe checkout: https://js.stripe.com, video players in Markdown: https://www.youtube.com https://player.vimeo.com)",
+  "worker_src": "Web Worker sources, for example \"blob:\" for a library that starts its worker from a blob URL. Unset, workers follow script_src; set, they load from this origin and the listed sources. With strict_scripts only 'self' and blob: are accepted",
+  "strict_scripts": "true, false (default) or report. true restricts scripts to this origin and approved hashes; report blocks nothing and names in the browser console what true would block (see strict_scripts)."
 }

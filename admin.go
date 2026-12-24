@@ -60,7 +60,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			// The page lists _benmore_feedback: hidden in admin.yaml, it
 			// answers like the table's own pages.
 			if app.adminConfig().IsTableHidden(adminFeedbackTable) {
-				notFoundHandler(app)(w, r)
+				notFoundHandler(app, app.DevMode)(w, r)
 				return
 			}
 			ServeFeedbackAdmin(w, r, app)
@@ -110,6 +110,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			// sql_dynamic refuses it and identity/reserved keys are dropped.
 			RequestKeys: make(map[string]bool),
 			Writes:      newFlowWriteLog(),
+			runLog:      &flowRunLog{flow: targetFlow.Name},
 		}
 		// Populate context with form values
 		for k, v := range r.Form {
@@ -249,7 +250,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 	// Admin API for inline editing
 	mux.HandleFunc("POST /_admin/api/", adminAuth(func(w http.ResponseWriter, r *http.Request) {
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "Invalid CSRF token", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF token")
 			return
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/_admin/api/")
@@ -264,7 +265,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 		// are otherwise reached only through routes registered per table:
 		// same name check as the admin pages (serveAdminTable).
 		if !isValidColumnName(table) {
-			notFoundHandler(app)(w, r)
+			notFoundHandler(app, app.DevMode)(w, r)
 			return
 		}
 		// A table admin.yaml hides is not written, and framework tables other
@@ -297,7 +298,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc("POST /_admin/set-role", adminAuth(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if !validateCSRF(r) {
-			httpError(w, "Invalid CSRF token", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF token")
 			return
 		}
 		// The role is a column of the users table: hidden or read-only in
@@ -385,6 +386,7 @@ func RegisterAdminRoutes(mux appRouteRegistrar, app *App) {
 			serverError(w, r, app, "set role", err, "Role change failed")
 			return
 		}
+		announceSessionState(app, uid)
 		if isHTMX(r) {
 			w.Header().Set("HX-Refresh", "true")
 			return
@@ -1019,18 +1021,18 @@ func adminDashboardRecentActivity(sb *strings.Builder, app *App) {
 
 func serveAdminTable(w http.ResponseWriter, r *http.Request, app *App, table string) {
 	if !isValidColumnName(table) {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	// admin.yaml: hidden tables are not reachable by URL either, even
 	// if an admin guesses the path. Keeps the hide directive honest.
 	if adminTableHidden(app, table) {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	cols, err := GetTableColumns(app.DB, table)
 	if err != nil {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	// admin.yaml `columns:` chooses the columns of the list and of the create
@@ -1234,11 +1236,11 @@ func serveAdminTable(w http.ResponseWriter, r *http.Request, app *App, table str
 
 func serveAdminDetail(w http.ResponseWriter, r *http.Request, app *App, table, id string) {
 	if !isValidColumnName(table) {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	if adminTableHidden(app, table) {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	cols, _ := GetTableColumns(app.DB, table)
@@ -1250,7 +1252,7 @@ func serveAdminDetail(w http.ResponseWriter, r *http.Request, app *App, table, i
 	}
 	rows, err := queryNativeRowsWith(app.DB, app, table, query, args...)
 	if err != nil || len(rows) == 0 {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return
 	}
 	row := adminShownRows(app, table, rows)[0]

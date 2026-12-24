@@ -62,7 +62,7 @@ func notifyTemplated(s string) bool {
 
 // notifyStepKeys are the `with:` keys a notify step reads (the
 // flowStepKeyTable row, in a fixed order for messages).
-var notifyStepKeys = []string{"user_id", "title", "body", "type", "link"}
+var notifyStepKeys = []string{"user_id", "title", "body", "type", "link", "sender_id"}
 
 // ghaNotifyViolation checks every `run: notify` step, at any nesting depth:
 // `with.user_id` and `with.title` are required, each value is text or a whole
@@ -78,7 +78,8 @@ func ghaNotifyViolation(jobName, parent string, steps []FlowStepGHA) string {
 		"      title: \"New task: ${{ steps.task.outputs.title }}\"\n" +
 		"      body: \"Due ${{ steps.task.outputs.due_on }}\"   # optional\n" +
 		"      link: \"/tasks/${{ steps.task.outputs.id }}\"    # optional\n" +
-		"      type: info                                      # optional: info | success | warning | error"
+		"      type: info                                      # optional: info | success | warning | error\n" +
+		"      sender_id: ${{ user.id }}                       # optional: the user it is from"
 	for i, s := range steps {
 		label := fmt.Sprintf("step %d", i)
 		if parent != "" {
@@ -111,7 +112,7 @@ func notifyStepViolation(where string, with map[string]any) string {
 			if strings.HasPrefix(key, "notify_") {
 				hint = fmt.Sprintf(" (`notify_%s` is the hooks.yaml spelling; here it is `%s`)", strings.TrimPrefix(key, "notify_"), strings.TrimPrefix(key, "notify_"))
 			}
-			return where + fmt.Sprintf(": `with.%s` is not a notify option%s; the step takes user_id, title, body, type and link.", key, hint)
+			return where + fmt.Sprintf(": `with.%s` is not a notify option%s; the step takes user_id, title, body, type, link and sender_id.", key, hint)
 		}
 	}
 	for _, key := range notifyStepKeys {
@@ -134,10 +135,13 @@ func notifyStepViolation(where string, with map[string]any) string {
 			return where + fmt.Sprintf(": `with.%s` must be text, got %T.", key, v)
 		}
 	}
-	userID := ghaNotifyText(with["user_id"])
-	if !notifyTemplated(userID) {
+	for _, key := range []string{"user_id", "sender_id"} {
+		userID := ghaNotifyText(with[key])
+		if (key == "sender_id" && userID == "") || notifyTemplated(userID) {
+			continue
+		}
 		if id, err := strconv.ParseInt(strings.TrimSpace(userID), 10, 64); err != nil || id <= 0 {
-			return where + fmt.Sprintf(": `with.user_id` %q is not a user id - write the user's id (a whole number greater than 0) or a `${{ }}` ref that gives one, such as `${{ steps.task.outputs.assignee_id }}`.", userID)
+			return where + fmt.Sprintf(": `with.%s` %q is not a user id - write the user's id (a whole number greater than 0) or a `${{ }}` ref that gives one, such as `${{ steps.task.outputs.assignee_id }}`.", key, userID)
 		}
 	}
 	if strings.TrimSpace(ghaNotifyText(with["title"])) == "" {
@@ -171,6 +175,7 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 	body := interpolateCtx(n.Body, ctx)
 	link := strings.TrimSpace(interpolateCtx(n.Link, ctx))
 	notifType := strings.ToLower(strings.TrimSpace(interpolateCtx(n.Type, ctx)))
+	rawSender := strings.TrimSpace(interpolateCtx(n.SenderID, ctx))
 	notificationBuilt()
 	// An unresolved ref must not create a notification: return before
 	// writing and let the dispatcher report the refs (executeStep).
@@ -183,6 +188,14 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 	userID, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || userID <= 0 {
 		return fmt.Errorf("notify: user_id %q is not a user id (a whole number greater than 0)", truncate(rawID, 40))
+	}
+	// An empty sender_id (a run with no signed-in user) is a notification with
+	// no sender.
+	var senderID int64
+	if rawSender != "" {
+		if senderID, err = strconv.ParseInt(rawSender, 10, 64); err != nil || senderID < 0 {
+			return fmt.Errorf("notify: sender_id %q is not a user id (a whole number greater than 0)", truncate(rawSender, 40))
+		}
 	}
 	if strings.TrimSpace(title) == "" {
 		return fmt.Errorf("notify: `title` is empty after interpolation (template %q)", n.Title)
@@ -200,7 +213,7 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 		mu.Lock()
 		err = notifyRecipientExists(ctx.Tx, userID)
 		if err == nil {
-			id, notifType, err = insertNotification(ctx.execContext(), ctx.Tx, userID, title, body, notifType, link)
+			id, notifType, err = insertNotification(ctx.execContext(), ctx.Tx, userID, senderID, title, body, notifType, link)
 		}
 		mu.Unlock()
 		if err != nil {
@@ -218,7 +231,7 @@ func execStepNotify(ctx *FlowContext, step *FlowStep) error {
 		if err := notifyRecipientExists(ctx.App.DB, userID); err != nil {
 			return notifyStepError(userID, err)
 		}
-		id, notifType, err = insertNotification(ctx.execContext(), ctx.App.DB, userID, title, body, notifType, link)
+		id, notifType, err = insertNotification(ctx.execContext(), ctx.App.DB, userID, senderID, title, body, notifType, link)
 		if err != nil {
 			return notifyStepError(userID, err)
 		}

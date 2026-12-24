@@ -5,6 +5,8 @@
     "auth_templates",
     "custom_domain",
     "flow_example",
+    "send_once",
+    "sending_health",
     "gotchas",
     "cli"
   ]

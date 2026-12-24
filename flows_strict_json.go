@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"unicode/utf8"
@@ -17,19 +18,22 @@ const flowStrictJSONMaxBytes = 32 << 10
 
 var errInvalidStrictJSONRequest = errors.New("invalid strict JSON request")
 
-func flowStrictJSONFlag(value any) (bool, error) {
-	node, ok := value.(yaml.Node)
-	if !ok || node.Kind == 0 {
+func flowStrictJSONFlag(node yaml.Node) (bool, error) {
+	return flowRequestSwitch("strict_json", node)
+}
+
+// flowRequestSwitch reads an on.request switch that must be a YAML boolean:
+// a value read loosely would leave the check it asks for off.
+func flowRequestSwitch(key string, node yaml.Node) (bool, error) {
+	if node.Kind == 0 {
 		return false, nil
 	}
-	if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
-		return false, errors.New("on.request.strict_json must be a YAML boolean (`true` or `false`)")
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
+		if flag, err := strconv.ParseBool(node.Value); err == nil {
+			return flag, nil
+		}
 	}
-	flag, err := strconv.ParseBool(node.Value)
-	if err != nil {
-		return false, errors.New("on.request.strict_json must be a YAML boolean (`true` or `false`)")
-	}
-	return flag, nil
+	return false, fmt.Errorf("on.request.%s must be a YAML boolean (`true` or `false`)", key)
 }
 
 // decodeStrictFlowJSON keeps the decoder's number representation while
@@ -88,7 +92,7 @@ func decodeStrictFlowJSONValue(decoder *json.Decoder) (any, error) {
 		}
 		return object, nil
 	case '[':
-		var array []any
+		array := []any{} // an empty list stays `[]`, never null
 		for decoder.More() {
 			value, err := decodeStrictFlowJSONValue(decoder)
 			if err != nil {

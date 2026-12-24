@@ -66,6 +66,16 @@ type flowWriteLog struct {
 	// sealed are the ones a hipaa run wrote inside its transaction
 	// (sealFlowTxReadAudit): durable only if it commits.
 	reads, sealed []readAuditEntry
+	// rows counts the rows the run's SQL wrote (rowsWritten).
+	rows int64
+}
+
+// rowsWritten is how many rows the run's SQL statements inserted, updated or
+// deleted: each statement's affected count, or its RETURNING rows.
+func (l *flowWriteLog) rowsWritten() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rows
 }
 
 // sealReads records the events written through the run's transaction.
@@ -132,9 +142,10 @@ func newFlowWriteLog() *flowWriteLog {
 
 // add records writes. tenants is the tenant set the statement's returned
 // rows named (only for a single-table write); nil means unknown.
-func (l *flowWriteLog) add(writes []sqlWrite, inTx bool, tenants []string) {
+func (l *flowWriteLog) add(writes []sqlWrite, inTx bool, tenants []string, rows int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.rows += rows
 	for _, w := range writes {
 		e := flowWriteEntry{table: w.Table, action: w.Action, inTx: inTx}
 		if !l.seen[e] {
@@ -240,7 +251,7 @@ func recordFlowSQLWriteRows(ctx *FlowContext, query string, affected int64, rows
 	if statements == 1 && len(writes) == 1 {
 		tenants = flowReturnedTenants(ctx, writes[0].Table, rows)
 	}
-	ctx.Writes.add(writes, ctx.Tx != nil, tenants)
+	ctx.Writes.add(writes, ctx.Tx != nil, tenants, max(affected, int64(len(rows))))
 }
 
 // flowReturnedTenants returns the tenants named by the rows a single-table
@@ -312,9 +323,14 @@ func announceFlowWrites(ctx *FlowContext, committed bool) {
 	}
 	ctx.Writes.settleSealedReads(committed)
 	flushFlowTxReadAudit(ctx)
-	for _, fn := range ctx.Writes.takeCommitted(committed) {
-		fn()
-	}
+	// After the table events: a room message about a row must not arrive
+	// before the event that makes open pages read it.
+	afterCommit := ctx.Writes.takeCommitted(committed)
+	defer func() {
+		for _, fn := range afterCommit {
+			fn()
+		}
+	}()
 	writes := ctx.Writes.take(committed)
 	if len(writes) == 0 {
 		return
@@ -324,9 +340,11 @@ func announceFlowWrites(ctx *FlowContext, committed bool) {
 	// and non-transactional writes and the tenants their rows returned.
 	var order []sqlWrite
 	merged := map[sqlWrite]*flowDurableWrite{}
+	accounts := false
 	for _, w := range writes {
 		name, ok := tables[strings.ToLower(w.Table)]
 		if !ok {
+			accounts = accounts || sessionStateWrite(nil, w.Table)
 			continue
 		}
 		key := sqlWrite{Table: name, Action: w.Action}
@@ -340,6 +358,9 @@ func announceFlowWrites(ctx *FlowContext, committed bool) {
 			m.tenants[g] = true
 		}
 		m.untenanted = m.untenanted || w.untenanted
+	}
+	if accounts {
+		announceSessionState(ctx.App, 0)
 	}
 	for _, key := range order {
 		name, action := key.Table, key.Action
@@ -479,7 +500,8 @@ const flowBroadcastMaxPayload = wsMaxMessageSize
 // execStepBroadcast sends {type:"message", room, from:"server", payload} to
 // every current member of the room in this app (this tenant, in grouped apps).
 // Outputs: steps.<id>.outputs.room and .recipients (connections it was queued
-// for; 0 is not an error - nobody may be in the room).
+// for; 0 is not an error - nobody may be in the room, or the message waits for
+// the run's transaction to commit).
 func execStepBroadcast(ctx *FlowContext, step *FlowStep) error {
 	b := step.Broadcast
 	if b == nil || strings.TrimSpace(b.Room) == "" {
@@ -516,11 +538,28 @@ func execStepBroadcast(ctx *FlowContext, step *FlowStep) error {
 	if ctx.Session != nil {
 		groupID = ctx.Session.EffectiveGroupID()
 	}
-	n, err := BroadcastWSToRoomFromServer(ctx.App, groupID, room, raw)
-	if err != nil {
+	if err := wsServerRoomTarget(ctx.App, groupID, room); err != nil {
 		return fmt.Errorf("broadcast: %w", err)
 	}
-	log.Printf("flows: broadcast step=%q room=%q recipients=%d bytes=%d", step.Name, room, n, len(raw))
+	app, name := ctx.App, step.Name
+	send := func() int {
+		n, err := BroadcastWSToRoomFromServer(app, groupID, room, raw)
+		if err != nil {
+			log.Printf("flows: broadcast step=%q room=%q was not sent: %s", name, room, err)
+			return 0
+		}
+		log.Printf("flows: broadcast step=%q room=%q recipients=%d bytes=%d", name, room, n, len(raw))
+		return n
+	}
+	// In a transaction the message says something that is not true yet, and
+	// never will be if the run rolls back: it waits for the commit, like the
+	// table events. How many it reaches is not known then.
+	n := 0
+	if ctx.Tx != nil && ctx.Writes != nil {
+		ctx.Writes.onCommit(func() { send() })
+	} else {
+		n = send()
+	}
 	ctx.setStepOutput(step.Name, map[string]any{"room": room, "recipients": n})
 	return nil
 }

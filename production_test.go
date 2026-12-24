@@ -20,7 +20,7 @@ func TestNotFoundHandler_APIPathReturnsJSON404(t *testing.T) {
 	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
-	h := notFoundHandler(app)
+	h := notFoundHandler(app, app.DevMode)
 
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		req := httptest.NewRequest(method, "/api/not-a-real-flow", nil)
@@ -53,7 +53,7 @@ func TestNotFoundHandler_NonAPIPathNotJSON(t *testing.T) {
 	t.Parallel()
 	app, cleanup := newTestApp(t)
 	defer cleanup()
-	h := notFoundHandler(app)
+	h := notFoundHandler(app, app.DevMode)
 
 	req := httptest.NewRequest("GET", "/some-missing-page", nil)
 	rec := httptest.NewRecorder()
@@ -115,7 +115,7 @@ func TestStaticHTMLBlocksSymlinkEscape(t *testing.T) {
 	// returns false (no matching servable file) and must not write the
 	// linked file's bytes. Asserting on the return value means that
 	// serving the symlink target fails the test whatever the body holds.
-	handled := serveStaticHTML(rec, req, app)
+	handled := serveStaticHTML(rec, req, app, app.DevMode)
 	if strings.Contains(rec.Body.String(), secret) {
 		t.Fatal("clean HTML symlink response leaked file outside static root")
 	}

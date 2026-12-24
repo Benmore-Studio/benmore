@@ -383,7 +383,7 @@ func RegisterAggregateRoutes(mux appRouteRegistrar, app *App) {
 		// Validate CSRF for mutation
 		if !isBearerAuth(r) {
 			if !validateCSRF(r) {
-				httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+				writeCSRFRefused(w, "invalid CSRF token")
 				return
 			}
 		}

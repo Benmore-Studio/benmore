@@ -167,21 +167,39 @@ func renderAuthVerifyEmail(app *App, r *http.Request, toEmail, introPlain, verif
 // reset emails. Honors emails/auth-reset-password.html if present; else renders
 // the app-branded default shell.
 func renderAuthResetPasswordEmail(app *App, r *http.Request, toEmail, resetURL string) (subject, body string) {
+	return renderResetLinkEmail(app, r, toEmail, resetURL, "Reset your password",
+		"Click the button below to set a new password for your %s account.",
+		"If you didn't request this, you can safely ignore this email - no changes will be made to your account.")
+}
+
+// renderAuthNewAccountEmail is the same link and template for an account an
+// admin made (POST /api/_auth/users): it has no password until the link is
+// used.
+func renderAuthNewAccountEmail(app *App, r *http.Request, toEmail, resetURL string) (subject, body string) {
+	return renderResetLinkEmail(app, r, toEmail, resetURL, "Set your password",
+		"An account was created for you on %s. Click the button below to choose its password.",
+		"If the link has expired, ask for a new one with \"Forgot password\" on the sign-in page.")
+}
+
+func renderResetLinkEmail(app *App, r *http.Request, toEmail, resetURL, heading, introFormat, outro string) (subject, body string) {
 	brand := AppEmailBrand(app, r)
-	defaultSubject := "Reset your password · " + brand.SiteName
+	lifetime := resetLinkLifetime(app)
+	defaultSubject := heading + " · " + brand.SiteName
 	vars := authEmailBrandVars(brand)
 	vars["url"] = resetURL
 	vars["email"] = toEmail
+	vars["expires_minutes"] = int(lifetime.Minutes())
+	vars["intro"] = fmt.Sprintf(introFormat, brand.SiteName)
 	if s, b, ok := renderCustomAuthEmail(app, authEmailResetPasswordTemplate, vars, defaultSubject, resetURL); ok {
 		return s, b
 	}
 	body = RenderBrandedEmail(
 		brand,
-		"Reset your password",
-		fmt.Sprintf("Click the button below to set a new password for your %s account. This link expires in 1 hour.", stdhtml.EscapeString(brand.SiteName)),
-		"Reset password",
+		heading,
+		fmt.Sprintf(introFormat, stdhtml.EscapeString(brand.SiteName))+" This link expires in "+lifetimeText(lifetime)+".",
+		"Set password",
 		resetURL,
-		"If you didn't request this, you can safely ignore this email - no changes will be made to your account.",
+		outro,
 	)
 	return defaultSubject, body
 }
@@ -255,6 +273,21 @@ func renderAuthEmailChangedNotice(app *App, r *http.Request, oldEmail, newEmail 
 		"If you didn't make this change, contact support immediately.",
 	)
 	return defaultSubject, body
+}
+
+// renderAuthMFAResetNotice tells an account that an operator of the app removed
+// its second factor. It is sent outside a request.
+func renderAuthMFAResetNotice(app *App) (subject, body string) {
+	brand := AppEmailBrand(app, nil)
+	name := stdhtml.EscapeString(brand.SiteName)
+	return "Two-step sign-in was turned off · " + brand.SiteName, RenderBrandedEmail(
+		brand,
+		"Two-step sign-in was turned off",
+		fmt.Sprintf("The team that runs %s removed the authenticator from your account and signed it out everywhere. Sign in with your password, then set two-step sign-in up again.", name),
+		"",
+		"",
+		"If you did not ask for this, contact support immediately.",
+	)
 }
 
 // ---- Branded auth confirmation pages ---------------------------------------

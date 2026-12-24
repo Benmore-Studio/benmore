@@ -3,9 +3,8 @@
 package main
 
 // cron.yaml entries decode into structs, and yaml.v3 drops keys a struct
-// doesn't declare, so `enabled: false` (the job keeps running), `timezone:`
-// (schedules stay in the server's local zone), `max_attempt:` or `retries:` (the
-// job stays at-most-once) parse clean and do nothing. The write gate and
+// doesn't declare, so `enabled: false` (the job keeps running), `max_attempt:`
+// or `retries:` (the job stays at-most-once) parse clean and do nothing. The write gate and
 // `benmore check` refuse unknown job keys; a deployed file still loads and
 // each problem is logged.
 
@@ -15,6 +14,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 var (
@@ -98,8 +98,7 @@ func cronStepProblems(where string, raw any) []string {
 var cronKeyHints = map[string]string{
 	"enabled":     "(there is no switch: remove the job, or comment it out, to stop it)",
 	"disabled":    "(there is no switch: remove the job, or comment it out, to stop it)",
-	"timezone":    "(schedules are evaluated in the server process's local time zone)",
-	"tz":          "(schedules are evaluated in the server process's local time zone)",
+	"tz":          "(use `timezone:`)",
 	"cron":        "(use `schedule:`)",
 	"every":       "(use `schedule: \"every 15m\"`)",
 	"retries":     "(use `max_attempts:`)",
@@ -122,6 +121,11 @@ func cronShapeProblems(content string) []string {
 	var problems []string
 	check := func(where string, entry map[string]any, valid map[string]bool) {
 		problems = append(problems, cronSQLProblems(where, entry)...)
+		if zone, ok := entry["timezone"]; ok {
+			if msg := cronTimezoneProblem(zone); msg != "" {
+				problems = append(problems, fmt.Sprintf("cron.yaml %s: %s", where, msg))
+			}
+		}
 		for _, nested := range []string{"run", "steps"} {
 			problems = append(problems, cronStepProblems(where+"."+nested, entry[nested])...)
 		}
@@ -152,6 +156,38 @@ func cronShapeProblems(content string) []string {
 		check(name, entry, cronMapEntryKeys)
 	}
 	return problems
+}
+
+// cronTimezoneProblem explains a `timezone:` value (cron.yaml, on.schedule)
+// that names no zone; a deployed file with one runs in the server's zone.
+func cronTimezoneProblem(value any) string {
+	name, _ := value.(string)
+	if _, err := time.LoadLocation(name); err == nil && name != "" && name != "Local" {
+		return ""
+	}
+	return fmt.Sprintf("timezone: %v is not a time zone. Use an IANA name such as America/New_York, Europe/Berlin or UTC, or leave the key out for the server's zone.", value)
+}
+
+// cronIntervalWarning explains an `every` schedule shorter than the
+// scheduler's one-minute step, "" for any other schedule.
+func cronIntervalWarning(schedule string) string {
+	interval, ok := strings.CutPrefix(strings.TrimSpace(schedule), "every ")
+	if d, err := time.ParseDuration(interval); !ok || err != nil || d >= time.Minute {
+		return ""
+	}
+	return fmt.Sprintf("schedule %q runs once a minute: the scheduler looks for due jobs once a minute. For a shorter interval let the flow queue its own next run (`run: enqueue` with `run_at`).", schedule)
+}
+
+// ghaScheduleWarnings is cronIntervalWarning for a flow file's on.schedule.
+func ghaScheduleWarnings(content string) []string {
+	var file FlowFileGHA
+	if err := decodeConfigYAML([]byte(content), &file); err != nil || file.On.Schedule == nil {
+		return nil
+	}
+	if msg := cronIntervalWarning(file.On.Schedule.Cron); msg != "" {
+		return []string{"on.schedule: " + msg}
+	}
+	return nil
 }
 
 // warnCronShape logs, at load, each ignored key in a deployed cron.yaml.

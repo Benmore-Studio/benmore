@@ -259,15 +259,107 @@ func flowConditionNeverHolds(condition string) string {
 	}
 	lhs, _, rhs, ok := splitConditionOperator(condition)
 	if !ok || lhs == "" {
+		// One value. A condition with a `{{ }}` span renders to text instead
+		// (flowConditionAlwaysHolds).
+		if word := conditionWordOperator(condition); word != "" && !strings.Contains(condition, "{{") {
+			return conditionWordHelp(word)
+		}
 		return ""
 	}
 	if strings.Contains(lhs, "&&") || conditionHasConnective(rhs) {
 		return "a joined comparison that isn't one expression"
 	}
+	// `a == 1 and b == 2` compares a with the text "1 and b == 2".
+	if left, _, _, joined := splitConditionOperator(rhs); joined && !strings.Contains(rhs, "{{") {
+		if word := conditionWordOperator(left); word == "and" || word == "or" {
+			return conditionWordHelp(word)
+		}
+	}
 	if !conditionLHSNeedsResolution(lhs) && !conditionFieldName(lhs) {
 		return fmt.Sprintf("the left side %q is not a field or ref", truncate(lhs, 80))
 	}
 	return ""
+}
+
+// flowConditionAlwaysHolds reports why a one-value condition is true whatever
+// the data, or "". `not ${{ ref }}` renders to text that starts with "not",
+// and text is true.
+func flowConditionAlwaysHolds(condition string) string {
+	if conditionUsesExpressionSyntax(condition) || !strings.Contains(condition, "{{") {
+		return ""
+	}
+	if lhs, _, _, ok := splitConditionOperator(condition); ok && lhs != "" {
+		return ""
+	}
+	if word := conditionWordOperator(condition); word != "" {
+		return conditionWordHelp(word)
+	}
+	return ""
+}
+
+// conditionWords maps an operator written as a word, which conditions do not
+// have, to what to write.
+var conditionWords = map[string]string{
+	"not": "!", "and": "&&", "or": "||", "is": "==", "eq": "==", "ne": "!=",
+	"in": "one == comparison per value, joined with ||", "contains": "a compute step", "exists": "the value on its own",
+}
+
+// conditionWordOperator returns the first word operator of a one-value
+// condition (`not steps.x.outputs.rows`, `a and b`), or "". Quoted text,
+// `{{ }}` spans and pipe arguments are not read, and a word on its own is a
+// field name.
+func conditionWordOperator(condition string) string {
+	var words []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, strings.ToLower(cur.String()))
+			cur.Reset()
+		}
+	}
+scan:
+	for i := 0; i < len(condition); i++ {
+		c := condition[i]
+		switch {
+		case c == '\'' || c == '"':
+			end := strings.IndexByte(condition[i+1:], c)
+			if end < 0 {
+				break scan
+			}
+			cur.WriteByte('.') // an operand, never a word operator
+			i += end + 1
+		case strings.HasPrefix(condition[i:], "{{"):
+			end := strings.Index(condition[i:], "}}")
+			if end < 0 {
+				break scan
+			}
+			flush()
+			words = append(words, ".")
+			i += end + 1
+		case c == '$':
+			// `${{ ref }}`: the span follows.
+		case c == '|':
+			break scan
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			flush()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	if len(words) < 2 {
+		return ""
+	}
+	for i, word := range words {
+		if _, ok := conditionWords[word]; ok && (i > 0 || word == "not" || word == "exists") {
+			return word
+		}
+	}
+	return ""
+}
+
+func conditionWordHelp(word string) string {
+	return fmt.Sprintf("%q is not an operator here; use %s", word, conditionWords[word])
 }
 
 // flowValueTemplateNeverParses reports why a `{{ expr }}` value template

@@ -1,6 +1,7 @@
 {
   "keys": [
     "summary",
+    "flows",
     "js_snippet",
     "gotchas"
   ]

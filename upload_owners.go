@@ -52,9 +52,14 @@ func EnsureUploadOwnersTable(db *sql.DB) error {
 		user_id INTEGER NOT NULL DEFAULT 0,
 		group_id TEXT NOT NULL DEFAULT '',
 		uploader_admin INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		size_bytes INTEGER,
+		detected_type TEXT
 	)`)
 	if err != nil {
+		return err
+	}
+	if err := ensureUploadFactColumns(db, privateUploadOwnersTable); err != nil {
 		return err
 	}
 	// The public tier's table is not required here, like the rows it holds
@@ -74,9 +79,45 @@ func ensurePublicUploadOwnersTable(db *sql.DB) error {
 		user_id INTEGER NOT NULL DEFAULT 0,
 		group_id TEXT NOT NULL DEFAULT '',
 		uploader_admin INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		size_bytes INTEGER,
+		detected_type TEXT
 	)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return ensureUploadFactColumns(db, publicUploadOwnersTable)
+}
+
+// uploadFacts is what the server measured about a stored file: the bytes it
+// received and the type its first bytes show (http.DetectContentType). A
+// record written before the columns existed holds NULL in both.
+type uploadFacts struct {
+	size         int64
+	detectedType string
+}
+
+func measureUpload(content []byte) uploadFacts {
+	return uploadFacts{size: int64(len(content)), detectedType: http.DetectContentType(content)}
+}
+
+// ensureUploadFactColumns adds the measured columns to an uploader table that
+// has none.
+func ensureUploadFactColumns(db *sql.DB, table string) error {
+	for _, col := range []struct{ name, declared string }{{"size_bytes", "INTEGER"}, {"detected_type", "TEXT"}} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col.name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		// Another process of the same app may add it in between.
+		if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col.name + ` ` + col.declared); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
+	return nil
 }
 
 // privateUploadKey is the canonical ownership key for an upload reference in
@@ -101,9 +142,9 @@ func privateUploadKey(app *App, raw string) string {
 // new private bytes are stored without this record. A public file's row is
 // not: a failed write is logged and the upload goes on, and a file left
 // without a row is held to the reference rule when the app later deletes it.
-func recordUploadOwner(app *App, r *http.Request, destPath string) error {
+func recordUploadOwner(app *App, r *http.Request, destPath string, facts uploadFacts) error {
 	private := isPrivateUploadPath(destPath)
-	err := insertUploadOwner(app, r, destPath, private)
+	err := insertUploadOwner(app, r, destPath, private, facts)
 	if err != nil && !private {
 		log.Printf("upload %s: uploader not recorded: %v", destPath, err)
 		return nil
@@ -111,7 +152,7 @@ func recordUploadOwner(app *App, r *http.Request, destPath string) error {
 	return err
 }
 
-func insertUploadOwner(app *App, r *http.Request, destPath string, private bool) error {
+func insertUploadOwner(app *App, r *http.Request, destPath string, private bool, facts uploadFacts) error {
 	if app == nil || app.DB == nil {
 		return fmt.Errorf("upload ownership database unavailable")
 	}
@@ -132,8 +173,8 @@ func insertUploadOwner(app *App, r *http.Request, destPath string, private bool)
 	if err := ensure(app.DB); err != nil {
 		return fmt.Errorf("prepare upload ownership: %w", err)
 	}
-	_, err := app.DB.Exec(`INSERT INTO `+table+` (path, user_id, group_id, uploader_admin) VALUES (?, ?, ?, ?)`,
-		uploadRelPath(destPath), uid, group, admin)
+	_, err := app.DB.Exec(`INSERT INTO `+table+` (path, user_id, group_id, uploader_admin, size_bytes, detected_type) VALUES (?, ?, ?, ?, ?, ?)`,
+		uploadRelPath(destPath), uid, group, admin, facts.size, facts.detectedType)
 	return err
 }
 

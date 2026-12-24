@@ -429,7 +429,9 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 		}
 		// A cursor page is always ordered by id, so any sort parameter is
 		// unapplied.
-		setIgnoredListParamsHeader(w, r, colAllowlist, append(listSortParamsPresent(r), ignoredIncludeEntries(app, table, include)...)...)
+		if answerIgnoredListParams(w, r, colAllowlist, append(listSortParamsPresent(r, colAllowlist), ignoredIncludeEntries(app, table, include)...)...) {
+			return
+		}
 		// Apply the same filters as offset/count before adding the keyset.
 		cursorSQL, whereArgs := applyAPIWhereWithApp(baseSQL, r, table, app, session, colAllowlist)
 		cursorArgs := append(append([]any{}, scopeArgs...), whereArgs...)
@@ -493,12 +495,13 @@ func handleList(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	cols, _ := crudTableColumns(r, app, table)
 	colAllowlist := listColumnAllowlist(app, table, cols)
 	countOnly := isTruthyQuery(r, "count") || isTruthyQuery(r, "count_only")
-	if countOnly {
-		// A count applies no sort and no include; only filters are reported.
-		setIgnoredListParamsHeader(w, r, colAllowlist)
-	} else {
-		unapplied := resolveAPIListSort(r, table, app, session, colAllowlist).ignored
-		setIgnoredListParamsHeader(w, r, colAllowlist, append(unapplied, ignoredIncludeEntries(app, table, include)...)...)
+	// A count applies no sort and no include; only filters are reported.
+	var unapplied []string
+	if !countOnly {
+		unapplied = append(resolveAPIListSort(r, table, app, session, colAllowlist).ignored, ignoredIncludeEntries(app, table, include)...)
+	}
+	if answerIgnoredListParams(w, r, colAllowlist, unapplied...) {
+		return
 	}
 
 	// `?count=true` (alias: `?count_only=true`) short-circuits the row
@@ -687,7 +690,9 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 		// whole row.
 		projectResponseRows([]map[string]any{row}, crudSelectFields(r, app, table, "*"))
 		// A snapshot is not expanded: ?include= is named as unapplied.
-		setIgnoredParamsHeader(w, allIncludeEntries(include))
+		if answerIgnoredParams(w, r, allIncludeEntries(include)) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(row)
 		return
@@ -758,7 +763,9 @@ func handleRead(w http.ResponseWriter, r *http.Request, app *App, table string) 
 	stripMaskingProjection(rows, hiddenMasking)
 	stripMaskingProjection(rows, hiddenInclude)
 
-	setIgnoredParamsHeader(w, ignoredIncludeEntries(app, table, include))
+	if answerIgnoredParams(w, r, ignoredIncludeEntries(app, table, include)) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(rows[0])
 }

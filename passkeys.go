@@ -197,6 +197,15 @@ func passkeyJSONError(w http.ResponseWriter, status int, msg string) {
 	httpJSON(w, status, map[string]any{"ok": false, "error": msg})
 }
 
+// passkeyCSRFRefused says what these routes want: unlike the rest of the API
+// they check the token of a Bearer caller too, because the browser ceremony
+// they belong to rides on a cookie.
+func passkeyCSRFRefused(w http.ResponseWriter) {
+	body := csrfRefusalBody("invalid csrf token: passkey routes need X-CSRF-Token from GET /api/_csrf, also with a Bearer token")
+	body["ok"] = false
+	httpJSON(w, http.StatusForbidden, body)
+}
+
 // passkeyServerError is passkeyJSONError for a server-side failure: err is
 // kept server-side (serverErrorJSONBody) and the answer gains a request id.
 func passkeyServerError(w http.ResponseWriter, r *http.Request, app *App, err error, msg string) {
@@ -262,33 +271,40 @@ func newPasskeyChallenge(w http.ResponseWriter, r *http.Request, app *App, purpo
 }
 
 // takePasskeyChallenge returns the challenge issued for purpose (and user) and
-// clears it, so each challenge is used at most once.
-func takePasskeyChallenge(w http.ResponseWriter, r *http.Request, app *App, purpose string, userID int64) ([]byte, bool) {
+// clears it, so each challenge is used at most once. The error is
+// errPasskeyCookieMissing or errPasskeyChallengeSpent; both speak of the
+// ceremony only, never of an account.
+func takePasskeyChallenge(w http.ResponseWriter, r *http.Request, app *App, purpose string, userID int64) ([]byte, error) {
 	c, err := requestFlowCookie(r, flowCookiePasskey)
 	clearFlowCookie(w, flowCookiePasskey)
-	if err != nil {
-		return nil, false
+	if err != nil || c.Value == "" {
+		return nil, errPasskeyCookieMissing
 	}
 	value := verifyTempCookieFor(app, tempCookiePasskey, c.Value)
 	parts := strings.SplitN(value, ":", 4)
 	if len(parts) != 4 || parts[0] != purpose || parts[1] != strconv.FormatInt(userID, 10) {
-		return nil, false
+		return nil, errPasskeyChallengeSpent
 	}
 	issued, err := strconv.ParseInt(parts[2], 10, 64)
 	now := time.Now().Unix()
 	if err != nil || issued > now || now-issued > passkeyChallengeTTL {
-		return nil, false
+		return nil, errPasskeyChallengeSpent
 	}
 	challenge, err := b64url(parts[3])
 	if err != nil || len(challenge) != 32 {
-		return nil, false
+		return nil, errPasskeyChallengeSpent
 	}
 	rpID, origin := passkeyRP(r)
 	if !consumePasskeyChallenge(app.DB, challenge, purpose, userID, rpID, origin, time.Unix(now, 0)) {
-		return nil, false
+		return nil, errPasskeyChallengeSpent
 	}
-	return challenge, true
+	return challenge, nil
 }
+
+var (
+	errPasskeyCookieMissing  = errors.New("The challenge cookie was not sent back. Call begin and finish from the same origin with cookies on.")
+	errPasskeyChallengeSpent = errors.New("The challenge has expired or was already used. Start again.")
+)
 
 // passkeyCredentialChange gates adding/removing a passkey: a signed-in direct
 // session plus CSRF. Returns the session or writes the refusal.
@@ -307,7 +323,7 @@ func passkeyCredentialChange(w http.ResponseWriter, r *http.Request, app *App) *
 		return nil
 	}
 	if !validateCSRF(r) {
-		passkeyJSONError(w, http.StatusForbidden, "missing or expired CSRF token")
+		passkeyCSRFRefused(w)
 		return nil
 	}
 	return sess
@@ -340,39 +356,24 @@ func passkeyRegistrationProven(w http.ResponseWriter, r *http.Request, app *App,
 		password, code = r.PostFormValue("password"), strings.TrimSpace(r.PostFormValue("mfa_code"))
 	}
 	switch {
-	case password != "":
-		ok, locked := currentPasswordMatches(app, sess.UserID, password)
-		if locked {
+	case password != "", code != "" && CheckMFA(app.DB, sess.UserID):
+		switch outcome, err := proveAccount(app, sess.UserID, password, code); {
+		case outcome == accountProven:
+			return true
+		case outcome == accountProofLocked:
 			passkeyJSONError(w, http.StatusTooManyRequests, "too many attempts, try again in 15 minutes")
-			return false
-		}
-		if !ok {
+		case err != nil:
+			serverErrorJSON(w, r, app, "passkey confirmation", err, mfaUncheckedText)
+		case password != "":
 			passkeyJSONError(w, http.StatusForbidden, "incorrect password")
-			return false
-		}
-		return true
-	case code != "" && CheckMFA(app.DB, sess.UserID):
-		key := mfaLockKey(sess.UserID)
-		defer lockAttempt(key)()
-		if isAccountLocked(app.DB, key) {
-			passkeyJSONError(w, http.StatusTooManyRequests, "too many attempts, try again in 15 minutes")
-			return false
-		}
-		if ok, err := ValidateMFACode(app.DB, sess.UserID, code); !ok {
-			recordLoginAttempt(app.DB, key, false)
-			if err != nil {
-				serverErrorJSON(w, r, app, "passkey confirmation", err, mfaUncheckedText)
-				return false
-			}
+		default:
 			passkeyJSONError(w, http.StatusForbidden, "invalid MFA code")
-			return false
 		}
-		recordLoginAttempt(app.DB, key, true)
-		return true
+		return false
 	case recentDirectSignIn(app, r, sess):
 		return true
 	}
-	passkeyJSONError(w, http.StatusBadRequest, "confirm it's you: send your current password (or an authenticator code), or sign in again, to add a passkey")
+	passkeyJSONError(w, http.StatusBadRequest, "confirm it's you: send current_password or mfa_code, or sign in again, to add a passkey. A session sent as a Bearer token does not count as a recent sign-in.")
 	return false
 }
 
@@ -460,9 +461,9 @@ func passkeyRegister(app *App) http.HandlerFunc {
 		if sess == nil {
 			return
 		}
-		challenge, ok := takePasskeyChallenge(w, r, app, "register", sess.UserID)
-		if !ok {
-			passkeyJSONError(w, http.StatusBadRequest, "passkey setup expired; start again")
+		challenge, err := takePasskeyChallenge(w, r, app, "register", sess.UserID)
+		if err != nil {
+			passkeyJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		body, ok := decodePasskeyCredential(w, r)
@@ -633,7 +634,7 @@ func passkeyLoginOptions(app *App) http.HandlerFunc {
 			return
 		}
 		if !validateCSRF(r) {
-			passkeyJSONError(w, http.StatusForbidden, "missing or expired CSRF token")
+			passkeyCSRFRefused(w)
 			return
 		}
 		challenge, err := newPasskeyChallenge(w, r, app, "login", 0)
@@ -667,7 +668,7 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			return
 		}
 		if !validateCSRF(r) {
-			passkeyJSONError(w, http.StatusForbidden, "missing or expired CSRF token")
+			passkeyCSRFRefused(w)
 			return
 		}
 		ip := clientIP(r)
@@ -676,9 +677,9 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			passkeyJSONError(w, http.StatusTooManyRequests, "Too many failed attempts from this network. Try again in 15 minutes.")
 			return
 		}
-		challenge, ok := takePasskeyChallenge(w, r, app, "login", 0)
-		if !ok {
-			passkeyJSONError(w, http.StatusBadRequest, "passkey sign-in expired; try again")
+		challenge, err := takePasskeyChallenge(w, r, app, "login", 0)
+		if err != nil {
+			passkeyJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if native != nil {
@@ -766,7 +767,9 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 			return
 		}
 		if pendingPasswordChange != 0 {
-			passkeyJSONError(w, http.StatusForbidden, "password_change_required")
+			// No session: the temporary password itself is what gets replaced,
+			// so the person signs in with it once.
+			httpJSON(w, http.StatusForbidden, withRefusalDocs(map[string]any{"ok": false, "error": "password_change_required", "redirect": app.Paths.Login}, "password_change_required"))
 			return
 		}
 		if app.Design != nil && app.Design.Auth["require_verified"] == "true" && verified == 0 {
@@ -895,12 +898,6 @@ func passkeyLoginFor(app *App, native *oauthAuthorizeParams) http.HandlerFunc {
 
 		AttachSessionContext(app.DB, sessionID, r)
 		http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
-		redirectTo := "/"
-		if app.Design != nil {
-			if rd := app.Design.Auth["redirect"]; rd != "" {
-				redirectTo = rd
-			}
-		}
-		httpJSON(w, http.StatusOK, map[string]any{"ok": true, "user": loadUserForJSON(app, userID), "redirect": redirectTo})
+		httpJSON(w, http.StatusOK, map[string]any{"ok": true, "user": loadUserForJSON(app, userID), "redirect": signInDestination(app, "")})
 	}
 }

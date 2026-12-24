@@ -4,15 +4,17 @@
     "use_for": "Athena, S3, Bedrock, DynamoDB, SES - any AWS API",
     "env_vars": [
       "AWS_ACCESS_KEY_ID",
-      "AWS_SECRET_ACCESS_KEY"
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN (only for temporary credentials)"
     ],
     "bindings": [
       "region",
-      "service"
+      "service",
+      "session_token (optional - defaults to env.AWS_SESSION_TOKEN)"
     ],
     "outputs": "None. Sets `Authorization: AWS4-HMAC-SHA256 Credential=..., SignedHeaders=host;x-amz-date, Signature=...` and `X-Amz-Date` on the request. A `sign:` block is either `recipe:` + bindings or inline `compute:`/`headers:`/`before:`/`query:`, never both, so the recipe's internal values cannot be read from your own compute.",
     "yaml": "- run: api\n  with:\n    url: https://athena.us-east-1.amazonaws.com/\n    method: POST\n    sign:\n      recipe: aws_sigv4\n      region: us-east-1\n      service: athena\n    headers:\n      X-Amz-Target: AmazonAthena.StartQueryExecution\n      Content-Type: application/x-amz-json-1.1\n    json:\n      QueryString: \"SELECT * FROM events LIMIT 10\"\n      WorkGroup: primary",
-    "note": "Static IAM keys only - STS session tokens are not supported."
+    "note": "With temporary credentials (an STS or role session) the session token is sent as `X-Amz-Security-Token` and is part of the signature. Temporary credentials expire: the app must renew the three env values, or pass a token from a step."
   },
   {
     "name": "stripe_webhook_hmac",
@@ -46,7 +48,9 @@
     ],
     "bindings": [
       "token_url",
-      "scope (optional)"
+      "scope (optional)",
+      "client_id (optional - defaults to env.OAUTH_CLIENT_ID)",
+      "client_secret (optional - defaults to env.OAUTH_CLIENT_SECRET)"
     ],
     "outputs": {
       "header_set": "Authorization: Bearer <access_token>",
@@ -56,7 +60,7 @@
       ],
       "note": "access_token and ttl are internal to the recipe: a `sign:` block cannot combine `recipe:` with its own `compute:`/`headers:`, and bindings do not cross step boundaries. To use the token in your own headers or compute, copy the before/extract shape from before_step_example into an inline block; a later step that needs a token you already hold in env uses the bearer_token recipe."
     },
-    "yaml": "- run: api\n  with:\n    url: https://api.example.com/v1/resource\n    method: GET\n    sign:\n      recipe: oauth_client_credentials\n      token_url: https://auth.example.com/oauth/token\n      scope: read:resources",
+    "yaml": "- run: api\n  with:\n    url: https://api.example.com/v1/resource\n    method: GET\n    sign:\n      recipe: oauth_client_credentials\n      token_url: https://auth.example.com/oauth/token\n      scope: read:resources\n\n# A second provider: name its own credentials.\n- run: api\n  with:\n    url: https://api.example.org/v2/orders\n    sign:\n      recipe: oauth_client_credentials\n      token_url: https://login.example.org/oauth/token\n      client_id: \"${{ env.ORDERS_CLIENT_ID }}\"\n      client_secret: \"${{ env.ORDERS_CLIENT_SECRET }}\"",
     "note": "Token caches bind the app, rendered request credentials and extraction schema as well as cache_key. Credential changes force a new exchange. Token URLs must pass public-address checks and guarded dialing/redirects; private/internal token endpoints are rejected. Cache lifetime is capped at 24 hours with an expiry buffer. Request input may not choose the scheme or host of the token URL (it receives OAUTH_CLIENT_SECRET) - the same rule as the API `url:`. Keep `token_url` literal or in env; a request value is allowed only in its path or query, where it is escaped. The rule also covers an inline `before.request.url` built from sign bindings; request input inside a composed one (`https://{{params.x}}.auth…`) is refused."
   },
   {
@@ -72,5 +76,15 @@
     ],
     "outputs": "None. Sets the `<header>: <prefix><token>` header on the request (default `Authorization: Bearer <token>`).",
     "yaml": "# Per-integration token - recommended when one app talks to several\n# Bearer-auth APIs (each with its own token name in env).\n- run: api\n  with:\n    url: ${{ env.ORDERS_API_URL }}/customers\n    method: GET\n    sign:\n      recipe: bearer_token\n      token: \"${{ env.ORDERS_API_TOKEN }}\""
+  },
+  {
+    "name": "basic_auth",
+    "use_for": "HTTP Basic authentication.",
+    "params": [
+      "username (required)",
+      "password (optional - empty for services that take an API key as the user name)"
+    ],
+    "outputs": "None. Sets `Authorization: Basic <base64 of username:password>` on the request.",
+    "yaml": "- run: api\n  with:\n    url: https://api.example.com/v1/messages\n    sign:\n      recipe: basic_auth\n      username: \"${{ env.MESSAGES_USER }}\"\n      password: \"${{ env.MESSAGES_KEY }}\""
   }
 ]

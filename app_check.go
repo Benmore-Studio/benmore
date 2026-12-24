@@ -259,7 +259,7 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	writtenPath = cleanWritePath(writtenPath)
 	var findings []CheckFinding
 	findings = append(findings, appEnvSourceFindings(dir)...)
-	findings = append(findings, cronMonitorFindings(dir)...)
+	findings = append(findings, cronFindings(dir)...)
 
 	// Layer 1: per-file syntactic validation. Walk every file the
 	// dispatcher knows about; each gets its validator. Threading the
@@ -318,6 +318,9 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	// limit (the transaction rolls back first).
 	findings = append(findings, transactionTimeoutWarnings(dir, writtenPath)...)
 
+	// `verify:` secrets that point at an environment value the app lacks.
+	findings = append(findings, flowVerifySecretWarnings(dir, writtenPath)...)
+
 	// Step-output references to a column the SQL step does not return
 	// (guards are refused by the flow validator; the rest warn).
 	findings = append(findings, stepOutputRefWarnings(dir, writtenPath)...)
@@ -328,7 +331,7 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	// refused by the flow validator; validators_flow_ignored_values.go).
 	findings = append(findings, flowInputBoundsWarnings(dir, writtenPath)...)
 	findings = append(findings, flowEventTableWarnings(dir, writtenPath)...)
-	findings = append(findings, flowTransactionalSendWarnings(dir, writtenPath)...)
+	findings = append(findings, flowStepValueWarnings(dir, writtenPath)...)
 	// An email step whose HTML body is only a value the caller sends: the
 	// value is escaped, so the mail shows its tags
 	// (validators_email_html_request_text.go).
@@ -349,9 +352,8 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	// Layer 2.5: protected-column-name collisions. A column
 	// named `role` / `password_hash` on an app table collides with the
 	// framework's mass-assignment protection: client-supplied values are
-	// SILENTLY stripped on POST/PATCH (only the X-Stripped-Fields header
-	// signals it), so the field stores empty/default and the agent burns
-	// a debugging cycle. Warning, not error - the column is legal and
+	// dropped on POST/PATCH (the write succeeds and names them in
+	// X-Stripped-Fields), so the field stores empty/default. Warning, not error - the column is legal and
 	// server-side writes (flows, hooks, SQL) work fine.
 	findings = append(findings, protectedColumnWarnings(dir)...)
 
@@ -363,6 +365,9 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	// caller: a command is not checked against the table's access rule
 	// (app_mcp_command_caller_predicate.go). Advice, not a refusal.
 	findings = append(findings, appMCPCommandCallerPredicateFindings(dir, writtenPath, liveDB)...)
+
+	// Two migrations/ files with one number (validators_migration_numbers.go).
+	findings = append(findings, migrationNumberWarnings(dir, writtenPath)...)
 
 	// A retention.yaml keyed by table name does not run: a warning with
 	// the corrected file, not a refusal (retention_document.go).
@@ -393,18 +398,31 @@ func runCheckWithLive(dir, writtenPath string, liveDB bool, live func(dir string
 	// whole encrypted rows (validators_hipaa_flows.go).
 	findings = append(findings, hipaaFlowFindings(dir, writtenPath)...)
 
+	// What the same SQL does differently from the API in every app: a flow
+	// that names the caller nowhere, an encrypted column used as text, a
+	// workflow state set past its transitions (validators_app_sql_advice.go).
+	findings = append(findings, appSQLAdviceFindings(dir, writtenPath)...)
+
 	// WebSockets to hosts the page's connect-src does not allow.
 	findings = append(findings, connectSrcWebSocketWarnings(dir)...)
+
+	// Inline scripts csp.strict_scripts blocks, with the hash that allows each.
+	findings = append(findings, inlineScriptHashWarnings(dir)...)
+
+	// Pages nobody reaches, and an empty sitemap.
+	findings = append(findings, staticPageWarnings(dir)...)
 
 	// A `pwa:` app whose manifest icon file is missing from static/.
 	findings = append(findings, manifestIconWarnings(dir)...)
 
+	// Flows judged with the app around them: SQL the schema cannot run,
+	// writes that start no hook, answers a cron or queued run does not send,
+	// compute modules that do not build (validators_flow_app_advice.go).
+	findings = append(findings, flowAppWarnings(dir, writtenPath)...)
+
 	// Flow-shape warnings re-parse every flow (slow on a large app); a
 	// write that is not a flow or a shared config file cannot change them.
 	if liveDB || writtenPath == "" || writeAffectsOtherFiles(writtenPath) || isFlowsSubdirFile(writtenPath) || writeChangesFrameworkRoutes(writtenPath) {
-		// Responses cannot stop scheduled or async work.
-		findings = append(findings, backgroundRespondWarnings(dir)...)
-
 		// Templated redirect targets that can render off-origin (refused at run
 		// time unless the host is in allow_hosts).
 		findings = append(findings, redirectWarnings(dir)...)
@@ -559,7 +577,7 @@ func checkLiveLayersWithDB(dir string, db *sql.DB, loadErr func(dir string) stri
 		})
 	}
 
-	for _, key := range []string{"SENTRY_DSN", "ERROR_SLACK_WEBHOOK", "SENTRY_MIN_LEVEL"} {
+	for _, key := range []string{"SENTRY_DSN", "ERROR_SLACK_WEBHOOK", errorEmailEnv, "SENTRY_MIN_LEVEL"} {
 		if err := validateAppEnvValue(key, GetEnv(dir, key)); err != nil {
 			findings = append(findings, CheckFinding{Severity: "warning", Source: "environment", Message: err.Error()})
 		}
@@ -569,16 +587,17 @@ func checkLiveLayersWithDB(dir string, db *sql.DB, loadErr func(dir string) stri
 	// live database to compare against - fresh apps without a
 	// data.db still produce a clean report. extra_column drift
 	// is benign noise during active schema iteration (agent
-	// removes a field, the live column lingers until pruned) and
-	// stays suppressed. extra_table is not: orphaned tables DO
+	// removes a field, the live column lingers until pruned): only a
+	// column the app's own SQL still uses is reported
+	// (undeclaredColumnUses). extra_table always is: orphaned tables DO
 	// change app behavior - auto-CRUD still mounts /api/<table>
 	// against them, which can shadow or collide with a flow at the
 	// same path, and describe lists a table no source file
 	// explains. Surface them as warnings with a prescriptive fix
 	// (keep it as a model, or drop it in a migrations/ SQL file).
 	if drifts := tryDriftCheck(dir); len(drifts) > 0 {
+		findings = append(findings, undeclaredColumnUses(dir, drifts)...)
 		for _, d := range drifts {
-			// extra_column stays suppressed - really is benign.
 			if d.Kind == "extra_column" {
 				continue
 			}
@@ -613,7 +632,7 @@ func FormatReport(rpt CheckReport) string {
 	} else {
 		fmt.Fprintf(&b, "check: %d warning(s)\n", rpt.Warnings)
 	}
-	for _, f := range rpt.Findings {
+	for _, f := range groupCheckFindings(rpt.Findings) {
 		label := strings.ToUpper(f.Severity)
 		if f.File != "" {
 			fmt.Fprintf(&b, "\n%s [%s] %s:\n", label, f.Source, f.File)
@@ -624,7 +643,10 @@ func FormatReport(rpt CheckReport) string {
 		for _, line := range strings.Split(f.Message, "\n") {
 			fmt.Fprintf(&b, "  %s\n", line)
 		}
-		if line := findingDocsLine(f); line != "" {
+		if line := f.moreLine(); line != "" {
+			fmt.Fprintf(&b, "  %s\n", line)
+		}
+		if line := findingDocsLine(f.CheckFinding); line != "" {
 			fmt.Fprintf(&b, "  %s\n", line)
 		}
 	}
@@ -698,20 +720,86 @@ func protectedColumnWarnings(dir string) []CheckFinding {
 		"password_hash": "the framework manages credentials in _benmore_users; store app-level secrets under a different name",
 	}
 	var findings []CheckFinding
+	warn := func(format string, args ...any) {
+		findings = append(findings, CheckFinding{Severity: "warning", Source: "schema", File: "schema.prisma", Message: fmt.Sprintf(format, args...)})
+	}
+	for _, line := range prismaPartialIndexes(string(data)) {
+		warn("`%s`: %s", line, prismaPartialIndexAdvice)
+	}
+	encrypted := parseEncryptedFieldsConfig(readAppFileOrNil(dir, "encrypted.yaml"), readAppFileOrNil(dir, "app.yaml"))
 	for _, m := range models {
+		if better := betterTableName(m); better != "" {
+			warn("model %s has no @@map, so its table is `%s`: that is the name in SQL, in /api/%s and in app.yaml. For another name add `@@map(\"%s\")` to the model before the table holds rows; `@@map(\"%s\")` keeps this one and ends the warning.",
+				m.Name, m.Table, m.Table, better, m.Table)
+		}
 		for _, f := range m.Fields {
+			if secretColumnHiddenByName(m.Table, f, encrypted) {
+				warn("%s.%s is left out of every API answer, for the owner and for admins too: its name marks it as a secret. It can still be written, and flows read it. If clients need it, return it from a flow that selects it for that caller, declare it in encrypted.yaml with unmask_roles, or give it another name.",
+					m.Table, f.Column)
+			}
 			if fix, hit := collisions[strings.ToLower(f.Column)]; hit {
 				findings = append(findings, CheckFinding{
 					Severity: "warning",
 					Source:   "schema",
 					File:     "schema.prisma",
-					Message: fmt.Sprintf("%s.%s collides with a framework-protected field name: client-supplied values are silently stripped on POST/PATCH (the row saves with the column empty/default; only the X-Stripped-Fields response header signals it). If clients need to write this field, %s. Server-side writes (flows, hooks, benmore sql) are unaffected.",
+					Message: fmt.Sprintf("%s.%s collides with a framework-protected field name: client-supplied values are dropped on every create and update (the row saves with the column empty or at its default, and the answer names the column in X-Stripped-Fields). If clients need to write this field, %s. Server-side writes (flows, hooks, benmore sql) are unaffected.",
 						m.Table, f.Column, fix),
 				})
 			}
 		}
 	}
 	return findings
+}
+
+// secretColumnHiddenByName reports a declared column API answers leave out
+// because of its name (apiHiddenColumn), as the schema file shows it.
+// password_hash has its own warning.
+func secretColumnHiddenByName(table string, f PrismaField, encrypted *EncryptedFieldConfig) bool {
+	if !appSecretColumn(nil, table, f.Column) || !textColumnType(f.Type) || strings.EqualFold(f.Column, "password_hash") {
+		return false
+	}
+	if encrypted == nil {
+		return true
+	}
+	return !slices.ContainsFunc(encrypted.Fields[table], func(def EncryptedFieldDef) bool {
+		return def.Column == f.Column && len(def.Roles) > 0
+	})
+}
+
+// irregularTableWords are the last words of a model name whose plural the
+// naming rule gets wrong, with the word a table is usually named by.
+var irregularTableWords = map[string]string{
+	"person": "people", "people": "people", "child": "children", "children": "children",
+	"man": "men", "woman": "women", "mouse": "mice", "foot": "feet", "tooth": "teeth", "goose": "geese",
+	"medium": "media", "media": "media", "datum": "data", "data": "data", "metadata": "metadata",
+	"criterion": "criteria", "criteria": "criteria", "analysis": "analyses", "diagnosis": "diagnoses", "basis": "bases",
+	"status": "statuses", "bus": "buses", "bonus": "bonuses", "campus": "campuses", "virus": "viruses", "gas": "gases", "lens": "lenses",
+	"leaf": "leaves", "shelf": "shelves", "life": "lives", "knife": "knives", "wife": "wives", "half": "halves", "wolf": "wolves",
+	"equipment": "equipment", "information": "information", "feedback": "feedback", "software": "software", "hardware": "hardware",
+	"money": "money", "furniture": "furniture", "luggage": "luggage", "baggage": "baggage", "merchandise": "merchandise",
+	"knowledge": "knowledge", "evidence": "evidence", "homework": "homework", "sheep": "sheep",
+}
+
+// betterTableName returns the name an author would expect for a model whose
+// table name the naming rule makes odd (Person -> persons, News -> newss), ""
+// when the name reads well or is written with @@map. The rule itself stays:
+// it names tables that hold rows.
+func betterTableName(m PrismaModel) string {
+	if m.Mapped {
+		return ""
+	}
+	words := strings.Split(camelToSnake(m.Name), "_")
+	last := words[len(words)-1]
+	better, ok := irregularTableWords[last]
+	if !ok {
+		// A word that ends in one s is plural already or has its own plural.
+		if !strings.HasSuffix(last, "s") || strings.HasSuffix(last, "ss") {
+			return ""
+		}
+		better = last
+	}
+	words[len(words)-1] = better
+	return strings.Join(words, "_")
 }
 
 // moneyFloatWarnings flags money-looking columns stored as REAL (Prisma
@@ -828,8 +916,9 @@ func piiExposureWarningsChecked(dir string) ([]CheckFinding, error) {
 // (validators_write.go), ghaStepShadowWarnings (validators_step_shadow.go),
 // ghaPrivateUploadRecordWarnings and ghaPublicDeleteRecordWarnings
 // (flows_upload_owner.go), ghaPurgeKeepsUploadsWarnings
-// (account_delete_uploads.go) and
-// ghaMissingRequestValueWarnings (validators_flow_ignored_values.go)
+// (account_delete_uploads.go),
+// ghaMissingRequestValueWarnings (validators_flow_ignored_values.go) and
+// ghaFlowSQLWarnings (validators_app_sql_advice.go)
 // - over flows.yaml and every flows/*.yaml file the runtime loads.
 func redirectWarnings(dir string) []CheckFinding {
 	paths := []string{"flows.yaml"}
@@ -885,10 +974,21 @@ func flowFileAdvisoryWarnings(content string) []string {
 		// A purge_current_user flow that removes none of the person's
 		// files (account_delete_uploads.go).
 		msgs = append(msgs, ghaPurgeKeepsUploadsWarnings(content)...)
+		// A purge_current_user flow that confirms for the caller.
+		msgs = append(msgs, ghaPurgeDefaultConfirmWarnings(content)...)
 		// An optional request field with no fallback where a missing value
 		// is compared, or sent, as its placeholder text
 		// (validators_flow_ignored_values.go).
 		msgs = append(msgs, ghaMissingRequestValueWarnings(content)...)
+		// A schedule shorter than the scheduler's minute (validators_cron.go).
+		msgs = append(msgs, ghaScheduleWarnings(content)...)
+		// A page strategy that counts into an offset parameter, and a limit
+		// per user on a route nobody signs in to.
+		msgs = append(msgs, ghaPaginateWarnings(content)...)
+		msgs = append(msgs, ghaRateLimitWarnings(content)...)
+		// A `bool` input bound as text, writes with no transaction, slow work
+		// inside one (validators_app_sql_advice.go).
+		msgs = append(msgs, ghaFlowSQLWarnings(content)...)
 		return msgs
 	}, content)
 }

@@ -88,7 +88,7 @@ func TestAppMCPCapturedPagesRenderReviewedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()
-	if !serveStaticHTML(recorder, httptest.NewRequest(http.MethodGet, "/", nil), app) || !strings.Contains(recorder.Body.String(), "approved-static-detail") || strings.Contains(recorder.Body.String(), "unreviewed") {
+	if !serveStaticHTML(recorder, httptest.NewRequest(http.MethodGet, "/", nil), app, app.DevMode) || !strings.Contains(recorder.Body.String(), "approved-static-detail") || strings.Contains(recorder.Body.String(), "unreviewed") {
 		t.Fatalf("captured static: %s", recorder.Body.String())
 	}
 	writeTestFile(t, app.Dir, "static/late.html", "unreviewed-late")

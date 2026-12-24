@@ -1,0 +1,48 @@
+# flows/ask-model.yaml - POST /api/ask {"question": "..."} answered by a language model
+on:
+  request:
+    method: POST
+    path: /api/ask
+    auth: required                    # never a public route: every call costs money
+    rate_limit: "20/hour per user"
+    timeout: 90s                      # default 30s, at most 95s on the hosted platform
+    inputs:
+      question: { type: textarea, required: true }
+jobs:
+  ask:
+    steps:
+      - id: ai
+        run: api
+        with:
+          url: https://api.anthropic.com/v1/messages
+          method: POST
+          timeout: 85s                # default 30s
+          sign:
+            recipe: bearer_token
+            token: "${{ env.ANTHROPIC_API_KEY }}"
+            header: x-api-key         # leave out header and prefix for `Authorization: Bearer <key>`
+            prefix: ""
+          headers: { anthropic-version: "2026-10-21" }
+          json:
+            model: "${{ env.ANTHROPIC_MODEL }}"
+            max_tokens: 4000
+            system: "Answer questions about the user's tasks in at most five sentences."
+            messages:
+              - { role: user, content: "${{ params.question }}" }
+          handled_statuses: [429]     # over the provider's rate limit: an answer here, not a failure
+        on_error:                     # any other refusal, a timeout, an unreachable provider
+          - run: respond
+            with: { status: 503, json: { error: model_unavailable } }
+      - if: ${{ steps.ai.outputs.status }} == 429
+        run: respond
+        with: { status: 503, json: { error: model_busy } }
+      - id: reply                     # `content` is a list of blocks: join the text ones
+        run: sql
+        with:
+          query: "SELECT COALESCE(group_concat(json_extract(value, '$.text'), ''), '') AS text FROM json_each(:body, '$.content') WHERE json_extract(value, '$.type') = 'text'"
+          params: { body: "${{ steps.ai.outputs.body }}" }
+      - if: ${{ steps.ai.outputs.json.stop_reason }} != 'end_turn'
+        run: respond                  # cut off at max_tokens, or declined by the model
+        with: { status: 422, json: { error: no_complete_answer, reason: "${{ steps.ai.outputs.json.stop_reason }}" } }
+      - run: respond
+        with: { status: 200, json: { answer: "${{ steps.reply.outputs.text }}" } }

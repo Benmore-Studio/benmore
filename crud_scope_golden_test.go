@@ -225,6 +225,7 @@ func createCrudScopeSession(t *testing.T, app *App, email, role, groupID, acting
 	if err := EnsureUsersTable(app.DB); err != nil {
 		t.Fatal(err)
 	}
+	EnsureMFAColumns(app.DB)
 	EnsureSessionsTable(app.DB)
 	result, err := app.DB.Exec(
 		"INSERT INTO _benmore_users (username, email, role, verified) VALUES (?, ?, ?, 1)",

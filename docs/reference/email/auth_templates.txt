@@ -1,9 +1,11 @@
 Framework auth emails (email verification, password reset, OTP codes, email-change confirmation, and email-changed security notices) render inside the app's branded HTML email shell by default using app.yaml branding: seo.site_name, seo.logo (or seo.favicon), seo.footer, and brand (or colors.primary / colors.brand).
 
+Logo, name, color and footer need no files: set them in app.yaml and all five emails follow. Add a file only to change the words or the layout; it replaces that email's whole page, so repeat your header and footer in each file. All five files can go in one push.
+
 To customize the copy, subject, or layout of any framework auth email, add the matching HTML file under emails/:
 
-- emails/auth-verify-email.html - signup and verification-resend links. Variables: {{url}}, {{email}}, {{intro}}.
-- emails/auth-reset-password.html - password reset links. Variables: {{url}}, {{email}}.
+- emails/auth-verify-email.html - the link of a sign-up, of a sign-in that must verify first, and of POST /api/_auth/resend-verification. Variables: {{url}}, {{email}}, {{intro}}.
+- emails/auth-reset-password.html - password reset links, and the link that sets the first password of an account an admin made. Variables: {{url}}, {{email}}, {{intro}} (which of the two it is), {{expires_minutes}}.
 - emails/auth-otp.html - sign-in and sign-up 6-digit OTP codes. Variables: {{code}}, {{email}}, {{expires_minutes}}, {{intro}}.
 - emails/auth-confirm-email-change.html - new-address confirmation links. Variables: {{url}}, {{email}}.
 - emails/auth-email-changed.html - security notice sent to the previous address. Variables: {{old_email}}, {{new_email}}.

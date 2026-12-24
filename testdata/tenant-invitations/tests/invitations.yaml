@@ -1,0 +1,104 @@
+# The links carry invite-one, invite-two and invite-three; the rows hold the
+# SHA-256 of each.
+an_admin_invites_and_the_link_is_queued:
+  as_user: "ann@invites.test"
+  steps:
+    - api: "POST /api/_groups/create"
+      json: { name: "Acme" }
+      save: { org_id: "group_id" }
+      expect: { status: 200 }
+    - api: "POST /api/org/invites"
+      json: { email: "Bea@invites.test", role: manager }
+      expect: { status: 201, json: { invited: true } }
+    - sql: "SELECT id FROM invites WHERE org_id = {{org_id}} AND email = 'bea@invites.test' AND role = 'manager' AND accepted_at IS NULL"
+      expect: { rows: 1 }
+    - sql: "SELECT id FROM _benmore_jobs WHERE flow_name = 'send-invite'"
+      expect: { rows: 1 }
+    # Again: one invitation, with the new role.
+    - api: "POST /api/org/invites"
+      json: { email: "bea@invites.test" }
+      expect: { status: 201 }
+    - sql: "SELECT id FROM invites WHERE email = 'bea@invites.test' AND role = 'member'"
+      expect: { rows: 1 }
+    - api: "POST /api/org/invites"
+      json: { email: "bea@invites.test", role: org_admin }
+      expect: { status: 422 }
+
+a_member_cannot_invite:
+  as_user: "cy@invites.test"
+  setup:
+    - sql: "INSERT INTO organizations (id, name) VALUES (500, 'Globex')"
+    - sql: "INSERT INTO org_members (org_id, user_id, member_role) VALUES (500, {{user_id}}, 'member')"
+  steps:
+    - api: "POST /api/org/invites"
+      json: { email: "friend@invites.test" }
+      expect: { status: 403, json: { error: not_org_admin } }
+    - sql: "SELECT id FROM invites WHERE org_id = 500"
+      expect: { rows: 0 }
+
+an_account_accepts_its_own_invitation_once:
+  as_user: "dee@invites.test"
+  users: ["eve@invites.test"]
+  setup:
+    - sql: "INSERT INTO organizations (id, name) VALUES (600, 'Initech')"
+    - sql: "INSERT INTO invites (id, org_id, email, role, token_hash, expires_at) VALUES (601, 600, 'dee@invites.test', 'manager', '0d2cb51a3e25541b42f63a0dcd709e196ea21f855d8d35b7ae55f1a89359748f', datetime('now', '+1 day'))"
+  steps:
+    # Holding the link is not enough: it was sent to somebody else.
+    - set_auth: "eve_token"
+    - api: "POST /api/invites/accept"
+      json: { token: "invite-one" }
+      expect: { status: 404, json: { error: invitation_not_valid } }
+    - set_auth: "dee_token"
+    - api: "POST /api/invites/accept"
+      json: { token: "wrong" }
+      expect: { status: 404 }
+    # Neither does an unverified address, which anyone could have typed.
+    - sql: "UPDATE _benmore_users SET verified = 0 WHERE email = 'dee@invites.test'"
+    - api: "POST /api/invites/accept"
+      json: { token: "invite-one" }
+      expect: { status: 404 }
+    - sql: "UPDATE _benmore_users SET verified = 1 WHERE email = 'dee@invites.test'"
+    - api: "POST /api/invites/accept"
+      json: { token: "invite-one" }
+      expect: { status: 200 }
+    - sql: "SELECT id FROM org_members WHERE org_id = 600 AND user_id = {{user_id}} AND member_role = 'manager'"
+      expect: { rows: 1 }
+    - get: "/api/organizations"
+      expect: { status: 200, contains: "Initech" }
+    - api: "POST /api/invites/accept"
+      json: { token: "invite-one" }
+      expect: { status: 404 }
+
+an_invitation_makes_the_account:
+  anon: true
+  setup:
+    - sql: "INSERT INTO organizations (id, name) VALUES (700, 'Hooli')"
+    - sql: "INSERT INTO invites (id, org_id, email, role, token_hash, expires_at) VALUES (701, 700, 'finn@invites.test', 'member', 'dc095a5f5497e7784f39842f34ecfecd8807cd60295610b1b770d75c5676e656', datetime('now', '-1 day'))"
+  steps:
+    - api: "POST /api/invites/join"
+      json: { token: "invite-two" }
+      expect: { status: 404, json: { error: invitation_not_valid } }
+    - sql: "UPDATE invites SET expires_at = datetime('now', '+1 day') WHERE id = 701"
+    - api: "POST /api/invites/join"
+      json: { token: "invite-two" }
+      expect: { status: 201, json: { email: "finn@invites.test" } }
+    - sql: "SELECT m.id FROM org_members m JOIN _benmore_users u ON u.id = m.user_id WHERE m.org_id = 700 AND u.email = 'finn@invites.test' AND u.role = 'user' AND u.verified = 1"
+      expect: { rows: 1 }
+    - api: "POST /api/invites/join"
+      json: { token: "invite-two" }
+      expect: { status: 404 }
+
+an_invited_person_with_an_account_signs_in_first:
+  anon: true
+  users: ["gus@invites.test"]
+  setup:
+    - sql: "INSERT INTO organizations (id, name) VALUES (800, 'Umbrella')"
+    - sql: "INSERT INTO invites (id, org_id, email, role, token_hash, expires_at) VALUES (801, 800, 'gus@invites.test', 'member', 'e4b76bce89b197f58ff9f58fc071beeda53bb6f8213cba7a79b44f1c465019b4', datetime('now', '+1 day'))"
+  steps:
+    - api: "POST /api/invites/join"
+      json: { token: "invite-three" }
+      expect: { status: 409, json: { error: sign_in_to_accept } }
+    - sql: "SELECT id FROM invites WHERE id = 801 AND accepted_at IS NULL"
+      expect: { rows: 1 }
+    - sql: "SELECT id FROM org_members WHERE org_id = 800"
+      expect: { rows: 0 }

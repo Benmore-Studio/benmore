@@ -1,1 +1,1 @@
-Opt in per job with `monitor: true` or `monitor: {checkin_margin: 5, max_runtime: 30}`; see api({at:'errors'}) → cron_monitors for delivery, schedule and timezone behavior.
+Opt in per job with `monitor: true` or `monitor: {checkin_margin: 5, max_runtime: 30}`; see api({at:'errors'}) → cron_monitors for delivery, schedule and timezone behavior. A monitor watches a job. To notice that a device or another system went quiet, let a workflow timeout do it: api({at:'workflows'}) → heartbeat.

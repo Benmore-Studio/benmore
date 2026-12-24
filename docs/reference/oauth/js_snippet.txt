@@ -1,1 +1,2 @@
 <a href="/auth/google">Sign in with Google</a>
+<a href="/auth/google?next=/reports">Sign in with Google and open the reports</a>

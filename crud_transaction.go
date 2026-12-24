@@ -52,7 +52,7 @@ func handleTransaction(w http.ResponseWriter, r *http.Request, app *App) {
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 
@@ -89,7 +89,7 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 
@@ -181,9 +181,9 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 	newRows := make([]map[string]any, len(operations))
 	var cascaded []cascadedDelete
 	var hookRefreshTables []string
-	// Masked encrypted-field echoes the updates dropped, as table.column (a
+	// Fields the operations sent and did not store, as table.column (a
 	// transaction spans tables).
-	var ignored []string
+	var dropped droppedFields
 
 	for i, op := range operations {
 		// Resolve forward reference
@@ -228,7 +228,13 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				return
 			}
 			insertData := prepareTransactionValues(op.Data, prismaWriteColumns(app, op.Table))
-			id, err := txInsert(tx, app, op.Table, insertData, session)
+			var id any
+			plan, err := newInsertPlan(tx, app, op.Table)
+			if err == nil {
+				stripped, ignored := bulkCreateDropped(app, op.Table, session, plan, op.Data)
+				dropped.add(op.Table+".", stripped, ignored)
+				id, err = txInsertWithPlan(tx, app, op.Table, insertData, session, plan)
+			}
 			if err != nil {
 				if respondOwnedField(w, err) || respondStorageFull(w, app, err) || respondDatabaseBusy(w, r, "_transaction insert "+op.Table, err) {
 					return
@@ -250,6 +256,12 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				}
 				delete(op.Data, "_expected_updated_at")
 			}
+			cols, err := tableColumnsWith(tx, op.Table)
+			if err != nil {
+				serverErrorJSON(w, r, app, "_transaction update "+op.Table, err, "transaction failed")
+				return
+			}
+			stripped, ignored := updateStrippedFields(app, op.Table, rowID, session, op.Data, cols), unknownFields(mapKeys(op.Data), cols)
 			updateData := prepareTransactionValues(op.Data, prismaWriteColumns(app, op.Table))
 			before, after, refreshTables, updateErr := applyCanonicalUpdateTx(tx, app, session, op.Table, rowID, updateData, expected)
 			if updateErr != nil {
@@ -269,6 +281,10 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 					return
 				}
 				var requestErr *updateRequestError
+				if errors.As(updateErr, &requestErr) && requestErr.noFields {
+					httpJSON(w, http.StatusBadRequest, noFieldsBody(app, op.Table, rowID, session, cols, requestErr.message, stripped, ignored))
+					return
+				}
 				if errors.As(updateErr, &requestErr) {
 					writeUpdateRequestError(w, r, app, "_transaction update "+op.Table, requestErr)
 					return
@@ -283,9 +299,7 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 			}
 			results[i] = transactionResult{Table: op.Table, Action: "update", ID: op.ID}
 			oldRows[i], newRows[i] = before, after
-			for _, field := range maskedEchoFields(tx, app, session, op.Table, before, op.Data) {
-				ignored = append(ignored, op.Table+"."+field)
-			}
+			dropped.add(op.Table+".", stripped, append(ignored, maskedEchoFields(tx, app, session, op.Table, before, op.Data)...))
 			hookRefreshTables = append(hookRefreshTables, refreshTables...)
 
 		case "delete":
@@ -330,6 +344,7 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 				return
 			}
 			newRows[i] = rows[0]
+			nameUnsetTenant(w, app, op.Table, session, rows[0])
 		}
 		// Insert and delete audit rows commit (or roll back) with the
 		// mutation; the update pipeline writes its own inside the same tx.
@@ -395,13 +410,14 @@ func executeCRUDTransaction(w http.ResponseWriter, r *http.Request, app *App, op
 	}
 	broadcastHookRefreshes(app, session, hookRefreshTables, results)
 	appendHXTrigger(w, "benmore:changed")
-	addIgnoredFields(w, ignored)
 
-	httpJSON(w, http.StatusOK, map[string]any{
+	answer := map[string]any{
 		"status":  "committed",
 		"count":   len(results),
 		"results": results,
-	})
+	}
+	dropped.answer(w, answer)
+	httpJSON(w, http.StatusOK, answer)
 }
 
 // prepareTransactionValues retains typed Prisma values for schema validation
@@ -440,6 +456,10 @@ func broadcastHookRefreshes(app *App, session *Session, tables []string, results
 			continue
 		}
 		seen[table] = true
+		if table == sessionStateTable {
+			announceSessionState(app, 0)
+			continue
+		}
 		pending = append(pending, table)
 	}
 	if len(pending) == 0 {
@@ -484,24 +504,14 @@ func newInsertPlan(q mutationQuerier, app *App, table string) (*insertPlan, erro
 	return plan, nil
 }
 
-// txInsert performs a single INSERT within a transaction.
-// Enforces protected fields and auto-injects user_id/org_id.
-// Returns the new row's ID (int64 for INTEGER PK, string for UUID PK).
-func txInsert(tx *sql.Tx, app *App, table string, data map[string]any, session *Session) (any, error) {
-	plan, err := newInsertPlan(tx, app, table)
-	if err != nil {
-		return nil, err
-	}
-	return txInsertWithPlan(tx, app, table, data, session, plan)
-}
-
 // txInsertWithPlan is the one create pipeline the transaction, batch and
 // ingest paths share: protected and computed columns are dropped, the owner
 // and tenant come from the session, submitted foreign keys must point at rows
 // the caller can read, and validators plus before-hooks run on the
 // transaction's connection. Validation refusals come back as
 // *mutationValidationError, foreign-key refusals as *fkTargetError, and a
-// create that names no writable column as errNoValidFields.
+// create that names no writable column as errNoValidFields. It returns the new
+// row's id (int64 for an INTEGER key, string for a UUID key).
 func txInsertWithPlan(tx *sql.Tx, app *App, table string, data map[string]any, session *Session, plan *insertPlan) (any, error) {
 	if v := ownedFieldViolation(app, table, mapKeys(data)...); v != nil {
 		return nil, v
@@ -614,7 +624,7 @@ func txInsertWithPlan(tx *sql.Tx, app *App, table string, data map[string]any, s
 		}
 		return nil, err
 	}
-	if rule := memberOfFor(app, table, OpRead); rule != nil && session != nil && memberOfAutoJoins(app, table, rule) {
+	if rule := memberOfFor(app, table, OpRead); rule != nil && session != nil && memberOfAutoJoins(tx, app, table, rule) {
 		if err := memberOfAutoJoinWith(tx, app, rule, id, session); err != nil {
 			return nil, fmt.Errorf("founder membership: %w", err)
 		}

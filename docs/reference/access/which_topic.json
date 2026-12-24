@@ -3,11 +3,13 @@
   "Public, or any signed-in user: `access.how` (modes `anon` and `everyone`), `access.defaults` (what a table with no rule gets), `access.operations` (read, write, update and delete resolve separately). Only some rows of a table: `scoping.how` (`public_read_when`).",
   "Only the row's owner: `access.how` (`self`) and `scoping.how` (the user_id column). What a refused caller is answered: `access.behavior_notes`.",
   "Everyone in the tenant (group scoping): `scoping.how` (`groups:`), `scoping.tenant_bootstrap` (creating the organisation with its first member), `scoping.membership_identity`, `scoping.live_membership`, `scoping.missing_group` (a user with no tenant).",
-  "Members of one room, project or channel (`member-of:`): `access.member_of`. Who may change the membership table itself: `scoping.membership_management`.",
+  "Members of one room, project or channel (`member-of:`): `access.member_of`. Several kinds of people through different tables (an owner, a linked doctor, a role): `access.member_of` (`several_sources`, a view). The person named in a column other than user_id (`assigned_tutor_id`): `access.member_of` (`own_column`). Who may change the membership table itself: `scoping.membership_management`.",
   "The owner sees their own rows and a role sees more (`owner_or_role:`): `access.owner_or_elevated_pattern`, and `access.role_mode_rows` for why `role:` alone leaves a holder with only their own rows.",
   "Roles and permissions (`role:`, `perm:`): `rbac.summary`, `rbac.roles_yaml`, `rbac.gotchas`. A role held inside one tenant: `scoping.tenant_roles`, `access.tenant_root_role_scope`.",
   "One record shared with one user: `permissions.summary`, `permissions.grant_actions`, `permissions.sharing_authority`, `permissions.tenant_boundary`.",
-  "What an admin sees, and what an admin stepped into a tenant sees: `scoping.summary`, `act-as.summary`, `act-as.behavior`.",
+  "What an admin sees (no mode keeps a global admin out: `access.gotchas`), and what an admin stepped into a tenant sees: `scoping.summary`, `act-as.summary`, `act-as.behavior`.",
+  "Which columns may this caller change? An access rule covers whole rows: `scoping.command_owned_fields` (a column only its command writes), `workflows.keys` (a state column), `hooks.submitted_fields` (refuse a write that names a column). Which columns may this caller read: `encryption.how_it_works` (`unmask_roles`) and `access.gotchas`.",
+  "Some rows of a table are read-only (imported, approved, closed): `access.gotchas`.",
   "What an API token's scopes add: nothing beyond its account; they narrow it. `auth.credential_limits`, `rbac.gotchas`, and for a custom route `flows.permissions`.",
   "What a deployed table enforces, per operation: `access.describe`."
 ]

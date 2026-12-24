@@ -42,7 +42,7 @@ func handleUpdate(w http.ResponseWriter, r *http.Request, app *App, table string
 		}
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 	session := getSession(app, r)
@@ -88,12 +88,11 @@ func handleUpdate(w http.ResponseWriter, r *http.Request, app *App, table string
 	if adminRefusedReadOnlyColumn(w, r, app, table, slices.Collect(maps.Keys(fields))) {
 		return
 	}
-	var stripped []string
-	if cols, err := GetTableColumns(app.DB, table); err == nil {
-		names := make([]string, 0, len(fields))
-		for k := range fields {
-			names = append(names, k)
-		}
+	var stripped, unknown []string
+	cols, err := GetTableColumns(app.DB, table)
+	if err == nil {
+		names := mapKeys(fields)
+		unknown = unknownFields(names, cols)
 		setIgnoredFieldsHeader(w, r, names, cols)
 		// An update never stores a file: a file part is named with the
 		// fields it did not use, whether or not a column has its name.
@@ -142,14 +141,10 @@ func handleUpdate(w http.ResponseWriter, r *http.Request, app *App, table string
 			httpJSON(w, http.StatusOK, map[string]any{"status": "updated"})
 			return
 		}
-		if errors.As(err, &requestErr) && requestErr.noFields && len(stripped) > 0 {
-			// Everything submitted was a column PATCH never writes: say which
-			// and where it does change, instead of a bare "No fields to update".
-			httpJSON(w, http.StatusBadRequest, withRefusalDocs(map[string]any{
-				"error":           requestErr.message,
-				"stripped_fields": stripped,
-				"hint":            strippedUpdateHint(app, table, id, stripped),
-			}, refusalNoFields))
+		if errors.As(err, &requestErr) && requestErr.noFields && len(stripped)+len(unknown) > 0 {
+			// Nothing submitted is a column PATCH writes: say which fields
+			// and why, instead of a bare "No fields to update".
+			httpJSON(w, http.StatusBadRequest, noFieldsBody(app, table, id, session, cols, requestErr.message, stripped, unknown))
 			return
 		}
 		if errors.As(err, &requestErr) && requestErr.noFields && multipartRequest(r) {

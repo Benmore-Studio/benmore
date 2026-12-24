@@ -4,7 +4,7 @@ let failures = 0, serial = 0;
 const ok = (v, message) => { if (!v) { failures++; console.error('FAIL:', message); } };
 async function section(name, fn) { try { await fn(); } catch (e) { failures++; console.error('FAIL:', name, e); } }
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-const response = (data, status = 200, html = false) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => html ? 'text/html' : 'application/json' }, text: async () => html ? data : JSON.stringify(data) });
+const response = (data, status = 200, html = false) => ({ ok: status >= 200 && status < 300, status, headers: new Headers({ 'Content-Type': html ? 'text/html' : 'application/json' }), text: async () => html ? data : JSON.stringify(data), json: async () => data });
 globalThis.document = { querySelector: () => ({ content: 'synthetic-csrf' }) };
 let actor = 'alpha', handler = null, reads = 0;
 globalThis.fetch = async (path, init) => {
@@ -189,6 +189,110 @@ await section('in a page, a sign-in that still needs the emailed code goes to th
     handler = p => p === '/login' ? response({ ok: true, otp_required: true, redirect: '//evil.example/x' }) : undefined; went.length = 0;
     ok(await bm.auth.signIn('other', 'proof') === null && went.length === 0, 'a cross-origin step was followed');
   } finally { delete globalThis.location; handler = null; }
+});
+
+await section('me() answers null for a signed-out session only, and forgets a failure', async () => {
+  const profile = (status, error) => { handler = p => p === '/api/_auth/profile' ? response(status === 200 ? { id: 1 } : { error }, status) : undefined; };
+  for (const [status, error] of [[429, 'rate limit exceeded'], [500, 'server error'], [502, 'bad gateway'], [403, 'forbidden']]) {
+    await bm.auth.signIn(actor, 'synthetic-password'); // empties the cached profile
+    profile(status, error);
+    let thrown = null;
+    try { await bm.auth.me(); } catch (e) { thrown = e; }
+    ok(thrown && thrown.status === status, 'a ' + status + ' was taken for signed out');
+    profile(200);
+    ok((await bm.auth.me())?.id === 1, 'the ' + status + ' was remembered');
+  }
+  for (const [status, error] of [[401, 'authentication required'], [404, 'user not found'], [403, 'password_change_required'], [403, 'mfa_enrollment_required']]) {
+    handler = null; await bm.auth.signIn(actor, 'synthetic-password');
+    profile(status, error);
+    ok(await bm.auth.me() === null, status + ' ' + error + ' did not answer null');
+    profile(200);
+    ok(await bm.auth.me() === null, 'the signed-out answer was not remembered');
+  }
+  handler = null;
+});
+
+await section('a tab loaded for one organization never writes in another', async () => {
+  const seen = [], events = [];
+  let tenant = 'acme é', moved = 0;
+  globalThis.window = { dispatchEvent: e => { events.push([e.type, e.detail]); return true; }, addEventListener() {} };
+  handler = (path, init) => {
+    if (path === '/api/_auth/profile') return response({ id: 1, group_id: tenant });
+    const sent = new Headers(init.headers).get('X-Benmore-Tenant');
+    seen.push([init.method, path, sent]);
+    if (sent !== null && decodeURIComponent(sent) !== tenant) { moved++; return response({ error: 'tenant_changed', code: 'tenant_changed', message: 'Reload the page', group_id: tenant }, 409); }
+    return undefined;
+  };
+  const last = () => seen.at(-1)[2];
+  const refused = async (fn) => { try { await fn(); } catch (e) { return e; } return null; };
+  try {
+    await bm.auth.signIn(actor, 'synthetic-password');
+    await bm.api.post('/api/notes', {});
+    ok(last() === null, 'a page that never read its profile named a tenant');
+    await bm.auth.me();
+    for (const write of [() => bm.api.post('/api/notes', {}), () => bm.table('notes').update(1, {}), () => bm.table('notes').delete(1), () => bm.upload(new Blob(['x']))]) {
+      ok(await refused(write) === null && last() === encodeURIComponent(tenant), 'a write did not name its tenant');
+    }
+    await bm.api.get('/api/notes'); ok(last() === null, 'a read named a tenant');
+    for (const path of ['/api/_auth/act_as', '/api/_switch_group', '/logout', '/api/_query', 'https://other.example/x']) {
+      await bm.api.raw.post(path, {}); ok(last() === null, path + ' named a tenant');
+      await bm.auth.refreshMe();
+    }
+    // Another tab switches: every write is refused, a second press included.
+    tenant = 'bolt';
+    const k = key(); bm.query.set(k, 'acme rows');
+    for (let i = 0; i < 3; i++) {
+      const e = await refused(i === 1 ? () => bm.upload(new Blob(['x'])) : () => bm.api.post('/api/notes', {}));
+      ok(e && e.status === 409 && e.code === 'tenant_changed' && e.message === 'Reload the page', 'write ' + i + ' was not refused: ' + e);
+    }
+    ok(moved === 3 && bm.query.get(k) === undefined, 'the refusal kept the old organization’s rows');
+    ok(events.length === 1 && events[0][0] === 'bm:tenant-changed' && events[0][1].group_id === 'bolt', 'window events ' + JSON.stringify(events));
+    // The page reads its profile again: it is a page of the new tenant.
+    ok((await bm.auth.me()).group_id === 'bolt' && await refused(() => bm.api.post('/api/notes', {})) === null && last() === 'bolt', 'the page stayed refused after reading its profile');
+    // The page's own switch needs no re-read.
+    await bm.api.post('/api/_switch_group', { group_id: 'cube' }); tenant = 'cube';
+    ok(await refused(() => bm.api.post('/api/notes', {})) === null, 'the page’s own switch refused its next write');
+    // The same with plain fetch, which only the browser's timings show.
+    await bm.auth.me();
+    const timings = [], real = performance.getEntriesByName;
+    globalThis.location = { href: 'https://app.example/board' };
+    performance.getEntriesByName = (name, type) => timings.filter(e => e.name === name && type === 'resource');
+    try {
+      timings.push({ name: 'https://app.example/api/_switch_group', startTime: 0 }); // before the profile was read
+      await bm.api.post('/api/notes', {}); ok(last() === 'cube', 'an older switch took the tenant off a write');
+      timings.push({ name: 'https://app.example/api/_switch_group', startTime: performance.now() }); tenant = 'dune';
+      ok(await refused(() => bm.api.post('/api/notes', {})) === null && last() === null, 'the page’s own plain fetch switch refused its next write');
+      await bm.auth.refreshMe(); await bm.api.post('/api/notes', {});
+      ok(last() === 'dune', 'the page did not name the tenant it then read');
+    } finally { performance.getEntriesByName = real; delete globalThis.location; }
+  } finally { delete globalThis.window; handler = null; }
+});
+
+await section('session_changed drops the profile and keeps the tenant the page was loaded for', async () => {
+  const connections = [], events = [];
+  let profile = { id: 1, group_id: 'acme', role: 'staff' }, sent = null;
+  globalThis.window = { dispatchEvent: e => { events.push(e.type); return true; }, addEventListener() {} };
+  globalThis.EventSource = class { constructor() { this.handlers = {}; connections.push(this); } addEventListener(name, fn) { this.handlers[name] = fn; } close() {} };
+  handler = (path, init) => { if (path === '/api/_auth/profile') return response(profile); sent = new Headers(init.headers).get('X-Benmore-Tenant'); return undefined; };
+  try {
+    await bm.auth.signIn(actor, 'synthetic-password');
+    const stop = bm.live('notes', () => {});
+    bm.live('notes', () => {}); // the bus may predate this section
+    if (!connections.length) await bm.auth.signIn(actor, 'synthetic-password');
+    await bm.auth.me();
+    profile = { id: 1, group_id: 'bolt', role: 'lead' };
+    const source = connections.at(-1);
+    source.handlers.session_changed({ data: '{}' }); source.handlers.session_changed({ data: '{}' });
+    await new Promise(r => setTimeout(r, 80));
+    ok(events.length === 1 && events[0] === 'bm:session-changed', 'two frames of one change announced ' + JSON.stringify(events));
+    await bm.api.post('/api/notes', {});
+    ok(sent === 'acme', 'the event moved the page to the other tenant by itself: ' + sent);
+    ok((await bm.auth.me()).role === 'lead', 'the profile stayed cached');
+    source.handlers.session_changed({ data: '{}' });
+    await new Promise(r => setTimeout(r, 80));
+    ok(events.length === 1, 'a replaced stream announced a change');
+    stop();
+  } finally { delete globalThis.window; delete globalThis.EventSource; handler = null; }
 });
 
 if (failures) { console.error(failures + ' auth cache failures'); process.exit(1); }

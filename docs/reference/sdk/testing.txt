@@ -1,0 +1,31 @@
+To test a module that imports `bm` in Node, install the SDK under that name in a folder ABOVE the app, so Node finds it from the app's files. The app folder itself takes no package.json or node_modules.
+
+orchard/            npm init -y; npm pkg set type=module; npm i -D bm@npm:@benmore/bm typescript
+  app/              the Benmore app
+  tests/trees.test.ts
+
+// tests/trees.test.ts - run with: node --test tests/*.test.ts   (Node 24 or later runs .ts files)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tallTrees } from '../app/static/lib/trees.ts';
+
+test('asks for tall trees only', async () => {
+  const asked: string[] = [];
+  globalThis.fetch = async (url) => {          // the app's server, as this test needs it
+    asked.push(String(url));
+    return Response.json([{ id: 1, variety: 'Bramley' }]);
+  };
+  assert.deepEqual(await tallTrees(4), ['Bramley']);
+  assert.match(asked[0], /\/api\/trees\?.*height__gte=4/);
+});
+
+// app/static/lib/trees.ts
+import bm from 'bm';
+export async function tallTrees(min: number): Promise<string[]> {
+  const rows = await bm.table('trees').list({ where: { height__gte: min } });
+  return rows.map((row) => row.variety);
+}
+
+- Give the tests their own tsconfig.json in orchard/ (`"module": "nodenext"`, `"allowImportingTsExtensions": true`, `"noEmit": true`, `"include": ["tests"]`), without the app's `paths` entry for `bm`: the package brings its types, with untyped tables.
+- Node resolves a relative import only with its extension: write `./format.ts` in modules you test.
+- A stub proves what the page asks for and does with the answer. Rules, access and flows run in the app: test them with tests/*.yaml (api({at:"verification"})).

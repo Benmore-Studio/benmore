@@ -1,0 +1,26 @@
+`run: oauth_token` lets a flow call a provider's API as the signed-in caller, with the token stored when they connected the provider (api(at:"oauth.connection_controls")):
+
+    on:
+      request: { method: POST, path: /api/calendar/today, auth: required }
+    jobs:
+      list:
+        steps:
+          - id: google
+            run: oauth_token
+            with: { provider: google }
+          - if: ${{ !steps.google.outputs.connected }}
+            run: respond
+            with: { status: 409, json: { error: connect_google } }
+          - id: events
+            run: api
+            with:
+              url: https://www.googleapis.com/calendar/v3/calendars/primary/events
+              auth: "Bearer ${{ steps.google.outputs.access_token }}"
+          - run: respond
+            with: { json: { events: "${{ steps.events.outputs.json.items }}" } }
+
+Outputs: `connected`, false when the caller has no stored token or it has expired and cannot be refreshed, and `access_token`. An expired token with a refresh token is refreshed first.
+
+`access_token` works in `auth:` and `headers:` of a `run: api` step and nowhere else. What the output holds is a placeholder: the runtime puts the token in as it sends the request, and takes it out of the answer if the provider repeats it. A respond, log, sql, enqueue or email step never sees the token, and a file that uses the output there is refused when it is written. Write the host of the api step's `url:` out; request input cannot choose it.
+
+The token is always the caller's own; the step takes no user id. It is refused in a flow without `auth: required` or `role:`, in `mode: async`, scheduled, queued and event flows, in a `transaction: true` flow, and for a support session or a scoped token (403 `credential_not_allowed`). `provider:` is written out, not a `${{ }}`. Only providers with your own client credentials store tokens; managed social login does not. Ask for the scopes you need under `oauth: <provider>: scopes:`.

@@ -2,6 +2,9 @@
   "<meta name='csrf-token' content='...'> before </head>",
   "<input type='hidden' name='_csrf' value='...'> inside every POST form and every HTMX hx-post/put/patch/delete form. Never inside a GET form (method=\"get\", no method, hx-get), so a search or filter form's URL never carries the token.",
   "<script type=\"importmap\"> mapping bm → /_internal/bm.js and sdui → /_internal/sdui.js, each with a ?v= content hash: a map the page authors (the scaffold ships one) gets the ?v= on its bm URL and the sdui entry; a page with a <script type=\"module\"> and no import map gets the whole map injected before its first module script; a page with no module script gets none",
+  "<link rel=\"modulepreload\"> for the SDK, right after the import map, at the same `?v=` address: the browser fetches bm.js together with the page's own bundle. Only on a page that runs a module script, maps `bm` to /_internal/bm.js and has no such link. sdui is not preloaded.",
   "Cache-Control: no-store on HTML (the token rotates)",
-  "<include src=\"partials/x.html\" /> expanded server-side - see `partials` below"
+  "<include src=\"partials/x.html\" /> expanded server-side - see `partials` below",
+  "A \"Built with Benmore\" link in the bottom right corner of every page of a hosted app whose owner is on the free plan; a paid plan removes it. It moves to another corner when the page has a control there. A self-hosted app has none.",
+  "So a page at its clean address (/contacts) differs from its file. To see whether a push arrived, run `benmore sync-status`, or compare the file with /static/<name>.html, which is served as written (/static/index.html redirects to /)."
 ]

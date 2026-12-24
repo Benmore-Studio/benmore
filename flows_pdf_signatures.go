@@ -533,7 +533,7 @@ func execStepExtractText(ctx *FlowContext, step *FlowStep) error {
 		return fmt.Errorf("extract_text: %s", extractTextErrorCode(err))
 	}
 	recordID := strings.TrimSpace(interpolateCtx(record.ID, ctx))
-	if why := flowPrivateUploadOwnerRefusal(ctx, record, recordID, backend, logical); why != "" {
+	if why := flowPrivateUploadOwnerRefusal(ctx, record, recordID, backend, path, logical); why != "" {
 		return fmt.Errorf("extract_text refused: %s", why)
 	}
 	// The record vouches for the file, but a request chose which record: the

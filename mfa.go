@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	qrcode "github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -96,7 +98,7 @@ func otpLoginEnabled(app *App) bool {
 func redirectToMFAEnrollment(w http.ResponseWriter, r *http.Request, app *App, userID int64, email string, verifiedPasswordHash ...string) {
 	token := mintMFASetupToken(app, userID, email, verifiedPasswordHash...)
 	if token == "" {
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		authRedirect(w, r, app.Paths.Login, authCodeCredentialsChanged, "Credentials changed. Sign in again.")
 		return
 	}
 	setFlowCookie(w, flowCookieMFASetup, token, !app.DevMode, int(mfaSetupTokenTTL.Seconds()))
@@ -116,6 +118,10 @@ func sendMFASetupStep(w http.ResponseWriter, r *http.Request, app *App) {
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
+
+// mfaDisableRefusal answers a wrong code on POST /api/_auth/mfa/disable. Only
+// the authenticator itself removes the factor, so it says what to do without it.
+const mfaDisableRefusal = "Enter a code from your authenticator app. A backup code signs you in but cannot turn two-step sign-in off; if the app is lost, ask an administrator to reset it."
 
 // mfaSetupTokenTTL is the lifetime of an MFA-setup token. Long enough
 // to scan a QR + type a code; short enough that a leaked token is
@@ -220,7 +226,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		// CSRF only protects cookie-session callers. Bearer-auth and the
 		// HMAC-signed setup-token path each carry their own integrity proof.
 		if !isBearerAuth(r) && !fromSetup && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// The setup token also travels as a cookie, which a sibling site's
@@ -330,18 +336,26 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 
-		// Build otpauth URI for QR code generation (client-side concern)
 		issuer := "App"
 		if app.Design != nil {
 			if sn, ok := app.Design.SEO["site_name"]; ok && sn != "" {
 				issuer = sn
 			}
 		}
-		httpJSON(w, http.StatusOK, map[string]any{
+		uri := totpKeyURI(issuer, email, secretB32)
+		answer := map[string]any{
 			"secret":       secretB32,
-			"otpauth_uri":  totpKeyURI(issuer, email, secretB32),
+			"otpauth_uri":  uri,
 			"backup_codes": backupCodes, // shown ONCE, never again
-		})
+		}
+		// The same URI as a picture to scan. A page that gets none still has
+		// the secret to type.
+		if png, err := qrcode.Encode(uri, qrcode.Medium, 320); err != nil {
+			log.Printf("MFA: the set-up QR code could not be drawn: %v", err)
+		} else {
+			answer["qr_png"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+		}
+		httpJSON(w, http.StatusOK, answer)
 	})
 
 	// POST /api/_auth/mfa/verify - validate a TOTP code to enable MFA.
@@ -360,7 +374,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !fromSetup && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if fromSetup && !mfaSetupSameSite(r) {
@@ -527,7 +541,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 
@@ -561,7 +575,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 		}
 		if !ValidateTOTP(secretB32, body.Code) {
 			recordLoginAttempt(app.DB, mfaKey, false)
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid code"})
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": mfaDisableRefusal})
 			return
 		}
 		tx, err := signInWriteTx(app.DB)
@@ -582,7 +596,7 @@ func registerMFARoutes(mux appRouteRegistrar, app *App) {
 				serverErrorJSON(w, r, app, "mfa disable", err, mfaUncheckedText)
 				return
 			}
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid code"})
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": mfaDisableRefusal})
 			return
 		}
 		// The shared consumer already bound the factor in this write transaction.
@@ -636,14 +650,14 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		// secret), but another site must not drive this step through a
 		// visitor's browser and lock their second factor (csrfOriginReason).
 		if _, ok := csrfOriginReason(r); !ok {
-			authRedirect(w, r, mfaPath, "This form expired. Reload the page and try again.")
+			authRedirect(w, r, mfaPath, authCodeCSRF, "This form expired. Reload the page and try again.")
 			return
 		}
 
 		// Resolve the purpose-bound, one-use login challenge.
 		cookie, err := requestFlowCookie(r, flowCookieMFA)
 		if err != nil || cookie.Value == "" {
-			authRedirect(w, r, app.Paths.Login, "Session expired. Please log in again.")
+			authRedirect(w, r, app.Paths.Login, authCodeStepExpired, "Session expired. Please log in again.")
 			return
 		}
 		challenge, err := signInChallengeIdentity(app, app.DB, cookie.Value, tempCookieMFA)
@@ -655,7 +669,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		passwordSignIn := otpKey != ""
 
 		if code == "" {
-			authRedirect(w, r, mfaPath, "MFA code is required")
+			authRedirect(w, r, mfaPath, authCodeMissingFields, "MFA code is required")
 			return
 		}
 
@@ -665,7 +679,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 		mfaKey := mfaLockKey(userID)
 		defer lockAttempt(mfaKey)() // serialize this account's check→verify→record (lockout race)
 		if isAccountLocked(app.DB, mfaKey) {
-			authRedirect(w, r, mfaPath, "Too many MFA attempts. Try again in 15 minutes.")
+			authRedirect(w, r, mfaPath, authCodeTooManyAttempts, "Too many MFA attempts. Try again in 15 minutes.")
 			return
 		}
 
@@ -689,7 +703,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 				return
 			}
 			auditSignInRefused(app, "totp", "invalid_code", userID, email)
-			authRedirect(w, r, mfaPath, "Invalid MFA code")
+			authRedirect(w, r, mfaPath, authCodeInvalidCode, "Invalid MFA code")
 			return
 		}
 		var sessionID, otpCode, otpToken string
@@ -733,19 +747,7 @@ func RegisterMFALoginRoute(mux appRouteRegistrar, app *App) {
 
 		// A JSON caller gets the user, as from /login; a form post goes on
 		// to the page it came for (?next=) or the app's sign-in landing page.
-		if authSuccessJSON(w, r, app, userID) {
-			return
-		}
-		redirectTo := "/"
-		if app.Design != nil {
-			if rd := app.Design.Auth["redirect"]; rd != "" {
-				redirectTo = rd
-			}
-		}
-		if next := r.FormValue("next"); isSafeNext(next) {
-			redirectTo = next
-		}
-		http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+		answerSignedIn(w, r, app, userID, signInDestination(app, r.FormValue("next")))
 	})
 }
 
@@ -940,6 +942,23 @@ func GenerateTOTP(secretB32 string) string {
 	}
 	counter := uint64(time.Now().Unix() / 30)
 	return computeHOTP(secret, counter)
+}
+
+// totpCodeArgument is the code argument of the SQL function
+// benmore_totp_valid as text. A flow binds the submitted digits as a number
+// when they have no leading zero (sqlBindValue), so an integer is written back
+// with its six digits; any value a code cannot be gives "", which matches
+// nothing.
+func totpCodeArgument(arg any) string {
+	switch code := arg.(type) {
+	case string:
+		return strings.TrimSpace(code)
+	case []byte:
+		return strings.TrimSpace(string(code))
+	case int64:
+		return fmt.Sprintf("%06d", code)
+	}
+	return ""
 }
 
 // ValidateTOTP checks a code against the current and adjacent time windows

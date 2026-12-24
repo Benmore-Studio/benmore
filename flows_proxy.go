@@ -644,7 +644,7 @@ func execStepProxy(ctx *FlowContext, step *FlowStep) error {
 		return fmt.Errorf("proxy: `url:` must render an absolute http(s) URL")
 	}
 	target, host := u.String(), u.Host
-	if err := outboundURLCheck(target); err != nil {
+	if err := ctx.App.outboundRefusal(target); err != nil {
 		// Both refuse the call; only the message differs: a host with no
 		// address is not reported as a private one.
 		if errors.Is(err, errOutboundUnresolved) {
@@ -653,7 +653,7 @@ func execStepProxy(ctx *FlowContext, step *FlowStep) error {
 		return fmt.Errorf("SECURITY: proxy refused a private or internal address (%s)", host)
 	}
 
-	bodyBytes, hasBody, contentType, err := apiRequestBody(ctx, p.Request)
+	bodyBytes, hasBody, contentType, err := apiRequestBody(ctx, flowStepContext(ctx), p.Request)
 	if err != nil {
 		return fmt.Errorf("proxy %s: %w", host, err)
 	}
@@ -719,7 +719,7 @@ func execStepProxy(ctx *FlowContext, step *FlowStep) error {
 	}
 
 	started := time.Now()
-	resp, err := proxyHTTPClient(ctx.apiClient).Do(req)
+	resp, err := proxyHTTPClient(ctx.outboundClient()).Do(req)
 	if err != nil {
 		call.recordFailure(breaker)
 		return fmt.Errorf("proxy %s: %w", host, proxyTransportError(err))

@@ -36,6 +36,7 @@ package main
 // redirect is sent with the reference's own text.
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -93,6 +94,30 @@ func flowStepRetryProblems(s FlowStepGHA) []string {
 	return problems
 }
 
+// flowContinueOnErrorProblem explains why a step's `continue_on_error:` cannot
+// be used as written; "" when it can, or when it is not set. transactional
+// says the file's trigger runs its steps in one transaction. The step types
+// that do not take the key at all are flowStepKeyTable's to refuse.
+func flowContinueOnErrorProblem(s FlowStepGHA, transactional bool) string {
+	node := s.ContinueOnError
+	if node.IsZero() || !flowStepKeyTable[ghaStepRunType(s)].readsRoot("continue_on_error") {
+		return ""
+	}
+	if node.Tag != "!!bool" {
+		return "`continue_on_error:` is written out as `true` or `false`, not as text or a `${{ }}` value"
+	}
+	if node.Value == "false" {
+		return ""
+	}
+	if len(s.OnError) > 0 {
+		return "`continue_on_error:` is next to `on_error:`. `on_error` handles the failure and ends the flow, `continue_on_error` goes on without a handler: keep one"
+	}
+	if transactional {
+		return "`continue_on_error:` is in a `transaction: true` flow, whose steps are kept or undone together. Remove it, take `transaction: true` off, or move the step that may fail to a flow of its own with `run: enqueue`"
+	}
+	return ""
+}
+
 // flowPaginateKey is one key of `with.paginate`.
 type flowPaginateKey struct {
 	name string
@@ -114,6 +139,64 @@ var flowPaginateKeys = []flowPaginateKey{
 	{name: "cursor_param", strategy: "cursor"},
 	{name: "page_param", strategy: "page"},
 	{name: "page_start", number: true, strategy: "page"},
+	{name: "offset_param", strategy: "offset"},
+	{name: "next_field", strategy: "next_url"},
+}
+
+// flowPaginateStrategies are the values `strategy:` takes; the first is the
+// default.
+var flowPaginateStrategies = []string{"cursor", "page", "offset", "next_url"}
+
+// apiMaxBytesProblem explains why an api step's `with.max_bytes` cannot be
+// used; "" when it can, or when it is not set.
+func apiMaxBytesProblem(with map[string]any) string {
+	raw, set := with["max_bytes"]
+	if !set {
+		return ""
+	}
+	if n, whole := raw.(int); !whole || n < 1 || n > apiResponseMaxBytes {
+		return fmt.Sprintf("`with.max_bytes` is the largest answer the call reads: a whole number of bytes from 1 to %d, written without quotes (default %d)", apiResponseMaxBytes, apiResponseDefaultBytes)
+	}
+	if _, paginated := with["paginate"]; paginated {
+		return "`with.max_bytes` cannot be combined with `with.paginate`: ask the upstream for smaller pages instead"
+	}
+	return ""
+}
+
+// ghaPaginateWarnings reports paginateCountsWarning for every step of a file.
+func ghaPaginateWarnings(content string) []string {
+	var file FlowFileGHA
+	if err := yamlUnmarshal([]byte(content), &file); err != nil {
+		return nil
+	}
+	var out []string
+	var walk func(job string, steps []FlowStepGHA)
+	walk = func(job string, steps []FlowStepGHA) {
+		for _, s := range steps {
+			if warning := paginateCountsWarning(s.With); warning != "" && ghaStepRunType(s) == "api" {
+				out = append(out, fmt.Sprintf("job %q step %q: %s", job, cmp.Or(s.ID, "api"), warning))
+			}
+			walk(job, s.Steps)
+			walk(job, s.Else)
+			walk(job, s.OnError)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(file.Jobs)) {
+		walk(name, file.Jobs[name].Steps)
+	}
+	return out
+}
+
+// paginateCountsWarning names a page strategy whose parameter is an offset by
+// name: counting pages into it returns overlapping pages with no error.
+func paginateCountsWarning(with map[string]any) string {
+	block, _ := with["paginate"].(map[string]any)
+	strategy, _ := block["strategy"].(string)
+	param, _ := block["page_param"].(string)
+	if !strings.EqualFold(strings.TrimSpace(strategy), "page") || !slices.Contains([]string{"offset", "skip", "start"}, strings.ToLower(param)) {
+		return ""
+	}
+	return fmt.Sprintf("`with.paginate` counts pages (1, 2, 3) into `%s`, which reads like the number of items to skip: the pages would overlap and items come back more than once. For an item offset use `strategy: offset` with `offset_param: %s`.", param, param)
 }
 
 // Bounds the paginator applies (execStepAPIPaginated).
@@ -169,11 +252,11 @@ func paginateValueProblems(with map[string]any) []string {
 		text, isText := v.(string)
 		text = strings.ToLower(strings.TrimSpace(text))
 		switch {
-		case isText && (text == "cursor" || text == "page"):
+		case isText && slices.Contains(flowPaginateStrategies, text):
 			strategy = text
 		default:
 			strategyKnown = false
-			add("`with.paginate.strategy: %v` is not a strategy. Use `cursor` (follow the next-cursor value each answer carries; the default) or `page` (count pages up). The step fails when it runs.", v)
+			add("`with.paginate.strategy: %v` is not a strategy. Use `cursor` (follow the next-cursor value each answer carries; the default), `page` (count pages up), `offset` (skip the items already received) or `next_url` (request the URL each answer gives for its next page). The step fails when it runs.", v)
 		}
 	}
 
@@ -221,6 +304,11 @@ func paginateValueProblems(with map[string]any) []string {
 			add("`with.paginate` uses %s but has no `cursor_field`, the dotted path of the next cursor in each answer (`cursor_field: $.next_cursor`). Without it the step cannot ask for a second page; it fails when it runs. For numbered pages set `strategy: page`.", uses)
 		}
 	}
+	if field, _ := block["next_field"].(string); strategyKnown && strategy == "next_url" && strings.TrimSpace(field) == "" {
+		if _, written := block["next_field"]; !written {
+			add("`with.paginate` uses `strategy: next_url` but has no `next_field`, the dotted path of the next page's URL in each answer (`next_field: $.links.next`). The step fails when it runs.")
+		}
+	}
 	return problems
 }
 
@@ -251,6 +339,8 @@ func paginateTextFallback(key string) string {
 		return "the step looks for the list at the default `$.items`"
 	case "cursor_param":
 		return "the cursor is sent as the default `cursor` query parameter"
+	case "offset_param":
+		return "the offset is sent as the default `offset` query parameter"
 	case "page_param":
 		return "the page number is sent as the default `page` query parameter"
 	}
@@ -409,8 +499,7 @@ func emailAttachmentProblems(with map[string]any) []string {
 // and one transaction cannot be shared between them, so RegisterFlows skips
 // the whole flow and its route answers 404.
 func flowParallelSQLInTransactionProblems(file FlowFileGHA) []string {
-	transactional := (file.On.Request != nil && file.On.Request.Transaction) || (file.On.Schedule != nil && file.On.Schedule.Transaction)
-	if !transactional {
+	if !file.On.transactional() {
 		return nil
 	}
 	var problems []string
@@ -420,7 +509,7 @@ func flowParallelSQLInTransactionProblems(file FlowFileGHA) []string {
 			continue
 		}
 		outcome := "its route would answer 404"
-		if file.On.Schedule != nil && file.On.Request == nil {
+		if file.On.Request == nil {
 			outcome = "it would never run"
 		}
 		problems = append(problems, fmt.Sprintf("flows.yaml: job %q has SQL steps inside a `run: parallel` block, and the flow is `transaction: true`. The steps of a parallel block run at the same time and one transaction cannot be shared between them, so the app does not register this flow: %s. Move the SQL steps out of the parallel block (before or after it), or remove `transaction: true`.", job, outcome))
@@ -462,10 +551,10 @@ func flowInputBoundsWarnings(dir, writtenPath string) []CheckFinding {
 			continue
 		}
 		var file FlowFileGHA
-		if decodeConfigYAML(data, &file) != nil || file.On.Request == nil {
+		if decodeConfigYAML(data, &file) != nil {
 			continue
 		}
-		for _, msg := range flowInputBoundsProblems(file.On.Request.Inputs) {
+		for _, msg := range flowInputBoundsProblems(file.On.inputs()) {
 			findings = append(findings, CheckFinding{Severity: "warning", Source: "flows", File: filepath.ToSlash(rel), Message: filepath.ToSlash(rel) + ": " + msg})
 		}
 	}
@@ -808,19 +897,14 @@ func flowCheckedValuesReference() map[string]any {
 		}
 		return strings.Join(out, ", ")
 	}
-	var cursorKeys, pageKeys []string
+	strategyKeys := map[string][]string{}
 	for _, key := range flowPaginateKeys {
-		switch key.strategy {
-		case "cursor":
-			cursorKeys = append(cursorKeys, key.name)
-		case "page":
-			pageKeys = append(pageKeys, key.name)
-		}
+		strategyKeys[key.strategy] = append(strategyKeys[key.strategy], key.name)
 	}
 	return map[string]any{
 		"rule":                    "A flow value the runtime would not honor as written is refused when the file is written: the write gate and `benmore check` name the step, the key, the value and what is accepted. An app that already carries such a value keeps loading, and its log names the value in a `WARNING` each time the flows load.",
 		"retry":                   "`retry` and `retry_delay` are described in step_retry. Refused: a negative `retry`; a `retry_delay` that is not a Go duration or a whole number of seconds, or is not greater than zero. In an app that already has one, the step runs once and waits the default " + flowRetryDelayDefault.String() + ".",
-		"paginate":                fmt.Sprintf("`with.paginate` on a `run: api` step is described in api_paginate. Refused: a value that is not a map; a key other than %s; a `strategy` other than `cursor` or `page`; a key of the other strategy (%s belong to cursor, %s to page); `max_pages` outside 1 to %d, a negative `page_start`, or either of them quoted; a path with `[0]` indexing or a `${{ }}`; a cursor strategy with no `cursor_field`. In an app that already has one the value keeps the reading it had (the default %d pages, page 1, one unpaginated request for a block that is not a map), except an unknown strategy and a cursor strategy with no `cursor_field`, which fail the step when it runs.", quoted(strings.Split(flowPaginateKeyNames(), ", ")), quoted(cursorKeys), quoted(pageKeys), flowPaginateMaxPages, flowPaginateDefaultPages),
+		"paginate":                fmt.Sprintf("`with.paginate` on a `run: api` step is described in api_paginate. Refused: a value that is not a map; a key other than %s; a `strategy` other than `cursor`, `page`, `offset` or `next_url`; a key of another strategy (%s belong to cursor, %s to page, %s to offset, %s to next_url); `max_pages` outside 1 to %d, a negative `page_start`, or either of them quoted; a path with `[0]` indexing or a `${{ }}`; a cursor strategy with no `cursor_field`, a next_url strategy with no `next_field`; `with.max_bytes` beside `paginate`. In an app that already has one the value keeps the reading it had (the default %d pages, page 1, one unpaginated request for a block that is not a map), except an unknown strategy and a cursor strategy with no `cursor_field`, which fail the step when it runs.", quoted(strings.Split(flowPaginateKeyNames(), ", ")), quoted(strategyKeys["cursor"]), quoted(strategyKeys["page"]), quoted(strategyKeys["offset"]), quoted(strategyKeys["next_url"]), flowPaginateMaxPages, flowPaginateDefaultPages),
 		"loop_variable":           "A `for_each` loop's `as:` is a name made of letters, digits, `_`, `-` and `.` (default `item`); with any other character an `if:` condition could not read it, so it is refused. These names are refused too: " + quoted(flowIdentityKeys) + " and any `user.<field>` (the signed-in caller's identity, set from the session only), `env`, `params`, `steps` and `error`. A loop whose variable names the caller's identity or `env` never runs: the loop step fails the flow, so an element of the list can never stand in for `${{ user.* }}`.",
 		"attachments":             "`with.attachments` on a `run: email` step is described in email_attachments. Refused: a value that is not a list; an entry that is not a map; a key other than " + quoted(flowEmailAttachmentKeys) + "; an entry with no `content` or no `filename`; literal `content` that is not base64; a `content_type` that is not literal text. When the step runs, an attachment it cannot build fails the step before anything is sent.",
 		"parallel_sql":            "SQL steps inside a `run: parallel` block of a `transaction: true` flow (request or schedule) are refused, at any depth: the block's steps run at the same time and cannot share the flow's one transaction (parallel → not_inside). An app that already has such a flow does not register it. Move the SQL steps before or after the block, or drop `transaction: true`.",

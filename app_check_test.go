@@ -186,6 +186,29 @@ func TestRunCompleteCheck_FormatReport(t *testing.T) {
 	}
 }
 
+// Findings of one rule are printed once with the other places; findings of
+// another rule, or with another reason, keep their own entry.
+func TestFormatReportJoinsFindingsOfOneRule(t *testing.T) {
+	t.Parallel()
+	warn := func(file, message string) CheckFinding {
+		return CheckFinding{Severity: "warning", Source: "flows", File: file, Message: file + ": " + message, Docs: "flows.webhook"}
+	}
+	report := CheckReport{Warnings: 5, Findings: []CheckFinding{
+		warn("flows/a.yaml", `job "go" step steps[0] ("ping"): no payload`),
+		warn("flows/a.yaml", `job "go" step steps[3] ("pong"): no payload`),
+		warn("flows/b.yaml", `job "go" step steps[0] ("ping"): no payload`),
+		warn("flows/b.yaml", `job "go" step steps[0] ("ping"): no address`),
+		warn("flows/a.yaml", `job "go" step steps[0] ("ping"): no payload`),
+	}}
+	got := FormatReport(report)
+	if strings.Count(got, "no payload") != 1 || strings.Count(got, "no address") != 1 || !strings.Contains(got, "check: 5 warning(s)") {
+		t.Errorf("the report does not join one rule's findings:\n%s", got)
+	}
+	if !strings.Contains(got, `The same in: flows/a.yaml steps[3] "pong"; flows/b.yaml`+"\n") {
+		t.Errorf("the report does not list the other places:\n%s", got)
+	}
+}
+
 func TestAgentDocs_LegacyTopicsRedirectToBuild(t *testing.T) {
 	t.Parallel()
 	// The `build` doc covers what separate topics once did. Calling

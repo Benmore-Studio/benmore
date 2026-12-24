@@ -115,6 +115,7 @@ func noteServerError(r *http.Request, where string, err error) string {
 	detail := serverErrorDetail(where, err)
 	id := recordRequestError(r, detail)
 	if requestEndedError(r, err) {
+		noteRequestEnded(r)
 		return id
 	}
 	method, path := "", ""
@@ -126,6 +127,16 @@ func noteServerError(r *http.Request, where string, err error) string {
 	}
 	log.Printf("SERVER ERROR [%s] %s %s (request %s): %s", serverErrorOneLine(where), method, path, id, serverErrorText(errorText(err)))
 	return id
+}
+
+// noteRequestEnded marks a request that ended before its answer: its log row
+// stays, and no error report is made of it (reportRequestFailure).
+func noteRequestEnded(r *http.Request) {
+	if slot := requestLogSlotFor(r); slot != nil {
+		slot.mu.Lock()
+		slot.ended = true
+		slot.mu.Unlock()
+	}
 }
 
 // requestEndedError reports an error that is only the request's own context

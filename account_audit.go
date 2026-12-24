@@ -49,6 +49,8 @@ const (
 	accountAuditAPITokenCreated    = "api_token_created"
 	accountAuditAPITokenRevoked    = "api_token_revoked"
 	accountAuditSessionRevoked     = "session_revoked"
+	accountAuditSessionsEnded      = "sessions_ended"
+	accountAuditPhoneVerified      = "phone_verified"
 	accountAuditPasskeyAdded       = "passkey_added"
 	accountAuditPasskeyRemoved     = "passkey_removed"
 	accountAuditPasskeysRemovedAll = "passkeys_removed_all"
@@ -58,6 +60,7 @@ const (
 	accountAuditRoleExpiryUpdated  = "role_expiry_updated"
 	accountAuditRoleRevoked        = "role_revoked"
 	accountAuditRoleExpired        = "role_expired"
+	accountAuditUserCreated        = "app_user_created"
 	accountAuditImpersonate        = "impersonate"
 	accountAuditImpersonateEnd     = "impersonate_end"
 	accountAuditActAsStart         = "act_as_start"
@@ -83,6 +86,8 @@ var accountAuditEventTables = map[string]string{
 	accountAuditAPITokenCreated:    "_benmore_api_tokens",
 	accountAuditAPITokenRevoked:    "_benmore_api_tokens",
 	accountAuditSessionRevoked:     "_benmore_sessions",
+	accountAuditSessionsEnded:      "_benmore_users",
+	accountAuditPhoneVerified:      "_benmore_users",
 	accountAuditPasskeyAdded:       "_benmore_passkeys",
 	accountAuditPasskeyRemoved:     "_benmore_passkeys",
 	accountAuditPasskeysRemovedAll: "_benmore_passkeys",
@@ -92,6 +97,7 @@ var accountAuditEventTables = map[string]string{
 	accountAuditRoleExpiryUpdated:  "_benmore_user_roles",
 	accountAuditRoleRevoked:        "_benmore_user_roles",
 	accountAuditRoleExpired:        "_benmore_user_roles",
+	accountAuditUserCreated:        "_benmore_users",
 	accountAuditImpersonate:        "_benmore_users",
 	accountAuditImpersonateEnd:     "_benmore_users",
 	accountAuditActAsStart:         "_benmore_sessions",

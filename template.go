@@ -442,6 +442,11 @@ func RenderTemplate(app *App, page *Page, ctx *RenderContext) (string, error) {
 // Both the mustache and gotmpl paths route through here so a switch in
 // engine doesn't change the final HTML's outer shell.
 func finalizeRender(app *App, page *Page, ctx *RenderContext, content string) string {
+	ctx.HeadPage = renderPageHead(app, page, ctx)
+	if templatedHeadText(page.Title) {
+		ctx.Data["page_title"] = ctx.HeadPage.Title // a layout's {{page_title}}
+	}
+
 	if ctx.Page != nil && ctx.Page.Layout != "" && ctx.Page.Layout != "none" {
 		layoutPath := fmt.Sprintf("layouts/%s.html", ctx.Page.Layout)
 		if layoutData, err := app.readSourceFile(layoutPath); err == nil {

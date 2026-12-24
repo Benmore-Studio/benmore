@@ -16,7 +16,7 @@ import (
 func TestPublicSDKOriginHeadersAndRevalidation(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	RegisterLibRoutes(mux)
+	RegisterLibRoutes(mux, &App{})
 	requestURIs := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestURIs <- r.RequestURI

@@ -116,7 +116,7 @@ func TestAdminToolsRunnerRedactsFlowError(t *testing.T) {
 	app.mu.Lock()
 	app.Flows = append(app.Flows, Flow{Name: "sync", Role: "admin", Trigger: FlowTrigger{Type: "http", Method: "POST", Path: "/api/admin/sync"},
 		Steps: []FlowStep{{Name: "call", Type: "api", API: &FlowAPICall{Method: "GET",
-			URL: "https://partner.invalid/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}}})
+			URL: "https://127.0.0.1/status/404/{{env.PARTNER_API_TOKEN}}?key={{env.PARTNER_API_TOKEN}}"}}}})
 	app.mu.Unlock()
 	mux := buildAppMux(app, true, "http://localhost")
 

@@ -49,9 +49,15 @@ type errorEvent struct {
 	Handled     bool                          `json:"handled"`
 	Breadcrumbs []breadcrumb                  `json:"breadcrumbs,omitempty"`
 	Extra       map[string]any                `json:"extra,omitempty"`
-	UserEmail   string                        `json:"-"`
-	UserAgent   string                        `json:"-"`
-	flush       chan struct{}                 `json:"-"`
+	// Culprit names what failed when the call stack cannot: a flow runs
+	// inside the runtime, so its frames are never the app's own code.
+	Culprit string `json:"culprit,omitempty"`
+	// groupKey is the existing group an event without mapped frames joins
+	// (adoptErrorGroup); "" means the event's own key.
+	groupKey  string        `json:"-"`
+	UserEmail string        `json:"-"`
+	UserAgent string        `json:"-"`
+	flush     chan struct{} `json:"-"`
 	// pcs are a failed request's call stack, resolved into Frames by the
 	// worker so the request pays only runtime.Callers.
 	pcs     []uintptr    `json:"-"`
@@ -72,15 +78,17 @@ type errorReporterGeneration struct {
 	reporter *errorReporter
 }
 type errorReporter struct {
-	app        *App
-	queue      chan errorEvent
-	done       <-chan struct{}
-	counters   errorCounters
-	state      clientSentryState
-	client     *http.Client
-	now        func() time.Time
-	limiter    *RateLimiter
-	lastReport map[string]int64
+	app      *App
+	queue    chan errorEvent
+	done     <-chan struct{}
+	counters errorCounters
+	state    clientSentryState
+	client   *http.Client
+	now      func() time.Time
+	limiter  *RateLimiter
+	// mailLimiter bounds ERROR_EMAIL per hour (error_email.go).
+	mailLimiter *RateLimiter
+	lastReport  map[string]int64
 	// tableReady is false until _benmore_error_groups exists; the worker
 	// retries creating it on later events instead of stopping.
 	tableReady bool
@@ -101,7 +109,7 @@ func (app *App) getErrorReporter() *errorReporter {
 		app.errorReporter = g
 	}
 	g.once.Do(func() {
-		r := &errorReporter{app: app, queue: make(chan errorEvent, 256), client: sentryHTTPClient(), now: time.Now, lastReport: map[string]int64{}, limiter: NewRateLimiterStoppable(30, time.Minute, stop)}
+		r := &errorReporter{app: app, queue: make(chan errorEvent, 256), client: sentryHTTPClient(), now: time.Now, lastReport: map[string]int64{}, limiter: NewRateLimiterStoppable(30, time.Minute, stop), mailLimiter: NewRateLimiterStoppable(errorEmailBudget, time.Hour, stop)}
 		g.reporter = r
 		r.done = app.startWorker("errors.reporter", func(<-chan struct{}) { r.run(stop) })
 	})
@@ -226,6 +234,11 @@ func (r *errorReporter) process(ctx context.Context, ev errorEvent) {
 	if len(ev.pcs) != 0 && len(ev.Frames) == 0 {
 		ev.Frames = goFramesFromPCs(ev.pcs)
 	}
+	if ev.Culprit != "" {
+		for i := range ev.Frames {
+			ev.Frames[i].InApp = false
+		}
+	}
 	if ev.testReply != nil {
 		r.processTest(ctx, ev.testReply)
 		return
@@ -247,6 +260,7 @@ func (r *errorReporter) process(ctx context.Context, ev errorEvent) {
 		r.counters.muted.Add(1)
 	}
 	r.ensureTable(ctx)
+	ev.groupKey = adoptErrorGroup(ctx, r.app.DB, ev)
 	forward, since, err := recordGroupEligible(ctx, r.app, ev, r.now(), eligible)
 	recorded := err == nil
 	if err != nil {
@@ -266,6 +280,7 @@ func (r *errorReporter) process(ctx context.Context, ev errorEvent) {
 	}
 	if ev.Level == "fatal" || ev.Level == "error" {
 		r.sendSlack(ctx, ev, recorded)
+		r.sendEmail(ctx, ev, recorded)
 	}
 	if !forward {
 		return

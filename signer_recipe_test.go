@@ -4,7 +4,19 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -412,5 +424,195 @@ func TestJSONPath(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: got %q want %q", c.path, got, c.want)
 		}
+	}
+}
+
+// Temporary AWS credentials carry a session token that is sent and signed.
+func TestRecipeSigV4SignsTheSessionToken(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-signing-key")
+	sign := func(token string) http.Header {
+		req, _ := http.NewRequest("GET", "https://example.amazonaws.com/", nil)
+		if err := applySigner(req, nil, &FlowAPISign{Recipe: "aws_sigv4", Bindings: map[string]string{
+			"region": "us-east-1", "service": "service", "_now": "20150830T123600Z", "session_token": token}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return req.Header
+	}
+	mac := func(key []byte, text string) []byte {
+		m := hmac.New(sha256.New, key)
+		m.Write([]byte(text))
+		return m.Sum(nil)
+	}
+	digest := func(text string) string { sum := sha256.Sum256([]byte(text)); return hex.EncodeToString(sum[:]) }
+	canonical := "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\nx-amz-security-token:tok/en==\n\nhost;x-amz-date;x-amz-security-token\n" + digest("")
+	key := mac(mac(mac(mac([]byte("AWS4fixture-signing-key"), "20150830"), "us-east-1"), "service"), "aws4_request")
+	want := hex.EncodeToString(mac(key, "AWS4-HMAC-SHA256\n20150830T123600Z\n20150830/us-east-1/service/aws4_request\n"+digest(canonical)))
+	got := sign("tok/en==")
+	if got.Get("X-Amz-Security-Token") != "tok/en==" || !strings.HasSuffix(got.Get("Authorization"), "SignedHeaders=host;x-amz-date;x-amz-security-token, Signature="+want) {
+		t.Errorf("headers %v, want signature %s", got, want)
+	}
+	if plain := sign(""); len(plain.Values("X-Amz-Security-Token")) != 0 || strings.Contains(plain.Get("Authorization"), "security-token") {
+		t.Errorf("without a token: %v", plain)
+	}
+}
+
+// One app, two OAuth providers at one token address: each binding set gets its
+// own token, never the other's cached one.
+func TestRecipeOAuthKeepsProvidersApart(t *testing.T) {
+	saved := recipeBeforeClient.Transport
+	t.Cleanup(func() { recipeBeforeClient.Transport = saved })
+	recipeBeforeClient.Transport = auditRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		_ = r.ParseForm()
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": r.FormValue("client_id") + "/" + r.FormValue("client_secret"), "expires_in": 3600})
+		return w.Result(), nil
+	})
+	for _, id := range []string{"first", "second", "first"} {
+		req, _ := http.NewRequest("GET", "https://api.example.com/v1/x", nil)
+		if err := applySigner(req, nil, &FlowAPISign{Recipe: "oauth_client_credentials", Bindings: map[string]string{
+			"token_url": "https://93.184.216.34/two-providers", "client_id": id, "client_secret": id + "-word"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := req.Header.Get("Authorization"), "Bearer "+id+"/"+id+"-word"; got != want {
+			t.Errorf("client %s signed with %q, want %q", id, got, want)
+		}
+	}
+}
+
+func TestRecipeBasicAuth(t *testing.T) {
+	for _, tc := range []struct{ user, password string }{{"apikey", ""}, {"us:er", "p{{x}}:w"}} {
+		req, _ := http.NewRequest("GET", "https://api.example.com/", nil)
+		if err := applySigner(req, nil, &FlowAPISign{Recipe: "basic_auth", Bindings: map[string]string{"username": tc.user, "password": tc.password}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := req.Header.Get("Authorization"), "Basic "+base64.StdEncoding.EncodeToString([]byte(tc.user+":"+tc.password)); got != want {
+			t.Errorf("%q: %q, want %q", tc.user, got, want)
+		}
+	}
+	req, _ := http.NewRequest("GET", "https://api.example.com/", nil)
+	if err := applySigner(req, nil, &FlowAPISign{Recipe: "basic_auth"}, nil); err == nil {
+		t.Error("no username: want an error")
+	}
+}
+
+// RS256 and ES256 signatures verify with the public key, from a PEM value
+// with line breaks or with `\n` in their place.
+func TestSignerPrivateKeyPipes(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemOf := func(kind string, der []byte, err error) string {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}))
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(rsaKey)
+	rsaPEM := pemOf("PRIVATE KEY", pkcs8, err)
+	sec1, err := x509.MarshalECPrivateKey(ecKey)
+	ecPEM := pemOf("EC PRIVATE KEY", sec1, err)
+	sum := sha256.Sum256([]byte("head.claims"))
+	for _, key := range []string{rsaPEM, strings.ReplaceAll(rsaPEM, "\n", `\n`), pemOf("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(rsaKey), nil)} {
+		sig, err := pipeRS256("head.claims", key, true)
+		if err != nil || rsa.VerifyPKCS1v15(&rsaKey.PublicKey, crypto.SHA256, sum[:], []byte(sig)) != nil {
+			t.Errorf("rs256: %v", err)
+		}
+	}
+	sig, err := pipeES256("head.claims", ecPEM, true)
+	if err != nil || len(sig) != 64 || !ecdsa.Verify(&ecKey.PublicKey, sum[:], new(big.Int).SetBytes([]byte(sig[:32])), new(big.Int).SetBytes([]byte(sig[32:]))) {
+		t.Errorf("es256: %d bytes, %v", len(sig), err)
+	}
+	for name, call := range map[string]func() (string, error){
+		"rs256 with an EC key":  func() (string, error) { return pipeRS256("x", ecPEM, true) },
+		"es256 with an RSA key": func() (string, error) { return pipeES256("x", rsaPEM, true) },
+		"no key":                func() (string, error) { return pipeRS256("x", "", true) },
+	} {
+		if out, err := call(); err == nil || out != "" {
+			t.Errorf("%s: %q, %v; want an error", name, out, err)
+		}
+	}
+	// Through a recipe, as an app writes it.
+	t.Setenv("PARTNER_SIGNING_KEY", strings.ReplaceAll(rsaPEM, "\n", `\n`))
+	req, _ := http.NewRequest("GET", "https://api.example.com/", nil)
+	if err := applySigner(req, nil, &FlowAPISign{Inline: &Recipe{Headers: []RecipeBinding{{Name: "X-Sig", Expr: "{{ 'head.claims' | rs256:env.PARTNER_SIGNING_KEY | base64url }}"}}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(req.Header.Get("X-Sig"), "="))
+	if err != nil || rsa.VerifyPKCS1v15(&rsaKey.PublicKey, crypto.SHA256, sum[:], raw) != nil {
+		t.Errorf("X-Sig %q does not verify: %v", req.Header.Get("X-Sig"), err)
+	}
+}
+
+// A recipe that does not exist, and an option its recipe would drop, are
+// refused when the flow is written.
+func TestSignRecipeValuesAreCheckedWhenWritten(t *testing.T) {
+	flow := func(sign string) string {
+		return "on:\n  request:\n    method: POST\n    path: /api/x\n    auth: required\njobs:\n  j:\n    steps:\n      - run: api\n        with:\n          url: https://api.example.com/x\n          sign: " + sign + "\n"
+	}
+	for sign, want := range map[string]string{
+		"{ recipe: aws_sig4, region: us-east-1 }":                                          "is not a recipe",
+		"{ recipe: basic_auth, username: u, pasword: p }":                                  "`with.sign.pasword` is not read",
+		"{ recipe: basic_auth, username: u }":                                              "",
+		"{ recipe: aws_sigv4, region: us-east-1, service: s3 }":                            "",
+		"{ recipe: oauth_client_credentials, token_url: 'https://a.example/t', scope: r }": "",
+	} {
+		if msg := validateFlowsYAML(flow(sign)); (want == "") != (msg == "") || !strings.Contains(msg, want) {
+			t.Errorf("%s: %q, want %q", sign, msg, want)
+		}
+	}
+}
+
+// The sign block the reference shows for a service account exchanges a JWT
+// that verifies with the account's public key.
+func TestDocumentedJWTExchangeVerifies(t *testing.T) {
+	doc, _ := topicRecipes["sign"]["jwt_example"].(string)
+	_, block, found := strings.Cut(doc, "\n        sign:\n")
+	block, _, ended := strings.Cut(block, "\n\n")
+	if !found || !ended {
+		t.Fatal("sign.jwt_example has no sign block")
+	}
+	block = strings.ReplaceAll("\n"+block, "\n          ", "\n")
+	sign, err := parseSignBlock(strings.Replace(block, "${{ steps.jwt.outputs.text }}", `{\"iss\":\"a\"}`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_PRIVATE_KEY", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))
+	saved := recipeBeforeClient.Transport
+	t.Cleanup(func() { recipeBeforeClient.Transport = saved })
+	recipeBeforeClient.Transport = auditRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		_ = r.ParseForm()
+		parts := strings.Split(r.FormValue("assertion"), ".")
+		if len(parts) != 3 {
+			t.Fatalf("assertion %q", r.FormValue("assertion"))
+		}
+		sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+		sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil || rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, sum[:], sig) != nil {
+			t.Errorf("the signature does not verify: %v", err)
+		}
+		if claims, _ := base64.RawURLEncoding.DecodeString(parts[1]); string(claims) != `{"iss":"a"}` {
+			t.Errorf("claims %q", claims)
+		}
+		w := httptest.NewRecorder()
+		_, _ = w.WriteString(`{"access_token":"granted","expires_in":3600}`)
+		return w.Result(), nil
+	})
+	req, _ := http.NewRequest("GET", "https://api.example.com/events", nil)
+	if err := applySigner(req, nil, sign, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer granted" {
+		t.Errorf("Authorization %q", got)
 	}
 }

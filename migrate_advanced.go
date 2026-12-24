@@ -681,7 +681,28 @@ func (e *migrationStatementError) Unwrap() error { return e.err }
 // runMigrationStatementsTx runs a migration file's UP section in tx. The
 // runner and the write-time dry run share it, so they
 // agree on which statements run and which failures are tolerated.
-func runMigrationStatementsTx(ctx context.Context, tx *sql.Tx, data []byte) error {
+//
+// Statements the schema already covers are logged as one line with their
+// number; a file that fails logs each, since which ones ran is then what
+// explains the failure. A drop of something the database does not hold is
+// always logged by itself.
+func runMigrationStatementsTx(ctx context.Context, tx *sql.Tx, data []byte) (err error) {
+	var covered []string
+	defer func() {
+		switch {
+		case len(covered) == 0:
+		case err != nil:
+			for _, line := range covered {
+				log.Printf("  migration: skipping %s", line)
+			}
+		default:
+			in := ""
+			if l, _ := ctx.Value(migrationSkipLogKey{}).(*migrationSkipLog); l != nil && l.File != "" {
+				in = " " + l.File
+			}
+			log.Printf("  migration%s: skipped %d %s the schema already covers", in, len(covered), pluralWord(len(covered), "statement"))
+		}
+	}()
 	upSQL, _ := extractMigrationSection(string(data))
 	// Decided once, before anything in the file runs
 	// (migration_framework_guard.go).
@@ -714,7 +735,13 @@ func runMigrationStatementsTx(ctx context.Context, tx *sql.Tx, data []byte) erro
 			// errors, so the remaining statements still apply. Checked against
 			// the tx so it sees what earlier statements in this file did.
 			if what, ok := migrationStatementAlreadyApplied(tx, stmt, err); ok {
-				log.Printf("  migration: skipping %s: %s (%v)", what, truncate(stmt, 80), err)
+				line := fmt.Sprintf("%s: %s (%v)", what, truncate(stmt, 80), err)
+				if what == migrationSkippedAsDrop {
+					// A misspelt name ends here too, so each is named.
+					log.Printf("  migration: skipping %s", line)
+				} else {
+					covered = append(covered, line)
+				}
 				noteMigrationSkip(ctx, "", stmt, what)
 				continue
 			}

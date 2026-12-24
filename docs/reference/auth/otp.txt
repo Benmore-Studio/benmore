@@ -1,0 +1,22 @@
+`auth.otp: true` asks for a six-digit code after the password, at every sign-in and at sign-up. The code goes to the account's email address, or by SMS to its phone number when `auth.identifier: phone`. Sign-up always proves the email address, so its code is emailed under every identifier.
+
+1. POST /login or /signup with the right password creates no session. A form goes to /verify-otp; a JSON client gets 200 `{ok: true, otp_required: true, redirect}` and the step cookie. bm.auth.signIn and signUp follow the redirect.
+2. The app serves the page at /verify-otp (step_pages). Its form posts `code` and `next` to /verify-otp.
+3. A right code creates the session and goes to `next`. An account with an authenticator is asked for that code as well, and a role that must enroll goes to the set-up page.
+
+A code works for 10 minutes and five tries. Five wrong codes lock the step for the account for 15 minutes, across codes. POST /verify-otp/resend (no body; an optional `next`) sends a new code for the waiting sign-in and retires the old one: at most three per sign-in, one a minute, and three per mailbox or number in 15 minutes. It answers a form with `?success=`, a JSON client with 200 `{ok: true, message}`, and past a limit with `too_many_attempts` (429, with Retry-After when waiting helps).
+
+An emailed code proves the address, so it verifies the account and stands in for auth.verify_email. A texted code proves nothing about the email address. An app with auth.otp refuses POST /api/_auth/token (403 `otp_required`) and every `sign_in_code` flow (403).
+
+`auth.otp_channel: sms` texts the code, in an app whose accounts sign in with an email address or a username, to each account that has proved a phone number and verified its email address. Every other account gets its code by email, so no account is locked out by the setting and a code never goes to a number nobody proved. A person proves a number on a settings page, signed in:
+
+    await bm.api.post('/api/_auth/phone', { phone: '+15550100001', current_password });  // or totp_code
+    await bm.api.post('/api/_auth/phone/verify', { phone: '+15550100001', code });
+
+The first call texts a code (200 `{status: "code_sent"}`), the second stores the number (200 `{status: "phone_verified", phone}`) and writes a `phone_verified` audit row. Then `(await bm.auth.me()).phone_verified` is true. The calls answer 400 for a number without + and country code or a missing password, 403 for a wrong password or code and for an API token with scopes, an act-as or support session, 404 in an app without the setting, 409 for a number another account uses, and 429 past five numbers an hour, three texts per number in 15 minutes or five wrong tries. A `phone` changed any other way, in the /_admin panel or by a flow, is not proved, and the codes go by email again: that is how an admin helps a person who lost their phone. With `auth.identifier: phone` codes are texted without the setting, and `otp_channel: email` mails them. An app that texts codes needs an SMS provider (api(at:"sms")).
+
+Which one to use:
+
+- `auth.otp`: password, then a code. The code goes to an inbox or a phone.
+- `sign_in_code: login`: a code and no password, in a flow of your own (api(at:"flows.sign_in_code")). Leave auth.otp off. This is also how an app with `auth.identifier: phone` signs people in by texted code alone.
+- MFA: password, then a code from an authenticator app the account enrolled (api(at:"mfa.summary")). It needs no mail and can be required per role.

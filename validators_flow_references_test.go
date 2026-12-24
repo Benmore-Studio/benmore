@@ -52,6 +52,17 @@ jobs:
 	}
 }
 
+// A flow may read the search index of a @@fulltext model; the same name on a
+// model without one is still a table nothing creates.
+func TestFlowReferenceAcceptsASearchIndex(t *testing.T) {
+	flow := "on:\n  request: {method: GET, path: /api/suggest, auth: required}\njobs:\n  s:\n    steps:\n      - query: SELECT rowid FROM products_fts\n      - query: SELECT rowid FROM makers_fts\n"
+	schema := "model Product {\n  id Int @id\n  name String\n  @@fulltext([name])\n}\nmodel Maker {\n  id Int @id\n  name String\n}\n"
+	got := CrossFileWarnings(writeApp(t, map[string]string{"flows/suggest.yaml": flow, "schema.prisma": schema}), "")
+	if joined := strings.Join(got, "\n"); strings.Contains(joined, "products_fts") || !strings.Contains(joined, "makers_fts") {
+		t.Fatalf("warnings: %s", joined)
+	}
+}
+
 func TestFlowReferenceQueueWithoutSchema(t *testing.T) {
 	for _, target := range []string{"worker", "Worker", "'${{ steps.read.outputs.label }}'"} {
 		dir := writeApp(t, map[string]string{"flows/send.yaml": strings.Replace(ghaEnqueueFixture, "flow: worker", "flow: "+target, 1)})

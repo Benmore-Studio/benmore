@@ -8,6 +8,7 @@
     "A recipient id that names no user fails the step and stores nothing, so an account created later with that id never inherits it. The flow's answer gives the fixed reason `the notification could not be created` (the step error, for an app admin, says `no user has id N`). Catch it with an `on_error:` handler on the step when a missing recipient is expected. A recipient that is not a whole number fails the same way.",
     "In a `transaction: true` flow (or a scheduled flow with `on.schedule.transaction: true`) the notification is written in the transaction and announced after COMMIT; a rollback keeps and announces nothing. Without a transaction it is durable, and announced, when the step returns, even if a later step fails. An on_error handler runs outside the transaction.",
     "The flow is the authorization: the step notifies whichever user id it is given, in any tenant. When the id or the text comes from request input, check first that the caller may notify that user (a `run: sql` with `expect_rows` against a membership or ownership row) and rate-limit the route.",
+    "`sender_id` (optional) is the user it is from, stored with the notification and shown in the inbox; empty or unknown stores none.",
     "Outputs: `steps.<id>.outputs.id` (the notification id) and `.user_id`. Approved MCP commands and read-only connector flows refuse the step."
   ]
 }

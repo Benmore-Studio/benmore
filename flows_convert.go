@@ -217,7 +217,7 @@ func authorizePrivateConversionSource(ctx *FlowContext, step *FlowStep, sourceTe
 	if err != nil {
 		return privateConversionSource{}, fmt.Errorf("%s: %s", name, conversionErrorCode(err))
 	}
-	if why := flowPrivateUploadOwnerRefusal(ctx, record, recordID, backend, logical); why != "" {
+	if why := flowPrivateUploadOwnerRefusal(ctx, record, recordID, backend, path, logical); why != "" {
 		return privateConversionSource{}, fmt.Errorf("%s refused: %s", name, why)
 	}
 	if tainted && !flowCallerCanReadRecord(ctx, record.Table, recordID) {
@@ -250,7 +250,7 @@ func (source *privateConversionSource) read(ctx *FlowContext, step *FlowStep) er
 // applies to its file, as for any file a server-side step wrote. Whose
 // document the output was made from is recorded apart from this, for every
 // run (recordDerivedUpload).
-func recordConversionOwner(ctx *FlowContext, key string) error {
+func recordConversionOwner(ctx *FlowContext, key string, output []byte) error {
 	session := ctx.Session
 	if session == nil || session.UserID == 0 {
 		return nil
@@ -262,8 +262,9 @@ func recordConversionOwner(ctx *FlowContext, key string) error {
 	if session.IsAdmin() {
 		admin = 1
 	}
-	_, err := ctx.App.DB.Exec(`INSERT OR IGNORE INTO `+privateUploadOwnersTable+` (path, user_id, group_id, uploader_admin) VALUES (?, ?, ?, ?)`,
-		uploadRelPath(key), session.UserID, session.EffectiveGroupID(), admin)
+	facts := measureUpload(output)
+	_, err := ctx.App.DB.Exec(`INSERT OR IGNORE INTO `+privateUploadOwnersTable+` (path, user_id, group_id, uploader_admin, size_bytes, detected_type) VALUES (?, ?, ?, ?, ?, ?)`,
+		uploadRelPath(key), session.UserID, session.EffectiveGroupID(), admin, facts.size, facts.detectedType)
 	return err
 }
 
@@ -293,7 +294,7 @@ func savePrivateCopy(stepCtx context.Context, ctx *FlowContext, step *FlowStep, 
 	sum := sha256.Sum256(output)
 	sha = hex.EncodeToString(sum[:])
 	key := privateConversionDir + scope + "/" + sourceSHA + "/" + sha + ext
-	if err := recordConversionOwner(ctx, key); err != nil {
+	if err := recordConversionOwner(ctx, key, output); err != nil {
 		return fail(err)
 	}
 	// Whoever ran the step, the output is a copy of the source document: it

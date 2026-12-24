@@ -19,7 +19,7 @@ package main
 //     args: ${{ steps.lead.outputs.first }}
 //
 // Implementation
-//   - TS modules are compiled to ES5 IIFE via the framework's
+//   - TS modules are compiled to ES2017 via the framework's
 //     embedded esbuild (same dep as the browser TSX path). Output
 //     is bundle-shape: a single self-contained script that defines
 //     a module.exports-like object. We capture that object via a
@@ -83,6 +83,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -413,8 +414,7 @@ func buildComputeProgram(ctx context.Context, modulePath, allowedRoot string, ma
 		})
 	}}
 
-	// Compile. ES5 target so goja's syntax coverage is sufficient -
-	// async/await + optional chaining etc. transpile down. CommonJS
+	// Compile for goja (computeBuildOptions sets the target). CommonJS
 	// format so the wrapper's `module.exports` pattern works. No
 	// externals (server-side has no 'bm' SDK - compute is pure).
 	// Refuse, before esbuild reads it, any file outside static/
@@ -648,10 +648,24 @@ func RunComputeContext(parent context.Context, app *App, moduleName, functionNam
 			return hex.EncodeToString(sum[:])
 		},
 		// hmacSha256(key, input) -> lowercase hex of HMAC-SHA256.
-		"hmacSha256": func(key, input string) string {
-			m := hmac.New(sha256.New, []byte(key))
-			m.Write([]byte(input))
-			return hex.EncodeToString(m.Sum(nil))
+		// A key that is no text (a Uint8Array, null) would be turned into
+		// its text and sign with a key nobody meant, so it throws.
+		"hmacSha256": func(call goja.FunctionCall) goja.Value {
+			switch call.Argument(0).Export().(type) {
+			case string, int64, float64:
+			default:
+				panic(vm.NewTypeError("crypto.hmacSha256: the key must be a string; for a key made of bytes use crypto.hmacSha256Hex(keyHex, input)"))
+			}
+			return vm.ToValue(computeHMACHex([]byte(call.Argument(0).String()), call))
+		},
+		// hmacSha256Hex(keyHex, input) takes the key as hex, so the result
+		// of one call can be the key of the next.
+		"hmacSha256Hex": func(call goja.FunctionCall) goja.Value {
+			key, err := hex.DecodeString(call.Argument(0).String())
+			if err != nil {
+				panic(vm.NewTypeError("crypto.hmacSha256Hex: the key must be hex text"))
+			}
+			return vm.ToValue(computeHMACHex(key, call))
 		},
 		// randomHex(nBytes) -> crypto-random lowercase hex (default 16,
 		// capped at 4096). For unguessable share tokens etc.
@@ -676,6 +690,8 @@ func RunComputeContext(parent context.Context, app *App, moduleName, functionNam
 			return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 		},
 	})
+
+	vm.Set("console", computeConsole(app, moduleName+"."+functionName))
 
 	// Timeout interrupt. goja checks for an interrupt between
 	// statements, so even a tight loop eventually halts.
@@ -989,11 +1005,79 @@ func runComputeInVM(vm *goja.Runtime, program *goja.Program, functionName, modul
 	if result == nil {
 		return nil, nil
 	}
+	// An async function returns a promise. goja has run everything it can by
+	// now: there is no event loop, so one that is still waiting never ends.
+	if promise, ok := result.Export().(*goja.Promise); ok {
+		switch promise.State() {
+		case goja.PromiseStateFulfilled:
+			result = promise.Result()
+		case goja.PromiseStateRejected:
+			return nil, fmt.Errorf("compute: %s.%s threw: %s", moduleName, functionName, computeRegexTimeoutMessage(promise.Result().String()))
+		default:
+			return nil, fmt.Errorf("compute: %s.%s waits for something that never happens: the sandbox has no event loop, so make it a plain function", moduleName, functionName)
+		}
+	}
 	// Export recurses in Go over nested arrays and objects; measure first.
 	if computeNestingExceeds(result, computeMaxNesting) {
 		return nil, fmt.Errorf("compute: %s.%s returned a value nested more than %d levels deep", moduleName, functionName, computeMaxNesting)
 	}
 	return result.Export(), nil
+}
+
+// computeHMACHex is the lowercase hex HMAC-SHA256 of a call's second argument.
+func computeHMACHex(key []byte, call goja.FunctionCall) string {
+	m := hmac.New(sha256.New, key)
+	if len(call.Arguments) > 1 {
+		m.Write([]byte(call.Arguments[1].String()))
+	}
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// Bounds on what one compute call writes to the app log.
+const (
+	computeLogMaxLines = 20
+	computeLogMaxChars = 500
+)
+
+// computeConsole is the sandbox's `console`: each call writes one line to the
+// app log, with the app's env values and credential-shaped text redacted.
+func computeConsole(app *App, function string) map[string]any {
+	lines := 0 // one VM runs on one goroutine
+	write := func(call goja.FunctionCall) goja.Value {
+		if lines++; lines > computeLogMaxLines {
+			return goja.Undefined()
+		}
+		parts := make([]string, len(call.Arguments))
+		for i, arg := range call.Arguments {
+			parts[i] = computeLogText(arg)
+		}
+		text := redactFlowSecretValues(&FlowContext{App: app}, strings.Join(parts, " "))
+		log.Printf("COMPUTE [%s] %s", function, requestLogTruncate(serverErrorText(text), computeLogMaxChars))
+		if lines == computeLogMaxLines {
+			log.Printf("COMPUTE [%s] this call has written %d lines; its further lines are dropped", function, computeLogMaxLines)
+		}
+		return goja.Undefined()
+	}
+	return map[string]any{"log": write, "info": write, "warn": write, "error": write, "debug": write}
+}
+
+// computeLogText is a console argument as text: a list or an object as JSON,
+// anything else as JavaScript writes it.
+func computeLogText(v goja.Value) string {
+	obj, ok := v.(*goja.Object)
+	if !ok {
+		return v.String()
+	}
+	switch obj.ClassName() {
+	case "Object", "Array":
+		if !computeNestingExceeds(v, 100) {
+			if b, err := json.Marshal(v.Export()); err == nil {
+				return string(b)
+			}
+		}
+		return "[object]"
+	}
+	return v.String()
 }
 
 // resolveComputeModulePath maps a YAML `module: foo` name to a file
@@ -1017,18 +1101,10 @@ func resolveComputeModulePath(appDir, moduleName string) (string, error) {
 	if strings.Contains(moduleName, "..") || strings.HasPrefix(moduleName, "/") {
 		return "", fmt.Errorf("compute: module name %q must be a relative path under static/", moduleName)
 	}
-	// If the agent gave us an extension already, look up that file
-	// directly. Otherwise try .ts → .js → .tsx → .jsx.
-	cleanName := filepath.Clean(moduleName)
 	staticDir := filepath.Join(appDir, "static")
-	hasExt := filepath.Ext(cleanName) != ""
-	candidates := []string{}
-	if hasExt {
-		candidates = append(candidates, filepath.Join(staticDir, cleanName))
-	} else {
-		for _, ext := range []string{".ts", ".js", ".tsx", ".jsx"} {
-			candidates = append(candidates, filepath.Join(staticDir, cleanName+ext))
-		}
+	candidates := computeModuleFiles(moduleName)
+	for i, rel := range candidates {
+		candidates[i] = filepath.Join(appDir, filepath.FromSlash(rel))
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
@@ -1043,4 +1119,15 @@ func resolveComputeModulePath(appDir, moduleName string) (string, error) {
 	}
 	return "", fmt.Errorf("compute: module %q not found - looked for %s",
 		moduleName, strings.Join(candidates, ", "))
+}
+
+// computeModuleFiles lists the files a `module:` may name, app-relative with
+// slashes, in the order they are tried: the file itself when the name has an
+// extension, else .ts, .js, .tsx and .jsx.
+func computeModuleFiles(moduleName string) []string {
+	name := "static/" + filepath.ToSlash(filepath.Clean(strings.TrimSpace(moduleName)))
+	if filepath.Ext(name) != "" {
+		return []string{name}
+	}
+	return []string{name + ".ts", name + ".js", name + ".tsx", name + ".jsx"}
 }

@@ -10,6 +10,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -126,9 +129,9 @@ func markdownCacheKey(text string, inline bool) string {
 
 // registerMarkdownRoutes adds the Markdown render endpoints + static assets to
 // a mux. Called from RegisterLibRoutes.
-func registerMarkdownRoutes(mux appRouteRegistrar) {
-	mux.HandleFunc("POST /_internal/markdown", handleMarkdownRender)
-	mux.HandleFunc("POST /_internal/markdown/batch", handleMarkdownBatch)
+func registerMarkdownRoutes(mux appRouteRegistrar, app *App) {
+	mux.HandleFunc("POST /_internal/markdown", func(w http.ResponseWriter, r *http.Request) { handleMarkdownRender(w, r, app) })
+	mux.HandleFunc("POST /_internal/markdown/batch", func(w http.ResponseWriter, r *http.Request) { handleMarkdownBatch(w, r, app) })
 
 	mux.HandleFunc("GET /_internal/markdown.css", func(w http.ResponseWriter, r *http.Request) {
 		serveMarkdownAsset(w, r, "text/css; charset=utf-8", mdCSS, mdCSSETag)
@@ -145,7 +148,7 @@ type markdownReq struct {
 
 // handleMarkdownRender renders one Markdown string to sanitized HTML.
 // Body: {"text": "...", "inline": false}. Response: text/html.
-func handleMarkdownRender(w http.ResponseWriter, r *http.Request) {
+func handleMarkdownRender(w http.ResponseWriter, r *http.Request, app *App) {
 	if !markdownJSONRequest(w, r) {
 		return
 	}
@@ -160,7 +163,61 @@ func handleMarkdownRender(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", "attachment")
-	io.WriteString(w, renderMarkdownSafe(req.Text, req.Inline))
+	io.WriteString(w, linkBlockedFrames(renderMarkdownSafe(req.Text, req.Inline), pageCSPDirectives(app)["frame_src"], r.Host))
+}
+
+// markdownFrameRe matches a frame as the renderer's sanitizer writes it.
+var markdownFrameRe = regexp.MustCompile(`<iframe[^>]*? src="(https?://[^"]*)"[^>]*>\s*</iframe>`)
+
+// linkBlockedFrames replaces each frame the app's own frame-src would not
+// load (a YouTube or Vimeo player, a PDF on another host) with a link to it:
+// the browser would draw an empty box.
+func linkBlockedFrames(out, frameSrc, appHost string) string {
+	if !strings.Contains(out, "<iframe") {
+		return out
+	}
+	return markdownFrameRe.ReplaceAllStringFunc(out, func(frame string) string {
+		u, err := url.Parse(html.UnescapeString(markdownFrameRe.FindStringSubmatch(frame)[1]))
+		if err != nil {
+			return ""
+		}
+		if strings.EqualFold(u.Host, appHost) || cspAllowsFrame(frameSrc, u) {
+			return frame
+		}
+		// A player address is made for a frame; link the video's own page.
+		id := path.Base(u.Path)
+		switch dir := path.Dir(u.Path); {
+		case dir == "/embed" && strings.Contains(u.Host, "youtube"):
+			u = &url.URL{Scheme: "https", Host: "www.youtube.com", Path: "/watch", RawQuery: "v=" + url.QueryEscape(id)}
+		case dir == "/video" && u.Host == "player.vimeo.com":
+			u = &url.URL{Scheme: "https", Host: "vimeo.com", Path: "/" + id}
+		}
+		link := html.EscapeString(u.String())
+		return `<a href="` + link + `" rel="nofollow noopener" target="_blank">` + link + `</a>`
+	})
+}
+
+// cspAllowsFrame reports whether a frame-src source list lets a page load u.
+func cspAllowsFrame(sources string, u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	for _, src := range strings.Fields(strings.ToLower(sources)) {
+		if src == "*" || src == u.Scheme+":" {
+			return true
+		}
+		if scheme, rest, ok := strings.Cut(src, "://"); ok {
+			if scheme != u.Scheme && !(scheme == "http" && u.Scheme == "https") {
+				continue
+			}
+			src = rest
+		}
+		if i := strings.IndexAny(src, "/:"); i >= 0 {
+			src = src[:i]
+		}
+		if src == host || strings.HasPrefix(src, "*.") && strings.HasSuffix(host, src[1:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // markdownBatchMaxItems bounds a single batch call. The response is
@@ -176,7 +233,7 @@ const markdownBatchMaxItems = 500
 // renders without N requests. Body: {"items":[{"text","inline"},...]}.
 // Response: {"html":["...",...]} aligned by index. Rejects with 400 if
 // more than markdownBatchMaxItems are sent - see its doc comment.
-func handleMarkdownBatch(w http.ResponseWriter, r *http.Request) {
+func handleMarkdownBatch(w http.ResponseWriter, r *http.Request, app *App) {
 	if !markdownJSONRequest(w, r) {
 		return
 	}
@@ -194,9 +251,10 @@ func handleMarkdownBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("too many items: got %d, max %d", len(body.Items), markdownBatchMaxItems), http.StatusBadRequest)
 		return
 	}
+	frameSrc := pageCSPDirectives(app)["frame_src"]
 	out := make([]string, len(body.Items))
 	for i, it := range body.Items {
-		out[i] = renderMarkdownSafe(it.Text, it.Inline)
+		out[i] = linkBlockedFrames(renderMarkdownSafe(it.Text, it.Inline), frameSrc, r.Host)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -28,7 +28,12 @@ func signupLimitFixture(t *testing.T, auth map[string]string) *App {
 }
 
 func postSignup(app *App, email, remoteAddr string) *httptest.ResponseRecorder {
-	form := url.Values{"email": {email}, "password": {fixturePassword}, "_csrf": {authMintCSRFToken("")}}
+	return postSignupForm(app, url.Values{"email": {email}}, remoteAddr)
+}
+
+func postSignupForm(app *App, form url.Values, remoteAddr string) *httptest.ResponseRecorder {
+	form.Set("password", fixturePassword)
+	form.Set("_csrf", authMintCSRFToken(""))
 	r := httptest.NewRequest(http.MethodPost, app.Paths.Signup, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Accept", "application/json")

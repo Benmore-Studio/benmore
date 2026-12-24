@@ -1,11 +1,11 @@
 // ===== Voluntary enrollment (already signed in) =====
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 
-const { secret, otpauth_uri, backup_codes } = await fetch('/api/_auth/mfa/setup',
+const { secret, qr_png, backup_codes } = await fetch('/api/_auth/mfa/setup',
   { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
     credentials: 'same-origin',
     body: JSON.stringify({ password: currentPassword }) }).then(r => r.json());
-// render QR from otpauth_uri; show backup_codes ONCE
+// <img src={qr_png}> with the secret below it; show backup_codes ONCE
 
 await fetch('/api/_auth/mfa/verify', {
   method: 'POST',
@@ -31,7 +31,7 @@ if (login.mfa_setup_required) {
 
   const enroll = await fetch('/api/_auth/mfa/setup',
     { method: 'POST', headers }).then(r => r.json());
-  // render QR from enroll.otpauth_uri; persist enroll.backup_codes ONCE
+  // show enroll.qr_png and enroll.secret; show enroll.backup_codes ONCE
 
   // 3. Verify with first code. Response carries the real session token.
   const verified = await fetch('/api/_auth/mfa/verify',

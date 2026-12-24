@@ -14,8 +14,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 // protectedFields is a set of column names a client may never write.
@@ -67,6 +70,24 @@ var userSignInStateColumns = []string{
 	// Written by every completed sign-in. A value typed into the panel would
 	// make an account look used (or never used) to whoever reviews it.
 	"last_login_at",
+	// Written by POST /api/_switch_group alone.
+	lastSwitchedGroupColumn,
+	// Written by POST /api/_auth/phone/verify alone.
+	verifiedPhoneColumn,
+}
+
+// userRecordColumns are the framework's other columns of that table; any
+// column in neither list is the app's own (frameworkUserColumn).
+var userRecordColumns = []string{
+	"id", "username", "email", "phone", "password_hash", "first_name", "last_name", "avatar_url", "role",
+	"verified", "deactivated_at", "created_at", "password_change_required",
+}
+
+// frameworkUserColumn reports whether the framework, not the app, defines a
+// _benmore_users column.
+func frameworkUserColumn(name string) bool {
+	is := func(col string) bool { return strings.EqualFold(col, name) }
+	return slices.ContainsFunc(userRecordColumns, is) || slices.ContainsFunc(userSignInStateColumns, is)
 }
 
 // protectedCreateFields is the mass-assignment set for a create on table:
@@ -339,6 +360,13 @@ func publicConstraintMessage(app *App, context string, err error) string {
 	}
 	log.Printf("write rejected (%s): %v", context, err)
 	msg := err.Error()
+	// The message of the app's own trigger (RAISE in a migration) is text its
+	// author wrote for this answer. SQLite marks it apart from the constraint
+	// failures below, which name columns and other rows' values.
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.ExtendedCode == sqlite3.ErrConstraintTrigger && !frameworkTriggerMessage(msg) {
+		return msg
+	}
 	switch {
 	case strings.Contains(msg, "UNIQUE constraint failed"), strings.Contains(msg, "PRIMARY KEY"):
 		return "a record with the same unique value already exists"
@@ -351,6 +379,17 @@ func publicConstraintMessage(app *App, context string, err error) string {
 	default:
 		return "the write was rejected"
 	}
+}
+
+// frameworkTriggerMessage reports a refusal of the triggers the framework
+// itself puts on an app's tables (appMCPRevisionTriggerSQL): nothing the app's
+// author wrote or a caller can act on.
+func frameworkTriggerMessage(msg string) bool {
+	switch msg {
+	case "unsupported revision key type", "revision overflow", "revision ledger row missing":
+		return true
+	}
+	return false
 }
 
 // mutationValidationError marks an error from validators or before-hooks:

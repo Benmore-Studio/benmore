@@ -1,5 +1,6 @@
 [
   "Vite: set base: '/' in vite.config, run the normal external build, then copy the contents of dist/ into static/.",
   "Next.js: set output: 'export'; use images: {unoptimized: true} when next/image requires it; build externally, then copy the contents of out/ into static/.",
-  "Create React App: run its external production build, then copy the contents of build/ into static/."
+  "Create React App: run its external production build, then copy the contents of build/ into static/.",
+  "Expo (web): run `npx expo export --platform web` externally, then copy the contents of dist/ into static/. Its files carry a 32-digit hash in their names and are served as immutable; the shorter hashes of Vite and Next.js revalidate (api({at:\"frontend\"}) how_compile_works)."
 ]

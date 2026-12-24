@@ -53,6 +53,16 @@ func TestNotificationsListHonorsSDKParameters(t *testing.T) {
 	if got, _ := list("?limit=2&offset=1"); strings.Join(got, ",") != "n4,n3" {
 		t.Errorf("limit=2&offset=1: %v, want n4,n3", got)
 	}
+	// More than the maximum is the maximum, not the default page.
+	for i := 6; i <= 60; i++ {
+		if _, err := CreateNotification(app.DB, userID, "more", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := list("?per_page=500"); len(got) != 60 {
+		t.Errorf("per_page=500: %d rows, want all 60", len(got))
+	}
+	mustExec(t, app.DB, "DELETE FROM _benmore_notifications WHERE title = 'more'")
 	if got, _ := list("?page=2&per_page=2"); strings.Join(got, ",") != "n3,n2" {
 		t.Errorf("page=2&per_page=2: %v, want n3,n2", got)
 	}

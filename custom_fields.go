@@ -164,7 +164,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer auth)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "invalid CSRF token", http.StatusForbidden)
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 
@@ -344,7 +344,7 @@ func registerCustomFieldRoutes(mux appRouteRegistrar, app *App) {
 
 		// CSRF check (skip for Bearer auth)
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "invalid CSRF token", http.StatusForbidden)
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 

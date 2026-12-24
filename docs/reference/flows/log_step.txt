@@ -1,0 +1,8 @@
+`run: log` writes one line to the app log, for following a flow you cannot watch (a scheduled or background run, a webhook):
+
+      - run: log
+        with:
+          message: "synced ${{ steps.list.outputs.item_count }} contacts, page ${{ steps.list.outputs.pages_fetched }}"
+          level: info                 # info (default) or warn
+
+The line reads `FLOW LOG [<flow>/<step id>] ...`; read it with `benmore tail <app> --grep "FLOW LOG"`. It changes nothing else: not the answer, not a transaction, not the other steps. A message is one line of at most 500 characters (line breaks become spaces, the rest is cut), a run writes at most 20 of them, and values from the app's env are replaced by [redacted]; a message that names one (`${{ env.X }}`) is refused. Lines with `level: warn` start with `FLOW LOG WARNING`. Log ids and counts, not personal data: the log is read by everyone who works on the app. A connector command and a connector read flow do not take the step.

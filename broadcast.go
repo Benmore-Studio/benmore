@@ -131,7 +131,7 @@ func resolveSFUConfig(app *App) sfuConfig {
 func broadcastPublish(w http.ResponseWriter, r *http.Request, app *App) {
 	mergeJSONBodyIntoForm(r) // accept JSON bodies via the same shim as auth
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf"})
+		writeCSRFRefused(w, "invalid csrf")
 		return
 	}
 	session := getSession(app, r)
@@ -252,7 +252,7 @@ func broadcastSubscribe(w http.ResponseWriter, r *http.Request, app *App) {
 			_, ok = csrfOriginReason(r)
 		}
 		if !ok {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf"})
+			writeCSRFRefused(w, "invalid csrf")
 			return
 		}
 	}
@@ -330,7 +330,7 @@ func broadcastSubscribe(w http.ResponseWriter, r *http.Request, app *App) {
 func broadcastStop(w http.ResponseWriter, r *http.Request, app *App) {
 	mergeJSONBodyIntoForm(r)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf"})
+		writeCSRFRefused(w, "invalid csrf")
 		return
 	}
 	session := getSession(app, r)
@@ -393,7 +393,7 @@ const broadcastStaleModifier = "-180 seconds"
 func broadcastHeartbeat(w http.ResponseWriter, r *http.Request, app *App) {
 	mergeJSONBodyIntoForm(r)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf"})
+		writeCSRFRefused(w, "invalid csrf")
 		return
 	}
 	session := getSession(app, r)

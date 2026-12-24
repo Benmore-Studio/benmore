@@ -40,6 +40,7 @@ func newLastAdminFixture(t *testing.T) *lastAdminFixture {
 	if err := EnsureUsersTable(db); err != nil {
 		t.Fatal(err)
 	}
+	EnsureMFAColumns(db)
 	EnsureSessionsTable(db)
 	EnsureAuditLogTable(db)
 	if err := EnsureUserRolesTable(db); err != nil {

@@ -1,1 +1,9 @@
 PWA via a `pwa:` section in app.yaml (see `pwa`) is also installable on iOS + Android via 'Add to Home Screen' - no developer account, no review. An install prompt needs a manifest icon that loads: set `icon`, or see `pwa` for what the manifest lists without one. Right answer for 80% of apps. Use the Capacitor wrapper when you need App Store presence or native plugins (push notifications, camera, biometrics).
+
+A React Native or other native app is a client of the same API; there is no native SDK.
+
+- Sign in: open the system browser with an authorization code and PKCE (api({at:"oauth"}) native_sign_in) and keep the token in the device's secure storage.
+- Requests: send `Authorization: Bearer <token>` with every call. A Bearer request needs no CSRF token. Answers, filters and access rules are those of the browser (`GET /api/trees?height__gte=4&limit=50`, `POST /api/trees`, a flow's own path).
+- Types: generate them from the app's OpenAPI document, for example `npx openapi-typescript <origin>/openapi.json -o api.d.ts` with the same header (api({at:"machine-discovery"}) openapi). src/bm.d.ts describes the browser SDK.
+- Live updates: `GET /sse/events` with the Bearer header, read with a streaming fetch (`expo/fetch` has one; the built-in EventSource of a browser cannot send the header). Each `event: change` holds `{table, action}`: fetch the rows again. Reconnect when the stream ends, at the latest every 30 minutes.
+- Uploads: `POST /api/_upload` as multipart/form-data with a `file` part, then store the returned `path` in a column (api({at:"uploads"}) endpoint).

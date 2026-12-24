@@ -28,6 +28,13 @@ func ensureSignInChallenges(db *sql.DB) error {
 			return fmt.Errorf("ensure sign-in challenges: %w", err)
 		}
 	}
+	// How often, and when last, the code of a pending step was sent
+	// (reissueLoginOTP). A step stored without them counts as never sent.
+	for _, col := range []string{"code_resends INTEGER NOT NULL DEFAULT 0", "code_sent_at INTEGER NOT NULL DEFAULT 0"} {
+		if _, err := db.Exec("ALTER TABLE _benmore_signin_challenges ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("ensure sign-in challenges: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -36,12 +43,15 @@ func ensureSignInChallenges(db *sql.DB) error {
 // CleanExpiredSessions removes expired codes.
 func ensureOTPTable(db *sql.DB) error {
 	for _, stmt := range []string{
-		`CREATE TABLE IF NOT EXISTS _benmore_otp (email TEXT, code TEXT, attempts INTEGER DEFAULT 0, expires_at DATETIME)`,
+		`CREATE TABLE IF NOT EXISTS _benmore_otp (email TEXT, code TEXT, attempts INTEGER DEFAULT 0, expires_at DATETIME, channel TEXT NOT NULL DEFAULT '')`,
 		`CREATE INDEX IF NOT EXISTS idx_benmore_otp_email ON _benmore_otp(email)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("ensure sign-in codes: %w", err)
 		}
+	}
+	if _, err := db.Exec("ALTER TABLE _benmore_otp ADD COLUMN channel TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("ensure sign-in codes: %w", err)
 	}
 	return nil
 }
@@ -103,9 +113,10 @@ func mintSignInChallengeTx(app *App, tx *sql.Tx, purpose string, userID int64, e
 	token := signInChallengePrefix + generateToken(32)
 	ttl := 5 * time.Minute
 	if purpose == tempCookieOTP {
-		ttl = 10 * time.Minute
+		ttl = otpStepLifetime
 	}
-	_, err = tx.Exec(`INSERT INTO _benmore_signin_challenges(token_hash,user_id,purpose,email,otp_key,credential_binding,expires_at) VALUES (?,?,?,?,?,?,?)`, sessionStorageKey(token), userID, purpose, current, key, binding, time.Now().Add(ttl).Unix())
+	now := time.Now()
+	_, err = tx.Exec(`INSERT INTO _benmore_signin_challenges(token_hash,user_id,purpose,email,otp_key,credential_binding,expires_at,code_sent_at) VALUES (?,?,?,?,?,?,?,?)`, sessionStorageKey(token), userID, purpose, current, key, binding, now.Add(ttl).Unix(), now.Unix())
 	if err != nil {
 		return "", err
 	}
@@ -279,7 +290,7 @@ func completeInlineMFALogin(w http.ResponseWriter, r *http.Request, app *App, id
 	mfaKey := mfaLockKey(id)
 	defer lockAttempt(mfaKey)()
 	if isAccountLocked(app.DB, mfaKey) {
-		authRedirect(w, r, app.Paths.Login, "Too many MFA attempts. Try again in 15 minutes.")
+		authRedirect(w, r, app.Paths.Login, authCodeTooManyAttempts, "Too many MFA attempts. Try again in 15 minutes.")
 		return
 	}
 	groupID := ResolveGroupID(app.DB, app.Group, email)
@@ -291,7 +302,7 @@ func completeInlineMFALogin(w http.ResponseWriter, r *http.Request, app *App, id
 	defer tx.Rollback()
 	_, _, current, err := mfaSetupAccountState(app, tx, id, email)
 	if err != nil || binding == "" || !hmac.Equal([]byte(binding), []byte(current)) {
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		authRedirect(w, r, app.Paths.Login, authCodeCredentialsChanged, "Credentials changed. Sign in again.")
 		return
 	}
 	if ok, err := validateMFACodeWith(tx, id, code); !ok {
@@ -302,7 +313,7 @@ func completeInlineMFALogin(w http.ResponseWriter, r *http.Request, app *App, id
 			return
 		}
 		auditSignInRefused(app, "totp", "invalid_code", id, email)
-		authRedirect(w, r, app.Paths.Login, "Invalid MFA code")
+		authRedirect(w, r, app.Paths.Login, authCodeInvalidCode, "Invalid MFA code")
 		return
 	}
 	var sessionID, otpCode, otpToken string
@@ -333,15 +344,5 @@ func completeInlineMFALogin(w http.ResponseWriter, r *http.Request, app *App, id
 	}
 	AttachSessionContext(app.DB, sessionID, r)
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
-	if authSuccessJSON(w, r, app, id) {
-		return
-	}
-	target := "/"
-	if app.Design != nil && app.Design.Auth["redirect"] != "" {
-		target = app.Design.Auth["redirect"]
-	}
-	if next := r.FormValue("next"); isSafeNext(next) {
-		target = next
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	answerSignedIn(w, r, app, id, signInDestination(app, r.FormValue("next")))
 }

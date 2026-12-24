@@ -1,5 +1,5 @@
-# The flows of this app are the examples of api(at:"flows"), api(at:"uploads")
-# and api(at:"pdf"), file for file (TestFlowExampleFilesAreTheDocumentedExamples).
+# The flows of this app are the examples of api(at:"flows"), api(at:"uploads"),
+# api(at:"pdf") and api(at:"sign"), file for file (TestFlowExampleFilesAreTheDocumentedExamples).
 site_name: "Flow examples"
 auth:
   identifier: email
@@ -11,3 +11,4 @@ access:
   flow_failures: { all: admin }
   maintenance_runs: { all: admin }
   contacts: { all: admin }
+  attachments: { read: self, write: off, update: off, delete: off }   # rows go through the flows, which check the file

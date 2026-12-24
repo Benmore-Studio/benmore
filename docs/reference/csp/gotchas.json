@@ -1,9 +1,9 @@
 [
   "Self-hosted production pages default to same-origin framing. Hosted pages also permit the platform and packaged desktop origins. Source lists extend defaults except for strict scripts and the standalone framing denial.",
-  "Use space-separated strings for source lists and a boolean for strict_scripts.",
-  "The accepted keys are strict_scripts, script_src, style_src, img_src, font_src, connect_src, frame_src, frame_ancestors. Anything else is flagged by the validator (unknown-csp-key). For `frame_ancestors`, the exact value `'none'` is a standalone deny-all override; do not combine it with other sources because browsers ignore `'none'` in a mixed list. The write gate rejects mixed or incorrectly-cased forms.",
+  "Write a source list as one string with spaces between the sources, and strict_scripts as true, false or report. A semicolon, a comma or a line break in a list ends the directive and turns the rest into another one: a write of app.yaml and `benmore check` warn about it (strict_scripts: true refuses it). Give each directive its own key.",
+  "The accepted keys are strict_scripts, script_src, style_src, img_src, media_src, font_src, connect_src, frame_src, worker_src, frame_ancestors. Anything else is flagged by the validator (unknown-csp-key). For `frame_ancestors`, the exact value `'none'` is a standalone deny-all override; do not combine it with other sources because browsers ignore `'none'` in a mixed list. The write gate rejects mixed or incorrectly-cased forms.",
   "The framework's own confirmation pages (email-change and verify-email confirmation, the required password change, OAuth/connector consent) always forbid framing, whatever frame_ancestors says.",
   "frame_ancestors widens WHO MAY IFRAME the app (default: locked to self + platform + desktop webview). '*' allows any embedder - meant for apps shipping public /embed pages; it applies app-wide, so keep embeddable routes unauthenticated + read-only.",
-  "Legacy apps that stashed these values under `seo.<directive>_src:` still work, but new code should use the top-level `csp:` block - it's the documented surface and validator-checked.",
+  "Legacy apps that stashed these values under `seo.<directive>_src:` still work, but new code should use the top-level `csp:` block - it's the documented surface and validator-checked. `csp.media_src` and `csp.worker_src` have no such older form.",
   "Google Fonts and rsms.me are included by default. Automatic script CDN allowances apply only when strict_scripts is off."
 ]

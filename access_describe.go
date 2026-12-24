@@ -37,6 +37,16 @@ type accessRowScopeInfo struct {
 	Hint string
 }
 
+// rowScoped reports that the op reaches only some rows, for a caller who is
+// not an admin.
+func (i accessRowScopeInfo) rowScoped() bool {
+	switch i.Rows {
+	case "none", "admin_only", "all":
+		return false
+	}
+	return true
+}
+
 // describeTableAccess reports, per CRUD op, the access mode governing table,
 // where it was declared (table, default, implicit) and, for read, update and
 // delete, which rows a signed-in non-admin caller reaches.
@@ -60,6 +70,9 @@ func describeTableAccess(app *App, table string) map[string]map[string]any {
 				entry["tenant_bound"] = true
 			}
 			entry["effect"] = info.Effect
+			if info.rowScoped() {
+				entry["effect"] = info.Effect + "; admins bypass"
+			}
 			if info.Hint != "" {
 				entry["hint"] = info.Hint
 			}
@@ -161,7 +174,7 @@ func accessRowScope(app *App, table string, op AccessOp, mode string) accessRowS
 		}
 		effect := fmt.Sprintf("every row of the caller's tenant (%s), whoever owns it; a caller with no tenant reaches %s", app.Group.Key, fallback)
 		if hasUID && mode == "self" {
-			effect += ". The implicit default is tenant-wide on a table with the tenant key; declare `self` in access: for owner-only rows"
+			effect += " (the implicit default is tenant-wide on a table with the tenant key; declare `self` in access: for owner-only rows)"
 		}
 		return accessRowScopeInfo{Rows: "tenant", Tenant: true, Effect: effect}
 	}
@@ -195,8 +208,11 @@ func accessCreateEffect(app *App, table, mode string) string {
 		if rule == nil || memberOfMisdeclared(app, table, mode) {
 			return "the member-of rule is malformed or does not fit this table, so every caller but an admin is refused"
 		}
-		if memberOfAutoJoins(app, table, rule) {
+		if memberOfAutoJoins(app.DB, app, table, rule) {
 			return fmt.Sprintf("any signed-in user may create a row; the creator is added to %s for it", rule.Table)
+		}
+		if local, _ := rule.joinTarget(app, table); local == "id" {
+			return fmt.Sprintf("any signed-in user may create a row, whoever its members are; %s decides who reaches it afterwards", rule.Table)
 		}
 		return fmt.Sprintf("the caller must be a member (%s) of the %s they write into", rule.Table, rule.JoinCol)
 	}

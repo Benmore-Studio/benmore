@@ -307,7 +307,7 @@ func TestDeployedPaginateValuesKeepTheirReadingAndAreLogged(t *testing.T) {
 	}
 	// An unknown strategy fails when the step runs.
 	probe = &paginateProbe{answer: endless}
-	if ctx, _ := runPaginateStep(t, app, `{ strategy: offset }`, probe); ctx.Error == nil || !strings.Contains(ctx.Error.Error(), `unknown strategy "offset"`) {
+	if ctx, _ := runPaginateStep(t, app, `{ strategy: scroll }`, probe); ctx.Error == nil || !strings.Contains(ctx.Error.Error(), `unknown strategy "scroll"`) {
 		t.Errorf("an unknown strategy: %v", ctx.Error)
 	}
 }
@@ -660,5 +660,104 @@ func TestMissingRequestFieldOnTheRightOfIfEqualsNothingAndARedirectSendsItsText(
 		if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != want {
 			t.Errorf("`to: %s` answered %d to %q, want a 303 to %q", to, rr.Code, rr.Header().Get("Location"), want)
 		}
+	}
+}
+
+// Every strategy reads the whole list and says whether it did.
+func TestPaginateStrategiesReadTheWholeList(t *testing.T) {
+	app, cleanup := newTestApp(t)
+	defer cleanup()
+	for name, tc := range map[string]struct {
+		paginate string
+		pages    []string
+		asked    []string
+		items    int
+		complete bool
+	}{
+		"offset counts what came back": {
+			paginate: "{ strategy: offset, offset_param: skip, items_field: $.data }",
+			pages:    []string{`{"data":[1,2,3]}`, `{"data":[4]}`, `{"data":[]}`},
+			asked:    []string{"skip=0", "skip=3", "skip=4"}, items: 4, complete: true,
+		},
+		"next_url absolute and relative": {
+			paginate: "{ strategy: next_url, next_field: $.links.next, items_field: $.data }",
+			pages:    []string{`{"data":[1],"links":{"next":"https://8.8.8.8/v1/contacts?after=a"}}`, `{"data":[2],"links":{"next":"?after=b"}}`, `{"data":[3],"links":{"next":null}}`},
+			asked:    []string{"", "after=a", "after=b"}, items: 3, complete: true,
+		},
+		"cursor whose last page is empty of a cursor": {
+			paginate: "{ cursor_field: $.next, items_field: $.data }",
+			pages:    []string{`{"data":[1],"next":"n1"}`, `{"data":[2]}`},
+			asked:    []string{"", "cursor=n1"}, items: 2, complete: true,
+		},
+		"cursor with a page that holds no items": {
+			paginate: "{ cursor_field: $.next, items_field: $.data }",
+			pages:    []string{`{"data":[],"next":"n1"}`},
+			asked:    []string{""}, items: 0, complete: true,
+		},
+		"max_pages cuts the list": {
+			paginate: "{ strategy: page, max_pages: 2, items_field: $.data }",
+			pages:    []string{`{"data":[1],"total":9}`, `{"data":[2],"total":9}`},
+			asked:    []string{"page=1", "page=2"}, items: 2, complete: false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := &paginateProbe{answer: func(n int, _ *http.Request) string { return tc.pages[n-1] }}
+			ctx, _ := runPaginateStep(t, app, tc.paginate, probe)
+			if ctx.Error != nil {
+				t.Fatal(ctx.Error)
+			}
+			out, _ := ctx.Data["c"].(map[string]any)
+			if out["item_count"] != tc.items || out["complete"] != tc.complete || strings.Join(probe.requests, " ") != strings.Join(tc.asked, " ") {
+				t.Errorf("asked %q, outputs %v; want %q, %d items, complete %v", probe.requests, out, tc.asked, tc.items, tc.complete)
+			}
+			first, _ := out["first"].(map[string]any)
+			if _, holdsList := first["data"]; holdsList || name == "max_pages cuts the list" && fmt.Sprint(first["total"]) != "9" {
+				t.Errorf("first = %v, want what the answer says beside its list", first)
+			}
+		})
+	}
+	// The call carries the app's headers, so an answer cannot send them to
+	// another host or over plain http.
+	for _, next := range []string{"https://1.1.1.1/v1/contacts", "http://8.8.8.8/v1/contacts", "//1.1.1.1/x", "https://a:b@8.8.8.8/x", "https://8.8.8.8:8443/x"} {
+		probe := &paginateProbe{answer: func(int, *http.Request) string { return `{"data":[1],"next":"` + next + `"}` }}
+		ctx, _ := runPaginateStep(t, app, "{ strategy: next_url, next_field: $.next, items_field: $.data }", probe)
+		if ctx.Error == nil || len(probe.requests) != 1 || !strings.Contains(ctx.Error.Error(), "another scheme or host") {
+			t.Errorf("next page at %s: %d requests, %v; want a refusal after the first", next, len(probe.requests), ctx.Error)
+		}
+	}
+}
+
+// `max_bytes` raises what one call reads, up to the cap; an answer over the
+// limit fails the step and names the key.
+func TestAPIMaxBytesRaisesTheAnswerLimit(t *testing.T) {
+	app := expectRowsApp(t)
+	big := `{"blob":"` + strings.Repeat("x", apiResponseDefaultBytes) + `"}`
+	answer := func(*http.Request) (int, string) { return 200, big }
+	step := func(extra string) string {
+		return responseValueFlow("", "      - id: c\n        run: api\n        with: { url: 'https://8.8.8.8/x'"+extra+" }\n      - run: respond\n        with: { body: { n: \"${{ steps.c.outputs.json.blob | length }}\" } }\n")
+	}
+	if _, rr := runUpstreamFlow(t, app, step(""), "{}", answer); rr.Code < 500 {
+		t.Errorf("an answer over the default limit: %d %s", rr.Code, truncate(rr.Body.String(), 200))
+	}
+	if _, rr := runUpstreamFlow(t, app, step(", max_bytes: 4000000"), "{}", answer); rr.Code != 200 {
+		t.Errorf("max_bytes: %d %s", rr.Code, truncate(rr.Body.String(), 200))
+	}
+	for _, bad := range []string{", max_bytes: 9000000", ", max_bytes: 0", ", max_bytes: '4000000'", ", max_bytes: 4000000, paginate: { strategy: page }"} {
+		if msg := validateFlowsYAML(step(bad)); !strings.Contains(msg, "`with.max_bytes`") {
+			t.Errorf("%s accepted: %q", bad, msg)
+		}
+	}
+}
+
+// A page parameter named like an item offset is a warning, not a refusal.
+func TestPageStrategyIntoAnOffsetParameterWarns(t *testing.T) {
+	flow := func(param string) string {
+		return responseValueFlow("", "      - id: c\n        run: api\n        with: { url: 'https://api.example.com/x', paginate: { strategy: page, page_param: "+param+" } }\n")
+	}
+	if w := ghaPaginateWarnings(flow("offset")); len(w) != 1 || !strings.Contains(w[0], "strategy: offset") {
+		t.Errorf("offset: %q", w)
+	}
+	if w := ghaPaginateWarnings(flow("page")); len(w) != 0 {
+		t.Errorf("page: %q", w)
 	}
 }

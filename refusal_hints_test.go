@@ -25,17 +25,18 @@ type runtimeHint struct{ where, text string }
 // runtimeHintFiles are the files that build a `hint` of a runtime error
 // envelope: every `"hint"` they write is read.
 var runtimeHintFiles = []string{
-	"access.go", "crud_create.go", "crud_update.go", "flows.go", "flows_response.go",
-	"flows_time_limit.go", "settings.go", "workflows.go",
+	"access.go", "crud_create.go", "crud_ignored_fields.go", "crud_update.go", "flows.go",
+	"flows_response.go", "flows_time_limit.go", "settings.go", "workflows.go",
 }
 
 // runtimeHintBuilders are functions and constants whose text becomes a
 // runtime hint: every string literal in them is read.
 var runtimeHintBuilders = map[string][]string{
-	"access.go":      {"unauthenticatedAPIBody", "writeCRUDOpDenied"},
-	"crud_update.go": {"strippedUpdateHint"},
-	"flows.go":       {"flowFailureLogHint"},
-	"flows_steps.go": {"stepFailureHint", "unresolvedRefStepOutcome"},
+	"access.go":              {"unauthenticatedAPIBody", "writeCRUDOpDenied"},
+	"crud_ignored_fields.go": {"noFieldsBody"},
+	"crud_update.go":         {"strippedUpdateHint"},
+	"flows.go":               {"flowFailureLogHint"},
+	"flows_steps.go":         {"stepFailureHint", "unresolvedRefStepOutcome"},
 }
 
 // otherHintFiles write a `"hint"` key that is not a runtime error envelope's:

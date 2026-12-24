@@ -164,9 +164,7 @@ func requireCSRF(w http.ResponseWriter, r *http.Request) bool {
 	formHas := r.FormValue(csrfTokenName) != ""
 	log.Printf("requireCSRF: REJECT method=%s path=%s header_present=%t header_len=%d form_present=%t referer=%q",
 		r.Method, r.URL.EscapedPath(), hdr != "", len(hdr), formHas, r.Header.Get("Referer"))
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
-	w.Write([]byte(`{"error":"invalid csrf token"}`))
+	writeCSRFRefused(w, "invalid csrf token")
 	return false
 }
 

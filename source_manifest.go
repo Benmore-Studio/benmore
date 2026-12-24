@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ type SourceManifest struct {
 	// read (permission/IO). A partial manifest under-reports the file set,
 	// so pull pruning must NOT treat missing entries as deleted_remote.
 	Partial bool `json:"partial,omitempty"`
+	// PartialPaths names what the walk skipped (a directory ends in "/"), at
+	// most maxPartialPaths of them.
+	PartialPaths []string `json:"partial_paths,omitempty"`
 	// PullDenied lists, outside Files, the source files the server holds
 	// that `benmore pull` never writes (pullDeniedPath). The server keeps
 	// them out of Files so a client never reports them as missing; a client
@@ -45,6 +49,17 @@ type SourceManifest struct {
 	// runtime debris, not source: never pulled, never drift. sync-status lists
 	// them so a migration that keeps failing is not invisible.
 	FailedMigrations []string `json:"failed_migrations,omitempty"`
+}
+
+// maxPartialPaths bounds SourceManifest.PartialPaths.
+const maxPartialPaths = 20
+
+// markPartial records that the walk could not read path ("" for the root).
+func (m *SourceManifest) markPartial(path string) {
+	m.Partial = true
+	if path != "" && len(m.PartialPaths) < maxPartialPaths {
+		m.PartialPaths = append(m.PartialPaths, path)
+	}
 }
 
 // generatedFailedMigrationSuffix ends the file the Prisma migration generator
@@ -114,7 +129,7 @@ func BuildSourceManifest(dir string, opts SourceManifestOptions) (SourceManifest
 		if !isTolerableManifestWalkErr(err) {
 			return SourceManifest{}, err
 		}
-		m.Partial = true
+		m.markPartial("")
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
 	sort.Strings(m.FailedMigrations)
@@ -136,7 +151,7 @@ func walkSourceManifest(dir *treeDir, absDir, rel string, m *SourceManifest) err
 		info, err := dir.lstat(name)
 		if err != nil {
 			if isTolerableManifestWalkErr(err) {
-				m.Partial = true
+				m.markPartial(path)
 				continue
 			}
 			return err
@@ -152,7 +167,7 @@ func walkSourceManifest(dir *treeDir, absDir, rel string, m *SourceManifest) err
 			}
 			if err != nil {
 				if isTolerableManifestWalkErr(err) {
-					m.Partial = true
+					m.markPartial(path + "/")
 					continue
 				}
 				return err
@@ -170,7 +185,7 @@ func walkSourceManifest(dir *treeDir, absDir, rel string, m *SourceManifest) err
 		h, err := hashTreeFileSHA256(dir, name)
 		if err != nil {
 			if isTolerableManifestWalkErr(err) {
-				m.Partial = true
+				m.markPartial(path)
 				continue
 			}
 			return err
@@ -271,6 +286,40 @@ func sourceSecretName(rel string, isDir bool) bool {
 	return secretFileName(base)
 }
 
+// exportedAssetExts are the image and font types a web export may keep in a
+// node_modules directory of its own under static/.
+var exportedAssetExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".avif": true, ".svg": true, ".ico": true, ".bmp": true,
+	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
+}
+
+// inStaticModules reports whether the file at rel lies in a node_modules
+// directory below static/. Some exporters (Expo, Metro) copy the images and
+// fonts of a page's packages there, and the page loads them from that path.
+func inStaticModules(rel string) bool {
+	segs := strings.Split(rel, "/")
+	return segs[0] == "static" && slices.Contains(segs[1:max(1, len(segs)-1)], "node_modules")
+}
+
+// exportedAssetPath is the one rule for what of such a directory is app
+// source: its images and fonts. Code, data and pages there are a package's own
+// files, which an app never holds.
+func exportedAssetPath(rel string) bool {
+	return inStaticModules(rel) && exportedAssetExts[strings.ToLower(filepath.Ext(rel))]
+}
+
+// sourcePathExcluded is sourceManifestExcluded for a path no walk led to: it
+// also judges every directory on the way, by its name as a file too.
+func sourcePathExcluded(rel string, isDir bool) bool {
+	segs := strings.Split(filepath.ToSlash(rel), "/")
+	for i, seg := range segs {
+		if sourceManifestExcluded(strings.Join(segs[:i+1], "/"), true) || sourceManifestExcluded(seg, false) {
+			return true
+		}
+	}
+	return sourceManifestExcluded(rel, isDir)
+}
+
 func sourceManifestExcluded(rel string, isDir bool) bool {
 	rel = filepath.ToSlash(strings.TrimPrefix(rel, "./"))
 	base := filepath.Base(rel)
@@ -288,10 +337,15 @@ func sourceManifestExcluded(rel string, isDir bool) bool {
 	}
 	if isDir {
 		switch base {
-		case ".git", ".benmore", "uploads", "logs", "node_modules", "Benmore", ".claude", ".codex", ".agents":
+		case "node_modules": // below static/ it is walked for its exported assets
+			return !strings.HasPrefix(rel, "static/")
+		case ".git", ".benmore", "uploads", "logs", "Benmore", ".claude", ".codex", ".agents":
 			return true
 		}
 		return strings.HasPrefix(base, "screenshots")
+	}
+	if inStaticModules(rel) && !exportedAssetPath(rel) {
+		return true
 	}
 	if strings.HasPrefix(base, "data.db") {
 		return true
@@ -441,6 +495,11 @@ type SyncReport struct {
 	// the server lacks or holds with other content (unsentReviewSources).
 	// Delivering a reviewed mcp.yaml is blocked on them.
 	UnsentSources []string `json:"unsent_sources,omitempty"`
+	// RemotePartial says the server could not read every source file it holds
+	// (SourceManifest.Partial), so a file reported as missing there may exist;
+	// PartialPaths names them.
+	RemotePartial bool     `json:"remote_partial,omitempty"`
+	PartialPaths  []string `json:"partial_paths,omitempty"`
 }
 
 func DiffSourceManifests(base SourceManifest, hasBase bool, local SourceManifest, remote SourceManifest) SyncReport {
@@ -469,6 +528,8 @@ func DiffSourceManifests(base SourceManifest, hasBase bool, local SourceManifest
 		HasBase:       hasBase,
 		RemoteGitHead: remote.ServerGitHead,
 		GeneratedAt:   remote.GeneratedAt,
+		RemotePartial: remote.Partial,
+		PartialPaths:  remote.PartialPaths,
 		Counts:        map[SyncFileStatus]int{},
 	}
 	for _, p := range paths {

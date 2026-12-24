@@ -341,8 +341,13 @@ const SSEClientScript = `
 // DevReloadClientScript listens for framework-level hot reload events.
 // It is injected only in dev/testing pages, independent of live data
 // components, so a plain static HTML page reloads after a SIGHUP swap.
+// An automated browser never reloads by itself (a push in the middle of a test
+// run would throw its page away), and a person can turn it off for a tab with
+// sessionStorage.setItem('bm-dev-reload', 'off').
 const DevReloadClientScript = `
 (function() {
+  if (navigator.webdriver) return;
+  try { if (sessionStorage.getItem('bm-dev-reload') === 'off') return; } catch (e) {}
   if (window.__bmDevReloadClient) return;
   window.__bmDevReloadClient = true;
   // Reuse the shared EventSource if SSEClientScript already opened one (live

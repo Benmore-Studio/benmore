@@ -262,6 +262,27 @@ func TestRetentionPolicyOnMissingColumnDoesNotRun(t *testing.T) {
 	}
 }
 
+// The date a policy measures may be a generated column: a row whose column is
+// NULL (a legal hold, an open case) is kept.
+func TestRetentionReadsAGeneratedColumn(t *testing.T) {
+	doc := "policies:\n  - table: events\n    ttl: \"1d\"\n    column: expires_from\n"
+	app, logs := retentionGuardApp(t, "auth:\n  identifier: email\n", "")
+	writeTestFile(t, app.Dir, "migrations/0001_expiry.sql", "ALTER TABLE events ADD COLUMN expires_from TEXT GENERATED ALWAYS AS (CASE WHEN title = 'held' THEN NULL ELSE created_at END) VIRTUAL;\n")
+	mustExec(t, app.DB, "ALTER TABLE events ADD COLUMN expires_from TEXT GENERATED ALWAYS AS (CASE WHEN title = 'held' THEN NULL ELSE created_at END) VIRTUAL")
+	if msg := ValidateOnWriteIn(app.Dir, "retention.yaml", doc); msg != "" {
+		t.Fatalf("the gate refuses the policy: %s", msg)
+	}
+	mustExec(t, app.DB, `INSERT INTO events (title, created_at) VALUES ('held', datetime('now', '-9 days')), ('old', datetime('now', '-9 days')), ('new', datetime('now'))`)
+	parsed, err := parseRetentionDocument([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enforceRetention(app.DB, parsed.Policies)
+	if old, all := guardCount(t, app.DB, `SELECT COUNT(*) FROM events WHERE title = 'old'`), guardCount(t, app.DB, `SELECT COUNT(*) FROM events`); old != 0 || all != 2 {
+		t.Errorf("events left: %d, old ones %d; log:\n%s", all, old, logs.String())
+	}
+}
+
 // The write gate and the load read a ttl with one parser: what the load
 // refuses the gate refuses, with the load's own message, and what the load
 // accepts the gate accepts.

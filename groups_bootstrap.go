@@ -85,7 +85,7 @@ func handleGroupBootstrap(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 	// Bootstrap writes the org row and the founding membership, so a
