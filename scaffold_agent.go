@@ -25,7 +25,8 @@ const scaffoldAppContract = `## App contract
   actual contract before writing YAML.
 - A record that moves through stages gets a ` + "`" + `workflows.yaml` + "`" + ` entry (` + "`" + `initial` + "`" + `,
   ` + "`" + `states` + "`" + `, ` + "`" + `transitions` + "`" + ` with role/` + "`" + `when` + "`" + ` guards), not a free ` + "`" + `status` + "`" + ` string or
-  a pair of booleans: the framework then refuses other moves and audits each one.
+  a pair of booleans: the API then refuses other moves and audits each one. SQL in a
+  flow, hook or cron job is not checked against the transitions.
 - Use the generated ` + "`" + `src/bm.d.ts` + "`" + ` (never hand-edit it) and the ` + "`" + `bm` + "`" + ` SDK. The
   server enforces access; a hidden button or client route guard is not
   authorization.

@@ -105,12 +105,36 @@ func apiDescribeTopic(topic string) map[string]any {
 		}
 		return out
 	}
-	return map[string]any{
+	out := map[string]any{
 		"error":   "unknown topic: " + topic,
-		"hint":    "Pick one of the topics below, or use at='METHOD /path' for a specific route.",
+		"hint":    "Pick one of the topics below, or use at='METHOD /path' for a specific route, or table:<name> for one of the app's tables.",
 		"nearest": apiNearestKeys(topic, apiRecipeTopics()),
 		"topics":  apiRecipeTopics(),
 	}
+	if addresses := apiKeyAddresses(topic); len(addresses) > 0 {
+		out["addresses"] = addresses
+		out["hint"] = "`" + topic + "` is not a topic but a key: read one of the addresses below."
+	}
+	return out
+}
+
+// apiKeyAddresses lists the addresses of the keys called name in any topic. A
+// flow step is found by its own name too: `email` is flows.email_step.
+func apiKeyAddresses(name string) []string {
+	name = apiKeyForm(name)
+	if name == "" {
+		return nil
+	}
+	var addresses []string
+	for topic, recipe := range referenceTopics() {
+		for key := range recipe {
+			if form := apiKeyForm(key); form == name || topic == "flows" && form == name+"_step" {
+				addresses = append(addresses, topic+"."+key)
+			}
+		}
+	}
+	slices.Sort(addresses)
+	return addresses
 }
 
 // apiReadTopic answers a topic read. A name that is retired or unknown gets
@@ -423,8 +447,8 @@ func apiJSONBytes(v any) int {
 }
 
 // apiTopicAbout derives a one-line description of a registry value: the first
-// sentence of a string, the first item of a list, or the sub-key names of a
-// map.
+// sentence of a string, the first item of a list, or a map's `summary`, else
+// its sub-key names.
 func apiTopicAbout(v any) string {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
@@ -433,18 +457,28 @@ func apiTopicAbout(v any) string {
 	case reflect.String:
 		return apiCutAbout(apiFirstSentence(rv.String()))
 	case reflect.Slice, reflect.Array:
-		if rv.Len() == 0 {
-			return ""
-		}
-		first := apiTopicAbout(rv.Index(0).Interface())
-		if rv.Len() == 1 {
-			return first
-		}
-		return apiCutAbout("(" + strconv.Itoa(rv.Len()) + " items) " + first)
+		return apiTopicListAbout(rv, 0)
 	case reflect.Map:
+		if m, ok := v.(map[string]any); ok {
+			if summary, ok := m["summary"].(string); ok {
+				return apiTopicAbout(summary)
+			}
+		}
 		return apiCutAbout(strings.Join(apiMapKeys(rv), ", "))
 	}
 	return apiCutAbout(fmt.Sprint(v))
+}
+
+// apiTopicListAbout describes a list by one of its items.
+func apiTopicListAbout(list reflect.Value, item int) string {
+	if list.Len() == 0 {
+		return ""
+	}
+	about := apiTopicAbout(list.Index(item).Interface())
+	if list.Len() == 1 {
+		return about
+	}
+	return apiCutAbout("(" + strconv.Itoa(list.Len()) + " items) " + about)
 }
 
 // apiMapKeys returns a map value's keys as sorted text.

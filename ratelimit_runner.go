@@ -11,6 +11,9 @@ package main
 // minute per signed-in user or per address) partway through, and the rest of
 // the run would be refused.
 //
+// The platform's security scan sends its probes of every table the same way,
+// only to the origin its scan marker may travel to.
+//
 // The runner is therefore charged to a bucket of its own: ONE shared bucket
 // per app with a fixed larger budget. It is a different bucket, never an
 // exemption. A request is the runner's only when it carries a token the

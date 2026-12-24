@@ -16,7 +16,7 @@ func sseClientScriptVM(t *testing.T, scripts ...string) *goja.Runtime {
 	t.Helper()
 	vm := goja.New()
 	_, err := vm.RunString(`
-var window = this, sources = [], refreshes = [], reloads = 0, timers = [];
+var window = this, navigator = {webdriver: false}, stored = {}, sources = [], refreshes = [], reloads = 0, timers = [];
 var elements = [
   {id: 'tasks', live: true, table: 'tasks'},
   {id: 'notes', live: false, table: 'notes'},
@@ -42,6 +42,7 @@ var htmx = {trigger: function(el, event) {
   if (event !== 'refresh') throw new Error('unexpected event: ' + event);
   refreshes.push(el.id);
 }};
+var sessionStorage = {getItem: function(key) { return stored[key] || null; }};
 var location = {reload: function() { reloads++; }};
 function setTimeout(fn) { timers.push(fn); }
 function EventSource(url) {
@@ -153,5 +154,20 @@ if (reloads !== 1) throw new Error('reload event lost on shared stream');
 `)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A push in the middle of a browser test must not throw the page away, and a
+// person can turn automatic reloads off for one tab.
+func TestDevReloadLeavesAutomatedBrowsersAlone(t *testing.T) {
+	t.Parallel()
+	for name, setup := range map[string]string{
+		"automated browser": `navigator.webdriver = true`,
+		"turned off":        `stored['bm-dev-reload'] = 'off'`,
+	} {
+		vm := sseClientScriptVM(t, setup, DevReloadClientScript)
+		if n := vm.Get("sources").ToObject(vm).Get("length").ToInteger(); n != 0 {
+			t.Errorf("%s: %d event streams opened", name, n)
+		}
 	}
 }

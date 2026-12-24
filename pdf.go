@@ -273,6 +273,7 @@ func handlePDFRender(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 
+	page = ctx.HeadPage
 	title := page.Title
 	if title == "" {
 		title = pageDefaultTitle(page.Route)

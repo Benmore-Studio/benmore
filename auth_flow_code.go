@@ -158,6 +158,11 @@ func (p flowCodeRequest) currentSession(tx *sql.Tx, app *App, id int64) bool {
 	return verdict == idleActive || verdict == idleNotSubject
 }
 
+// signInCodesServed reports whether app's sign_in_code flows answer at all.
+func signInCodesServed(app *App) bool {
+	return !app.DevMode && !dashboardUsesRouterIdentity(app) && !oauthOnly(app) && !otpLoginEnabled(app) && serverSecret != ""
+}
+
 func prepareFlowCode(ctx *FlowContext, flow *Flow, body map[string]any, w http.ResponseWriter) (flowCodeRequest, bool) {
 	app, r := ctx.App, ctx.Request
 	p := flowCodeRequest{purpose: flowCodeResponse(flow.Steps)}
@@ -170,7 +175,7 @@ func prepareFlowCode(ctx *FlowContext, flow *Flow, body map[string]any, w http.R
 		!flow.Trigger.StrictJSON || !sessionResponseBrowser(r) || r.URL.RawQuery != "" {
 		return refuse(403)
 	}
-	if app.DevMode || dashboardUsesRouterIdentity(app) || oauthOnly(app) || otpLoginEnabled(app) || serverSecret == "" {
+	if !signInCodesServed(app) {
 		return refuse(403)
 	}
 	if p.purpose == codeSignup && authFeatureDisabled(app, "signup") {
@@ -227,7 +232,7 @@ func prepareFlowCode(ctx *FlowContext, flow *Flow, body map[string]any, w http.R
 				err = SendSMS(app.Dir, p.identifier, "Your sign-in code is "+sent.code+". It expires in 10 minutes.")
 			} else {
 				subject, html := renderAuthOTPEmail(app, r, p.identifier, sent.code, "Your sign-in code", "Enter the code to confirm your identity. It expires in 10 minutes.", "If you did not request this code, ignore this message.")
-				err = SendEmail(app.Dir, p.identifier, subject, html)
+				err = sendAccountMail(app, p.identifier, subject, html, accountEmailProven(app, p.identifier))
 			}
 			if err != nil {
 				// Retire only this send, never a concurrent replacement.

@@ -72,6 +72,22 @@ func createTakesFileField(app *App, table string, cols []Column, protected prote
 	return false
 }
 
+// tenantRequiredBody is the 422 of a create on a table whose tenant key is
+// required, by a caller the create fills no key in for. message is a sentence
+// a page may show to its user; hint is for the app's author.
+func tenantRequiredBody(group *GroupConfig, session *Session) map[string]any {
+	body := map[string]any{
+		"error":   refusalTenantRequired,
+		"message": "Your account does not belong to an organization yet. Create one or join one first, then try again.",
+		"hint":    fmt.Sprintf("%s is the tenant key: it comes from the caller's live row in %s, never from the request. For a new account, declare `groups.bootstrap: {org_table: <orgs>}` in app.yaml and call POST /api/_groups/create, which creates the organization and the caller's membership together; for an invited one, insert the row into %s in a flow.", group.Key, group.Table, group.Table),
+	}
+	if session.IsAdminBypass() {
+		body["message"] = "Choose the organization this record belongs to, then try again."
+		body["hint"] = fmt.Sprintf("a global admin acts outside every tenant, a membership row of their own included, so %s is not filled in: send %s in the body, or step into the tenant first with POST /api/_auth/act_as.", group.Key, group.Key)
+	}
+	return withRefusalDocs(body, refusalTenantRequired)
+}
+
 func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string) {
 	// Declarative access gate. app.yaml `access:` config
 	// decides who may CREATE. Default-private floor: tables without
@@ -110,7 +126,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				httpJSON(w, http.StatusRequestEntityTooLarge, withRefusalDocs(map[string]any{"error": "request body too large (set MAX_UPLOAD_BODY_BYTES to accept several large files at once)"}, refusalUploadTooLarge))
+				httpJSON(w, http.StatusRequestEntityTooLarge, withRefusalDocs(map[string]any{"error": "request body too large. One file may be at most 50 MB; for several files in one request raise MAX_UPLOAD_BODY_BYTES."}, refusalUploadTooLarge))
 				return
 			}
 			if answerUploadSpillFailure(w, r, app, err) {
@@ -144,7 +160,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 
 	// Validate CSRF
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 
@@ -569,10 +585,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 		// levers instead of the raw SQLite error.
 		if app.Group != nil && app.Group.Key != "" &&
 			strings.Contains(err.Error(), fmt.Sprintf("NOT NULL constraint failed: %s.%s", table, app.Group.Key)) {
-			httpJSON(w, http.StatusUnprocessableEntity, withRefusalDocs(map[string]any{
-				"error": fmt.Sprintf("Insert failed: %s is the tenant key - it cannot be set by clients and is auto-injected from the session's group, but this user has no group membership yet.", app.Group.Key),
-				"hint":  fmt.Sprintf("Bootstrap the tenant first: declare `groups.bootstrap: {org_table: <orgs>}` in app.yaml and POST /api/_groups/create (creates the org + this user's founding membership atomically), or insert a row into %s for this user server-side. See api(at:\"scoping\").", app.Group.Table),
-			}, refusalTenantRequired))
+			httpJSON(w, http.StatusUnprocessableEntity, tenantRequiredBody(app.Group, session))
 			return
 		}
 		if respondStorageFull(w, app, err) || respondDatabaseBusy(w, r, table+" create", err) {
@@ -599,7 +612,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 	// a failure (e.g. the membership table has other NOT NULL columns
 	// without defaults) never fails the create - it's logged and
 	// surfaced in a response header so the developer sees it.
-	if rule := memberOfFor(app, table, OpRead); rule != nil && session != nil && memberOfAutoJoins(app, table, rule) {
+	if rule := memberOfFor(app, table, OpRead); rule != nil && session != nil && memberOfAutoJoins(tx, app, table, rule) {
 		if err := memberOfAutoJoinWith(tx, app, rule, id, session); err != nil {
 			log.Printf("member-of auto-join into %s failed for %s id=%v: %v", rule.Table, table, id, err)
 			w.Header().Set("X-Member-Of-AutoJoin", "failed: "+err.Error())
@@ -682,6 +695,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request, app *App, table string
 	} else {
 		log.Printf("create %s id=%v: events carry the submitted fields; the stored row could not be read: %v", table, id, err)
 	}
+	nameUnsetTenant(w, app, table, session, event)
 	// The audit row commits (or rolls back) with the insert, on the same
 	// write lock, instead of a second write after commit that could be lost.
 	if err := LogAuditTx(tx, app, "insert", table, idStr, session, nil, row); err != nil {

@@ -989,10 +989,18 @@ func wsRoomPatternRefusal(pattern string) string {
 var errMemberOfUnverified = errors.New("creator email is not verified; email-keyed membership not added")
 
 // memberOfAutoJoins reports whether a create on table founds a membership:
-// only when table is the parent the rule's join column points at.
-func memberOfAutoJoins(app *App, table string, rule *memberOfRule) bool {
+// only when table is the parent the rule's join column points at, and the
+// membership source is a table that can take the row. A view lists its
+// members from other rows, and a rule that names the protected table itself
+// reads the member from a column of the new row, so neither takes one.
+func memberOfAutoJoins(q rowQuerier, app *App, table string, rule *memberOfRule) bool {
 	col, ok := rule.joinTarget(app, table)
-	return ok && col == "id"
+	if !ok || col != "id" || identIs(rule.Table, table) {
+		return false
+	}
+	var view int
+	err := q.QueryRow("SELECT 1 FROM main.sqlite_master WHERE type = 'view' AND name = ? COLLATE NOCASE", rule.Table).Scan(&view)
+	return err != nil
 }
 
 func memberOfAutoJoinWith(db sqlExecutor, app *App, rule *memberOfRule, rowID any, session *Session) error {

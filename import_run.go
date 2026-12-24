@@ -23,7 +23,6 @@ package main
 
 import (
 	"compress/gzip"
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -218,6 +217,24 @@ func validateImportColumns(db *sql.DB, table string, app *App, want []string) er
 		return fmt.Errorf("column(s) not importable: %s - remove them from the file or the declared columns list", strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// importIgnoredKeys names the keys of a loaded NDJSON file that no column took,
+// with the reason a declared column of that name would be refused for.
+func importIgnoredKeys(app *App, table string, keys []string, importable []Column) []importIgnoredKey {
+	names := make(map[string]bool, len(importable))
+	for _, c := range importable {
+		names[c.Name] = true
+	}
+	out := make([]importIgnoredKey, 0, len(keys))
+	for _, key := range keys {
+		if len(out) == importIgnoredKeysMax {
+			out = append(out, importIgnoredKey{Key: "...", Reason: "more keys were ignored"})
+			break
+		}
+		out = append(out, importIgnoredKey{Key: truncate(key, 200), Reason: importColumnRefusal(app.DB, table, app, key, names)})
+	}
+	return out
 }
 
 // importColumnRefusal says why one declared column is not importable. Each
@@ -446,7 +463,8 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 	if sess.OwnerUserID != 0 {
 		owner = sess.OwnerUserID
 	}
-	// NDJSON silently ignores keys that are not importable columns; a command-owned
+	// NDJSON leaves out keys that are not importable columns and reports them
+	// with the finished load (importIgnoredKeys); a command-owned
 	// key, or a membership row naming someone other than the row's owner, must
 	// instead fail the load.
 	if ns, ok := src.(*ndjsonSource); ok {
@@ -518,9 +536,9 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 	insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
 		quoteIdent(sess.TableName), strings.Join(quoteIdents(names), ", "), strings.Join(marks, ", "))
 
-	tx, err := app.DB.BeginTx(withLongWriteTx(context.Background(), "bulk import"), nil)
+	tx, err := beginImportTx(app, "bulk import", stop)
 	if err != nil {
-		return 0, fmt.Errorf("begin: %w", err)
+		return 0, err
 	}
 	committed := false
 	defer func() {
@@ -530,6 +548,13 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 	}()
 	if sess.OwnerUserID != 0 {
 		if err := confirmImportOwnerTx(tx, sess.OwnerUserID); err != nil {
+			return 0, err
+		}
+	}
+
+	var replaced int64
+	if sess.Replace {
+		if replaced, err = replaceImportRows(tx, sess.TableName); err != nil {
 			return 0, err
 		}
 	}
@@ -680,6 +705,13 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 		details["owner_user_id"] = sess.OwnerUserID
 		details["owner_email"] = sess.OwnerEmail
 	}
+	if sess.Replace {
+		details["replaced_rows"] = replaced
+	}
+	if ns, ok := src.(*ndjsonSource); ok && len(ns.ignored) > 0 {
+		sess.IgnoredKeys = importIgnoredKeys(app, sess.TableName, ns.ignored, cols)
+		details["ignored_keys"] = sess.IgnoredKeys
+	}
 	if err := completeImport(app, tx, sess, parsed, details); err != nil {
 		return 0, fmt.Errorf("complete import: %w", err)
 	}
@@ -695,9 +727,17 @@ func runImportInner(app *App, sess *importSession) (int64, error) {
 // actor is who created the session: the admin's account and email, or for an
 // owner token no account (0) and the token's subject.
 func completeImport(app *App, tx *sql.Tx, sess *importSession, rows int64, details map[string]any) error {
+	ignored := ""
+	if len(sess.IgnoredKeys) > 0 {
+		encoded, err := json.Marshal(sess.IgnoredKeys)
+		if err != nil {
+			return err
+		}
+		ignored = string(encoded)
+	}
 	res, err := tx.Exec(`UPDATE _benmore_imports
-		SET state = 'completed', rows_loaded = ?, error = '', completed_at = datetime('now'), lease_expires_at = NULL
-		WHERE id = ? AND state = 'running'`, rows, sess.ID)
+		SET state = 'completed', rows_loaded = ?, error = '', ignored_keys = ?, completed_at = datetime('now'), lease_expires_at = NULL
+		WHERE id = ? AND state = 'running'`, rows, ignored, sess.ID)
 	if err != nil {
 		return err
 	}

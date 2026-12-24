@@ -13,6 +13,14 @@ const hipaaCronAppYAML = "site_name: schedules\ncompliance: hipaa\nauth:\n  iden
 
 const hipaaCronSchema = "model Hold {\n  id Int @id @default(autoincrement())\n  expired Int @default(0)\n  until String?\n  @@map(\"holds\")\n}\n\nmodel Tally {\n  id Int @id @default(autoincrement())\n  n Int @default(0)\n  @@map(\"tallies\")\n}\n"
 
+func hipaaProblemTexts(units []appSQLUnit) []string {
+	var out []string
+	for _, f := range hipaaUnauditedProblems(units) {
+		out = append(out, f.Message)
+	}
+	return out
+}
+
 // A cron.yaml job's own SQL is outside the audit log like a flow's: under
 // `compliance: hipaa` a job that writes a table of the app and inserts no
 // audit row is named, in each shape cron.yaml takes. A job that names a flow
@@ -51,7 +59,7 @@ func TestHIPAAUnauditedCronWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := hipaaUnauditedCronProblems(cfg)
+			got := hipaaProblemTexts(cronSQLUnits(cfg))
 			if len(got) != len(c.want) {
 				t.Fatalf("%d problems, want %d: %q", len(got), len(c.want), got)
 			}

@@ -513,9 +513,10 @@ func pickIncludeFK(cols []string, target string) string {
 	if len(cols) == 0 {
 		return ""
 	}
-	conventional := singularize(target) + "_id"
-	if slices.Contains(cols, conventional) {
-		return conventional
+	for _, singular := range []string{singularize(target), singularizeByS(target)} {
+		if slices.Contains(cols, singular+"_id") {
+			return singular + "_id"
+		}
 	}
 	slices.Sort(cols)
 	return cols[0]

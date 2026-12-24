@@ -1,9 +1,12 @@
 [
   "Scaffold: src/bm.d.ts is a small placeholder (api, auth.me/signOut/refreshMe, users, table, live, room) with no per-app types; the editor shows errors for everything else, the scaffold's own files included, until a schema or config push, or `benmore types`, replaces it",
   "benmore push schema.prisma → fetches /_internal/bm.d.ts, writes to src/bm.d.ts",
+  "benmore types --local [dir] [--out PATH] → writes src/bm.d.ts from the source in the folder, with no sign-in, network or deployed app. It loads a copy of the source without env.yaml and data into an empty database, so it also says when the app does not load. Custom fields added on the deployed app are not in it",
   "/_internal/bm.d.ts (alias /_internal/types.d.ts) is NOT public: it answers 403 unless the caller is an app admin on an unscoped credential (an admin's scoped API token is refused) or presents the short-lived X-Benmore-Types-Token that `benmore push` / `benmore types` mint on the platform for any app member. Don't fetch it from browser code.",
   "benmore push app.yaml → same (access/roles/aggregates affect types)",
   "benmore push flows.yaml / flows/*.yaml / workflows.yaml / hooks.yaml / i18n/*.yaml → same",
   "Other pushes (static/*, env.yaml, seeds.sql) → no type refresh, no network hop",
-  "A nullable column is typed `col: T | null` in its table interface and in User, because a read returns the key with null. A column reads never return (a secret-shaped name such as `api_secret`, a blind-index sibling) is optional, `col?: T`. create/update take `Partial<Row>`, so a write may omit any column or send null to clear one. Assigning a nullable field to `T | undefined` needs `?? undefined`."
+  "A nullable column is typed `col: T | null` in its table interface and in User, because a read returns the key with null. A column reads never return (a secret-shaped name such as `api_secret`, a blind-index sibling) is optional, `col?: T`. create/update take `Partial<Row>`, so a write may omit any column or send null to clear one. Assigning a nullable field to `T | undefined` needs `?? undefined`.",
+  "`the types 'Role' and '\"reviewer\"' have no overlap` or `Type '\"reviewer\"' is not assignable to type 'Role'`: the Role type holds the roles the configuration names, not one that only a stored account or a hook sets. Declare the role under `roles:` in app.yaml. A `roles:` block also decides which tables its accounts may use; when `access:` should keep deciding that, add `table_scopes: access` (api({at:\"rbac\"}) gotchas).",
+  "A row type is named by the table's singular in PascalCase: `messages` is `Message`, `opportunities` is `Opportunity` (also exported as `Opportunitie`)."
 ]

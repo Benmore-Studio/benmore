@@ -15,15 +15,15 @@ import (
 // durable writes even when another branch fails. Mutexes/caches are never copied.
 func newParallelFlowContext(parent *FlowContext) *FlowContext {
 	child := &FlowContext{
-		App: parent.App, Request: parent.Request, Writer: parent.Writer,
+		App: parent.App, flowName: parent.flowName, Request: parent.Request, Writer: parent.Writer,
 		Session: parent.Session, apiClient: parent.apiClient, privateResponse: parent.privateResponse, verifiedRequest: parent.verifiedRequest,
 		Data: cloneComputeArg(parent.Data).(map[string]any), Params: maps.Clone(parent.Params),
 		RequestKeys: maps.Clone(parent.RequestKeys), SecretKeys: maps.Clone(parent.SecretKeys), SQLTextKeys: maps.Clone(parent.SQLTextKeys),
 		NullParams: maps.Clone(parent.NullParams), requestStepSources: maps.Clone(parent.requestStepSources),
 		Tx: parent.Tx, Writes: parent.Writes, mcpReadConn: parent.mcpReadConn, mcpReadKey: parent.mcpReadKey, queuedBody: parent.queuedBody,
-		command: parent.command, parallelOutputs: make(map[string]bool), parallelTxMu: parent.transactionMutex(),
+		command: parent.command, oauthTokens: parent.oauthTokens, parallelOutputs: make(map[string]bool), parallelTxMu: parent.transactionMutex(),
 		reachedSteps: maps.Clone(parent.reachedSteps), requestOnlyParams: parent.requestOnlyParams, computedKeys: maps.Clone(parent.computedKeys),
-		execCtx: parent.execCtx, timeLimit: parent.timeLimit, backgroundRun: parent.backgroundRun,
+		execCtx: parent.execCtx, timeLimit: parent.timeLimit, backgroundRun: parent.backgroundRun, respondSkipped: parent.respondSkipped, runLog: parent.runLog,
 	}
 	if child.Data == nil {
 		child.Data = make(map[string]any)

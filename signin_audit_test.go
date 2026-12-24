@@ -204,7 +204,7 @@ func TestSignInAuditSwitchInAppYAML(t *testing.T) {
 	if msg := validateAppYAML("site_name: x\nauth:\n  sign_ins_audit: true\n"); !strings.Contains(msg, "sign_ins_audit") {
 		t.Errorf("a misspelt key was accepted: %q", msg)
 	}
-	if msg := validateAppYAML("site_name: x\naudit:\n  sign_ins: true\n"); msg == "" {
-		t.Error("an audit: block, which nothing reads, was accepted")
+	if msg := ValidateOnWrite("app.yaml", "site_name: x\naudit:\n  sign_ins: true\n"); msg == "" {
+		t.Error("sign_ins under audit:, which nothing reads, was accepted")
 	}
 }

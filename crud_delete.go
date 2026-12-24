@@ -32,7 +32,7 @@ func handleDelete(w http.ResponseWriter, r *http.Request, app *App, table string
 
 	// CSRF validation - HX-Request header is trivially forgeable, never bypass CSRF for it
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 
@@ -118,6 +118,15 @@ func handleDelete(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 
+	// Deleting an account (the admin panel) erases it, as every other
+	// deletion of an account does: a plain row delete would leave its
+	// sessions, tokens and notifications behind. The tombstone that leaves
+	// is an ordinary row, which a second delete removes.
+	if table == adminUsersTable && !erasedAccount(deletedRow) {
+		finishAccountDelete(w, r, app, tx, session, deletedRow)
+		return
+	}
+
 	// Soft delete: if table has deleted_at column, UPDATE instead of DELETE
 	var deleteSQL string
 	if softDelete {
@@ -188,7 +197,54 @@ func handleDelete(w http.ResponseWriter, r *http.Request, app *App, table string
 		return
 	}
 	fireCascadedDeleteEvents(app, cascaded, session)
-	FireFlowsForEvent(app, "on_delete", table, deletedRow)
+	answerDeleted(w, r, app, table, deletedRow, session)
+}
+
+// finishAccountDelete is handleDelete's end for an account that is erased
+// (eraseAccountTx): the delete hooks, flows and webhooks run as for a deleted
+// row, and the audit row is the erasure's own, which names the admin and
+// holds none of the account's values.
+func finishAccountDelete(w http.ResponseWriter, r *http.Request, app *App, tx *sql.Tx, session *Session, row map[string]any) {
+	fail := func(err error) {
+		if !respondStorageFull(w, app, err) && !respondDatabaseBusy(w, r, adminUsersTable+" delete", err) {
+			serverError(w, r, app, adminUsersTable+" delete", err, "Delete failed")
+		}
+	}
+	uid := toInt64(row["id"])
+	var actorID int64
+	var actorEmail string
+	if session != nil {
+		actorID, actorEmail = session.UserID, session.Email
+	}
+	artifactRefs, err := eraseAccountTx(r.Context(), app, tx, uid, actorID, actorEmail)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if err := clearAppUserColumns(tx, uid); err != nil {
+		fail(err)
+		return
+	}
+	// After the erasure, which cancels the jobs that are about the account.
+	stored := copyRow(row)
+	injectSessionContext(row, session)
+	if err := enqueueRowEffectsTx(tx, app, "delete", adminUsersTable, row, stored, session); err != nil {
+		fail(err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		fail(err)
+		return
+	}
+	email, _ := stored["email"].(string)
+	platformAccountDeleted(app, email)
+	finishAccountErasure(r.Context(), app, uid, artifactRefs, actorID, actorEmail)
+	answerDeleted(w, r, app, adminUsersTable, row, session)
+}
+
+// answerDeleted announces a committed delete and answers it.
+func answerDeleted(w http.ResponseWriter, r *http.Request, app *App, table string, row map[string]any, session *Session) {
+	FireFlowsForEvent(app, "on_delete", table, row)
 	Broadcast(app, table, "delete", session)
 	appendHXTrigger(w, "benmore:changed")
 

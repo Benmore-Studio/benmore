@@ -429,7 +429,7 @@ func TestExecuteFlowHTTP_VerifyBodyLimitRejectsWithoutSteps(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	RegisterFlows(mux, app, []Flow{flow})
-	body := bytes.Repeat([]byte("x"), int(flowVerifyBodyMaxBytes)+1)
+	body := bytes.Repeat([]byte("x"), int(flowJSONBodyDefaultBytes)+1)
 	r := httptest.NewRequest(http.MethodPost, "/api/partner-webhook", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Partner-Signature", "sha1hash="+hmacSHA1HexForTest(t, "partner-secret", body))
@@ -470,7 +470,7 @@ func TestExecuteFlowHTTP_LegacyVerifyBodyLimit(t *testing.T) {
 		mux.ServeHTTP(rr, r)
 		return rr.Code
 	}
-	if code := send(bytes.Repeat([]byte("x"), int(flowVerifyBodyMaxBytes)+1)); code != http.StatusRequestEntityTooLarge {
+	if code := send(bytes.Repeat([]byte("x"), int(flowJSONBodyDefaultBytes)+1)); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized legacy-verified body status = %d, want 413", code)
 	}
 	var count int

@@ -169,6 +169,26 @@ func TestFeatureSwitchWrittenAsAMappingReadsEnabled(t *testing.T) {
 	}
 }
 
+// `testing: dev` is on for the development instance and off everywhere else;
+// no other switch takes it.
+func TestTestingSwitchForTheDevelopmentInstance(t *testing.T) {
+	const yaml = "site_name: x\nfeatures:\n  testing: dev\n"
+	for instance, want := range map[string]bool{"shop-dev": true, "shop": false, "": false} {
+		t.Setenv("BENMORE_APP_NAME", instance)
+		if got := loadSwitchApp(t, yaml, false).FeatureEnabled("testing"); got != want {
+			t.Errorf("instance %q: testing = %v, want %v", instance, got, want)
+		}
+	}
+	if p := featureSwitchAppYAMLProblem("testing", "dev"); p != "" {
+		t.Errorf("testing: dev is refused: %s", p)
+	}
+	for key, value := range map[string]string{"feedback": "dev", "testing": "prod"} {
+		if p := featureSwitchAppYAMLProblem(key, value); p == "" {
+			t.Errorf("features.%s: %s is accepted", key, value)
+		}
+	}
+}
+
 // A switch value that is not read the way it is written is accepted by the
 // write gate (apps may carry one) and warned about by the post-write check
 // of app.yaml and by `benmore check`, with what it leaves the app with.

@@ -19,7 +19,9 @@ func execStepIf(ctx *FlowContext, step *FlowStep) error {
 	// is decided here, so what it would have defined is shadowed now
 	// (shadowReachedSteps). The taken branch's steps shadow as each is
 	// reached.
-	if evaluateFlowCondition(step.Condition, ctx) {
+	met := evaluateFlowCondition(step.Condition, ctx)
+	traceFlowCondition(ctx, step, met)
+	if met {
 		shadowReachedSteps(ctx, step.ElseSteps, true)
 		executeSteps(ctx, step.Steps)
 	} else {
@@ -357,7 +359,11 @@ func execStepParse(ctx *FlowContext, step *FlowStep) error {
 	switch {
 	case ctx.Request != nil:
 		var err error
-		if parsed, err = readFlowParseBody(ctx.Request, ctx.mcpReadConn != nil, ctx.verifiedRequest); err != nil {
+		limit := flowJSONBodyDefaultBytes
+		if ctx.App != nil {
+			limit = flowJSONBodyLimit(ctx.App.Dir)
+		}
+		if parsed, err = readFlowParseBody(ctx.Request, ctx.mcpReadConn != nil, ctx.verifiedRequest, limit); err != nil {
 			return err
 		}
 	case ctx.queuedBody != nil:
@@ -387,14 +393,14 @@ type flowParsedBody struct {
 
 // readFlowParseBody reads the request body the way a `run: parse` body step
 // does. Form and multipart bodies give their fields; anything else decodes as
-// JSON. A body over the cap is an errRequestBodyTooLarge (the flow answers
-// 413); invalid JSON is a "parse body" error.
+// JSON of at most limit bytes. A body over the cap is an
+// errRequestBodyTooLarge (the flow answers 413); invalid JSON is an
+// errInvalidRequestJSON (400).
 // bodyOnly (a `verify:` flow) keeps form fields to the body: no verifier
 // signs the query string, so it must not add or replace a field.
-func readFlowParseBody(r *http.Request, useNumber, bodyOnly bool) (*flowParsedBody, error) {
+func readFlowParseBody(r *http.Request, useNumber, bodyOnly bool, limit int64) (*flowParsedBody, error) {
 	// Try form data first (Content-Type: application/x-www-form-urlencoded)
-	contentType := r.Header.Get("Content-Type")
-	if strings.Contains(contentType, "form-urlencoded") || strings.Contains(contentType, "multipart") {
+	if flowParsesForm(r) {
 		// An oversized form would parse as no fields; fail the step (the
 		// flow answers 413) instead of running on with empty input.
 		if err := parseFormBody(r); err != nil {
@@ -419,7 +425,7 @@ func readFlowParseBody(r *http.Request, useNumber, bodyOnly bool) (*flowParsedBo
 	// body fails as too large (413) instead of as JSON cut mid-value.
 	var body []byte
 	if r.Body != nil {
-		read, err := io.ReadAll(io.LimitReader(r.Body, flowVerifyBodyMaxBytes+1))
+		read, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 		if err != nil {
 			if limit, tooLarge := requestBodyTooLarge(err); tooLarge {
 				return nil, &errRequestBodyTooLarge{limit: limit}
@@ -428,8 +434,8 @@ func readFlowParseBody(r *http.Request, useNumber, bodyOnly bool) (*flowParsedBo
 		}
 		body = read
 	}
-	if int64(len(body)) > flowVerifyBodyMaxBytes {
-		return nil, &errRequestBodyTooLarge{limit: flowVerifyBodyMaxBytes}
+	if int64(len(body)) > limit {
+		return nil, &errRequestBodyTooLarge{limit: limit}
 	}
 	var data any
 	decode := func() error {
@@ -441,9 +447,15 @@ func readFlowParseBody(r *http.Request, useNumber, bodyOnly bool) (*flowParsedBo
 		return decoder.Decode(&data)
 	}
 	if err := decode(); err != nil {
-		return nil, fmt.Errorf("parse body: %w", err)
+		return nil, &errInvalidRequestJSON{err}
 	}
 	return &flowParsedBody{Value: data}, nil
+}
+
+// flowParsesForm reports a body a parse step reads as form fields.
+func flowParsesForm(r *http.Request) bool {
+	contentType := r.Header.Get("Content-Type")
+	return strings.Contains(contentType, "form-urlencoded") || strings.Contains(contentType, "multipart")
 }
 
 // bindFlowParsedBody stores a parsed body under the step's id (or `form` /
@@ -515,10 +527,10 @@ func flowReadsRequestBody(steps []FlowStep) bool {
 // error, which the parse step reports if and when the flow reaches it, as it
 // would inline.
 func queueFlowParseBody(r *http.Request, bodyOnly bool) (*flowParsedBody, error) {
-	parsed, err := readFlowParseBody(r, false, bodyOnly)
+	parsed, err := readFlowParseBody(r, false, bodyOnly, flowJSONBodyDefaultBytes)
 	if err != nil {
-		if _, tooLarge := requestBodyTooLarge(err); tooLarge {
-			return nil, err
+		if limit, tooLarge := requestBodyTooLarge(err); tooLarge {
+			return nil, &errRequestBodyTooLarge{limit: limit, queued: !flowParsesForm(r)}
 		}
 		return &flowParsedBody{Error: err.Error()}, nil
 	}
@@ -792,7 +804,7 @@ func execStepCompute(ctx *FlowContext, step *FlowStep) error {
 	// interpolation. (interpolateCtx alone would mangle any object.)
 	argsValue := resolveComputeArgsValue(step.Compute.Args, ctx)
 	if missing := ctx.takeMissingRefs(); len(missing) > 0 {
-		return fmt.Errorf("compute: unresolved argument template reference(s): %s", strings.Join(missing, ", "))
+		return fmt.Errorf("compute: unresolved template reference(s) in args: %s", strings.Join(missing, ", "))
 	}
 	// `with.timeout`, or the step-level `timeout:`, which wins as it does on
 	// an api step.

@@ -540,6 +540,62 @@ func TestFlowBroadcastStepStaysInTenant(t *testing.T) {
 	}
 }
 
+// In a transaction the message waits for the commit: a member who reads the
+// row when it arrives sees the new one, and a rolled back run sends nothing.
+func TestFlowBroadcastWaitsForTheCommit(t *testing.T) {
+	resetWSHub(t)
+	app := broadcastRoomApp(t)
+	app.WSRooms = nil
+	mustExec(t, app.DB, "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT)")
+	mustExec(t, app.DB, "INSERT INTO orders (id, status) VALUES (1, 'new')")
+	member := roomClient(app, realtimeAppID(app.Dir), 1, "", "order-1")
+	registerWSClient(member)
+	defer unregisterWSClient(member)
+
+	run := func(onRequest, last string) (*httptest.ResponseRecorder, bool) {
+		rr := runProbeGHAFlow(t, app, responseValueFlow(onRequest, `      - run: sql
+        with: { query: "UPDATE orders SET status = 'shipped' WHERE id = 1" }
+      - id: b
+        run: broadcast
+        with: { room: order-1, payload: { kind: shipped } }
+`+last), "{}")
+		return rr, wsReceivedAny(member)
+	}
+	const tx = "    transaction: true\n"
+	const respond = "      - run: respond\n        with: { body: { recipients: \"${{ steps.b.outputs.recipients }}\", room: \"${{ steps.b.outputs.room }}\" } }\n"
+	const fail = "      - run: sql\n        with: { query: \"INSERT INTO missing_table (id) VALUES (1)\" }\n"
+
+	if rr, got := run(tx, fail); got || rr.Code < 500 {
+		t.Errorf("rolled back run: status %d, message sent = %v", rr.Code, got)
+	}
+	if rr, got := run(tx, respond); !got || !jsonEqual(t, rr.Body.String(), `{"recipients":0,"room":"order-1"}`) {
+		t.Errorf("committed run: %s, message sent = %v", rr.Body.String(), got)
+	}
+	if rr, got := run("", respond); !got || !jsonEqual(t, rr.Body.String(), `{"recipients":1,"room":"order-1"}`) {
+		t.Errorf("no transaction: %s, message sent = %v", rr.Body.String(), got)
+	}
+	// Nothing is sent while the transaction is still open.
+	tx1, err := app.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &FlowContext{App: app, Tx: tx1, Writes: newFlowWriteLog(), Data: map[string]any{}, Params: map[string]string{}}
+	step := &FlowStep{Name: "b", Type: "broadcast", Broadcast: &FlowBroadcast{Room: "order-1", Payload: "hi", HasPayload: true}}
+	if err := executeStep(ctx, step); err != nil {
+		t.Fatal(err)
+	}
+	if wsReceivedAny(member) {
+		t.Error("the message was sent before the commit")
+	}
+	if err := tx1.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	announceFlowWrites(ctx, true)
+	if !wsReceivedAny(member) {
+		t.Error("the message was not sent after the commit")
+	}
+}
+
 // A payload over 64 KiB (or an invalid room) fails the step before anything
 // is sent.
 func TestFlowBroadcastStepRejectsOversizedPayloadAndBadRoom(t *testing.T) {

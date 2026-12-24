@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -317,6 +318,65 @@ func TestPrepareBackupDirPreservesCanonicalFileAndRepairsWrongMode(t *testing.T)
 		if got := info.Mode().Perm(); got != backupPermission {
 			t.Errorf("%s permission = %04o, want %04o", filepath.Base(path), got, backupPermission)
 		}
+	}
+}
+
+// A snapshot another account put into .benmore/backups cannot be chmodded by
+// the app. It is left as it is with a warning; the app's own file, the
+// directory and the snapshot being written still fail closed.
+func TestForeignBackupFileDoesNotRefuseTheNextSnapshot(t *testing.T) {
+	if tenantDataLockOn() {
+		t.Skip("this host carries the tenant-data lock marker")
+	}
+	const foreign = "pre-migrate-20260101T000000Z.db"
+	setup := func(t *testing.T) (dir string) {
+		dir = t.TempDir()
+		db := openMigrationTestDB(t, dir)
+		execMigrationTestSQL(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY)`)
+		db.Close()
+		if err := os.MkdirAll(filepath.Join(dir, backupDirName), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, backupDirName, foreign), []byte("copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	wasChmod, wasOwned := backupChmod, backupOwned
+	t.Cleanup(func() { backupChmod, backupOwned = wasChmod, wasOwned })
+	refuse := func(match func(base string) bool) {
+		backupChmod = func(path string, mode os.FileMode) error {
+			if match(filepath.Base(path)) {
+				return &os.PathError{Op: "chmod", Path: path, Err: syscall.EPERM}
+			}
+			return os.Chmod(path, mode)
+		}
+	}
+	isForeign := func(base string) bool { return base == foreign }
+
+	dir := setup(t)
+	refuse(isForeign)
+	backupOwned = func(info os.FileInfo) bool { return info.Name() != foreign }
+	if snap, err := backupDatabase(dir); err != nil || snap == "" {
+		t.Fatalf("snapshot beside a file of another account = %q, %v", snap, err)
+	}
+	if got := mustFileMode(t, filepath.Join(dir, backupDirName, foreign)); got != 0o600 {
+		t.Fatalf("the other account's file changed mode: %o", got)
+	}
+
+	// Its own file refusing the chmod is not explained by ownership.
+	backupOwned = wasOwned
+	if _, err := backupDatabase(setup(t)); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("own file with a refused chmod = %v, want a permission error", err)
+	}
+	backupOwned = func(os.FileInfo) bool { return false }
+	refuse(func(base string) bool { return base == filepath.Base(backupDirName) })
+	if _, err := backupDatabase(setup(t)); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("directory with a refused chmod = %v, want a permission error", err)
+	}
+	refuse(func(base string) bool { return base != foreign && strings.HasPrefix(base, backupPrefix) })
+	if _, err := backupDatabase(setup(t)); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("new snapshot with a refused chmod = %v, want a permission error", err)
 	}
 }
 

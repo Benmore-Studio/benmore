@@ -130,7 +130,7 @@ it from an earlier success message.
 | Environment pin | none / dev / prod | `benmore use dev\|prod\|none`; `--env` overrides one call | `benmore use`; `benmore whoami --json`: `env` |
 | Instances | dev only → dev + prod → dev only, production removed (its data kept; promote publishes it again); prod only (an app with no dev instance) | `benmore deploy` (first run creates the app), `benmore promote <app>`, `benmore seed-dev <app>`, `benmore remove-production <app>` (owner only) | `benmore apps --json`: `dev_url`, `url` (no `url` and a `production_removed_at` once removed); `benmore status <app>`: `has_dev`, `prod_exists`, `production` (`none`, `live`, `removed`) (`api(at:"environments.remove_production")`) |
 | Workspace source | clean / drift / conflict | `benmore push`, `benmore pull`, `benmore delete-file` | `benmore sync-status . --json`: exit 0 / 1 / 2 (3 = the check could not run) |
-| A push | written → reloaded, or written → reload rejected (the previous config keeps serving), or written → not answering | `benmore push <files>` | push exit 0 only for reloaded; `benmore logs <app>` for the rejection |
+| A push | written → reloaded, or written → reload rejected (the previous config keeps serving), or written → not answering | `benmore push <files>` | push exit 0 only for reloaded or a reload not seen yet (`--wait` makes that a failure); `benmore push <files> --json` for a script; `benmore logs <app>` for the rejection |
 | Release | dev ahead → in sync; destructive change blocked | `benmore promote <app>` (`--dry-run` first, `--force` only for an accepted drop) | `benmore status <app>`: `in_sync`, `blocked_destructive`, `prod_last_promoted` |
 | Testing posture | testing on → published | `benmore publish <app>` / `benmore unpublish <app>` | `benmore testing-status <app>` |
 | Serving | serving ↔ paused (visitors get a paused page; cron, queued jobs, scheduled tasks and timers wait, in dev and production) | `benmore disable <app>` / `benmore enable <app>` | the command's own `Paused:` / `Resumed:` line, with a `Note:` when an instance has not confirmed yet (no CLI command lists it afterwards; the dashboard app list shows it) (`api(at:"environments.pause")`) |
@@ -177,7 +177,10 @@ flows can mutate real state or trigger external effects. Confirm the selected
 identity, environment, and operation are covered by the user's request.
 
 For external APIs, inspect an authorized real response or a representative fixture
-before choosing JSON keys. For DB work, inspect the actual schema. Do not infer
+before choosing JSON keys. Before writing SQL, list the tables with
+`benmore describe <app> tables` and the columns with
+`benmore describe <app> table <name>`. Accounts are in `_benmore_users`, not
+`users`. `benmore sql` runs one statement per call and refuses PRAGMA. Do not infer
 column names, envelope shapes, cron keys, or signing recipes from an example alone.
 An empty result needs an explanation; use expected-count assertions where work
 should produce rows. Inspect `api(at:"query")` for read-only query limits.
@@ -229,9 +232,9 @@ and uses an interactive promotion flow. It refuses non-interactive stdin. Do not
 fake a terminal to bypass that requirement. Source promotion, `publish` testing
 posture, source revert, and database restore have distinct effects.
 
-Finish with `benmore sync-status .` and `benmore sync-status --all`; require exit 0
-for a clean delivery. Report unrelated workspace drift without changing unrelated
-apps. Preserve the evidence and state the app/environment, observed behavior,
+Finish with `benmore sync-status .`; a clean delivery exits 0.
+`benmore sync-status --all` also reports your other workspaces: mention drift there,
+but do not change those apps, and do not treat it as a failure of this delivery. Preserve the evidence and state the app/environment, observed behavior,
 validation performed, and any unresolved limitations. A failed check is not a
 completed delivery.
 
@@ -289,18 +292,18 @@ A trailing `-dev` on the app is dropped (the server addresses the logical app) a
 | `apps` | inspect | — | 0; 1 transport; 4 rejected token | `--json` (`dev_url`, `url`) |
 | `pull <app> [dir]` | local files | `--env`, `--force` | 0; 1 | — |
 | `sync` | local files | `--force` | 0; 1 | — |
-| `sync-status [dir]` | inspect | `--app`, `--env`, `--all` | 0 clean, 1 drift, 2 conflict, 3 setup/auth/remote (also bad flags) | `--json` |
+| `sync-status [dir]` | inspect | `--app`, `--env`, `--all`, `--all-files`, `--diff` | 0 clean, 1 drift, 2 conflict, 3 setup/auth/remote (also bad flags) | `--json` |
 | `validate-write <path>` | send file contents for hosted validation without saving | `--app`, `--app-dir`, `--content-from-stdin` | 0 accepted or missing file, 1 refused, 2 usage | — |
-| `push <files>` | change source | `--app`, `--app-dir`, `--env`, `--force` | 0 written + reloaded; 1 failed; 2 usage (hook mode: 2 on failure) | — |
-| `delete-file <path>` | change source | `--app`, `--app-dir`, `--env`, `--force` | shared | — |
-| `deploy [dir]` | change source (creates the app on first run) | `--name`, `--env`, `--force` | 0; 1 failed/unhealthy; 2 file failures, usage or sync conflict; 3 sync check could not run | — |
+| `push <files>` | change source; several files are checked first and none is sent when one is refused | `--app`, `--app-dir`, `--env`, `--force`, `--partial`, `--wait[=DURATION]`, `--message` | 0 written + reloaded; 1 failed; 2 usage (hook mode: 2 on failure) | `--json`: one object `{ok, files: [{path, ok, status, error, docs}], reload}`, also on failure; `status` is `sent`, `refused`, `not_sent` or `unconfirmed`, `reload` is `live`, `not_awaited`, `not_seen`, `deferred` or `not_loaded`. Without it, output that is not a terminal has the full answer for each file |
+| `delete-file <path>` | change source | `--app`, `--app-dir`, `--env`, `--force`, `--message` | shared | — |
+| `deploy [dir]` | change source (creates the app on first run); sends the files that differ | `--name`, `--env`, `--force`, `--partial`, `--wait[=DURATION]`, `--message` | 0; 1 failed/unhealthy; 2 file failures, usage or sync conflict; 3 sync check could not run | — |
 | `check --local [dir]` | offline source checks, defaults to current folder | — | 0 clean or warnings, 1 errors, 2 usage | `--json` |
 | `check <app>` | inspect deployed app | `--env` | 0 (warnings allowed); 1 errors; 2 usage | `--json` |
 | `verify [dir]` | inspect (dev only) | `--app`, `--quick`, `--release` | 0 pass; 1 fail; 2 usage | `--json` (report also in `.benmore/verify/<run>/report.json`) |
 | `status`/`diff <app>`, `doctor <app>` | inspect | — | shared (HTTP 400 → 2, 401/403 → 4, 404 → 5) | always JSON |
-| `promote <app>` | promote (dev → prod code) | `--dry-run`, `--force`, `--yes` | 0; 1 blocked or unhealthy; 2 usage | prints the server's JSON |
+| `promote <app>` | promote (all of dev's code → prod; takes no file names) | `--dry-run`, `--force`, `--yes`, `--message` | 0; 1 blocked or unhealthy; 2 usage | prints the server's JSON |
 | `ship [dir] --promote` | promote (interactive only) | — | 0; 1 verification failed; 2 usage or no terminal | — |
-| `env [<app>] list\|set\|unset` | change settings | `--env dev\|prod\|shared` | shared | — |
+| `env [<app>] list\|set\|unset` | change settings | `--env dev\|prod\|shared` | shared | `list --json` (values masked, except settings stored with `set --plain`) |
 | `sql <app> "SQL"` | inspect; `--write --confirm` changes data | `--env` | shared | — |
 | `mcp status\|enable\|disable <app>` | change settings | `--writes`, `--revoke`, `--env` | shared | — |
 

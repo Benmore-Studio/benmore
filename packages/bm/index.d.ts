@@ -33,6 +33,29 @@ export interface ListOpts {
   where?: Record<string, string | number | boolean>;
 }
 
+/** bm.table(name).all(opts): the filters of list(), without order or paging. */
+export interface AllOpts {
+  where?: Record<string, string | number | boolean>;
+  q?: string;
+  fields?: string | string[];
+  include?: string | string[];
+  /** Throws past this many rows (default 50,000). */
+  maxRows?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * What a failed bm call throws (bm.api, bm.table, bm.flows, bm.auth,
+ * bm.upload): message is the server's explanation, code its short error code.
+ */
+export interface BmApiError extends Error {
+  status: number;
+  code?: string;
+  body?: any;
+  /** Seconds to wait before the next try, from the Retry-After header. */
+  retryAfter?: number;
+}
+
 export interface ApiResult<T = unknown> {
   ok: boolean;
   status: number;
@@ -45,12 +68,15 @@ export interface ApiResult<T = unknown> {
    * empty body.
    */
   data: T | null;
+  /** Seconds to wait before trying again, when the answer gave a Retry-After (a 429). A thrown Error has the same `retryAfter`. */
+  retryAfter?: number;
 }
 
 export type ChangeEvent =
   | { action: "insert" | "update" | "delete"; table: string }
   | { action: "refresh"; table: "" };
 
+/** The convenience forms throw a BmApiError on a failed answer; raw never throws on one. */
 export interface ApiCalls {
   raw: {
     get<T = unknown>(path: string): Promise<ApiResult<T>>;
@@ -105,6 +131,7 @@ export interface PasskeyCalls {
 }
 
 export interface UsersCalls {
+  /** The accounts the caller may read: only their own, unless app.yaml declares access: _benmore_users: read: (a role, group, everyone) or the caller is an admin. */
   list(opts?: { limit?: number; offset?: number }): Promise<User[]>;
   get(id: number | string): Promise<User>;
 }
@@ -144,6 +171,10 @@ export interface RevertReceipt {
 export interface TableClient<Row = Record<string, unknown>> {
   readonly name: string;
   list(opts?: ListOpts): Promise<Row[]>;
+  /** Every row that matches, in id order, read page by page. More than
+   *  maxRows (default 50,000) throws an Error with code 'too_many_rows'
+   *  instead of returning a part. Takes no sort, order or paging option. */
+  all(opts?: AllOpts): Promise<Row[]>;
   get(id: number | string): Promise<Row>;
   create(body: Partial<Row>): Promise<Row>;
   update(id: number | string, body: Partial<Row>): Promise<UpdateReceipt>;
@@ -321,6 +352,8 @@ export interface QuerySpec {
   group_by?: string[];
   aggregates?: Array<{ fn: "count" | "sum" | "avg" | "min" | "max"; col?: string; as?: string }>;
   order_by?: Array<{ col: string; dir?: "asc" | "desc" }>;
+  /** Rows to skip; send 0 for the first page. */
+  offset?: number;
   limit?: number;
 }
 
@@ -374,6 +407,10 @@ export namespace live {
   function scoped(table: string, fetchAndRender: () => unknown | Promise<unknown>, opts?: { debounce?: number }): () => void;
 }
 
+/** Runs cb once for each new version of the app's scripts, for pages that stay
+ *  open: checked when the tab comes into view and at most every five minutes.
+ *  Offer a reload; do not reload by yourself. Returns an unsubscribe. */
+export function onNewVersion(cb: (version: string) => void): () => void;
 export function room(name: string): RoomClient;
 /**
  * Call a flow by name. params fill the route's :path segments; a GET or HEAD
@@ -476,6 +513,7 @@ declare const bm: {
   table: typeof table;
   live: typeof live;
   room: typeof room;
+  onNewVersion: typeof onNewVersion;
   flows: typeof flows;
   workflow: typeof workflow;
   aggregate: typeof aggregate;
@@ -502,3 +540,13 @@ declare const bm: {
 };
 
 export default bm;
+
+declare global {
+  /** Window events of the SDK: the session changed outside this page. Read bm.auth.me() again and render, or reload. */
+  interface WindowEventMap {
+    /** A write was refused because the session is in another tenant now (null: in none). */
+    'bm:tenant-changed': CustomEvent<{ group_id: string | null }>;
+    /** A role, a membership, the current tenant or the account's standing changed on the server. */
+    'bm:session-changed': CustomEvent<null>;
+  }
+}

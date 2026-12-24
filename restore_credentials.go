@@ -131,6 +131,7 @@ var restoreUserCredentialColumns = []string{
 	"deactivated_at",
 	"verified",
 	"email_grandfathered",
+	verifiedPhoneColumn,
 }
 
 // restoreEmailTrustColumns describe the email address itself and are reset

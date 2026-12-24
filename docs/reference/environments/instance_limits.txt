@@ -1,0 +1,14 @@
+Each hosted instance (dev and prod separately) has its own limits:
+
+| | Production | Development |
+| --- | --- | --- |
+| CPU | half of one core | half of one core |
+| Memory: slowed above | 512 MB | 384 MB |
+| Memory: stopped at | 768 MB | 512 MB |
+| Threads and processes | 256 | 256 |
+
+At the CPU limit the app runs slower and nothing is stopped, so a heavy query, compute step or PDF takes longer than on a laptop. Above the first memory mark the app is slowed while memory is reclaimed. At the second it is stopped and started again within seconds: requests and jobs in progress are lost, and the database keeps every committed write. An app that has to be started five times within five minutes stays stopped until you run `benmore restart <app>`.
+
+The platform can set other limits for one app. A signed-in admin reads the current ones at GET /health under `checks.memory`: `limit_bytes`, `used_percent` and `oom_kills`.
+
+To stay inside them: page through large tables instead of loading them whole, move long work to a `mode: async` flow (api(at:"async-flows")), and add indexes for the filters you use. Time limits of a request are in api(at:"flows.time_limits").

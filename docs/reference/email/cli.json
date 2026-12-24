@@ -1,6 +1,10 @@
 [
-  "benmore email <app> [--env dev|prod]         # status: default sender, quota, 7d stats, domains, pause state",
+  "benmore email <app> [--env dev|prod]         # status of one environment: sender, quota, 7d stats, domains, pause state, last 20 sends",
+  "benmore email <app> --to <address>           # only the sends to that address (exact match) in this environment",
+  "benmore email <app> --recipients             # full recipient addresses; without it `recent[].to` and addresses in subjects read a***@customer.com",
   "benmore email-domain <app> add <domain>      # register + get DKIM DNS records",
   "benmore email-domain <app> verify <domain>   # re-check now",
-  "benmore email-domain <app> remove <domain>"
+  "benmore email-domain <app> remove <domain>",
+  "Sender fields in the status: `configured_from` is EMAIL_FROM (else SMTP_FROM) of that environment, `sends_as` is the name and address a send without `from:` goes out with, and `from_problem` replaces `sends_as` when such a send would be refused, with the reason.",
+  "Each entry of `recent` has a `status`: `sent` (the mail service accepted it), `bounced` (`bounce` says `Permanent` or `Transient`) or `complained`. `suppressed: true` means a recipient is on the suppression list, so the next send to it is refused. `sent` does not prove delivery: deliveries are not recorded. A refused send is not listed; its reason is in the flow or hook error."
 ]

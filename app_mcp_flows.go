@@ -53,12 +53,19 @@ func appMCPReadFlowPolicy(flow *Flow) error {
 	if flow == nil || flow.Trigger.Type != "http" || flow.Async || flow.Verify != "" || flow.VerifyConfig != nil {
 		return fmt.Errorf("connector requires a synchronous native read flow")
 	}
+	if flow.asksStepUp() {
+		return errFlowStepUpUnattended
+	}
 	if err := flowValidateParallelTx(flow); err != nil {
 		return err
 	}
 	var check func([]FlowStep) error
 	check = func(steps []FlowStep) error {
 		for _, step := range steps {
+			// A read it steps over would be answered as a complete result.
+			if step.ContinueOnError {
+				return errors.New("connector read flow uses continue_on_error, which would hide a failed read")
+			}
 			switch step.Type {
 			case "sql":
 				if !isReadOnlyQuery(step.SQL) {

@@ -1,5 +1,5 @@
 [
-  "node_modules/",
+  "node_modules/ (exception: the image and font files an export keeps in a node_modules directory under static/ are accepted; scripts, stylesheets, data and pages there are refused, and `benmore deploy` says how many it left out)",
   "package.json",
   "package-lock.json",
   "yarn.lock",

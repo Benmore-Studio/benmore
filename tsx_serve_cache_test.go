@@ -282,3 +282,32 @@ func TestStaticTreeVersionMemo(t *testing.T) {
 		t.Fatal("hot reload did not drop the memoized tree version")
 	}
 }
+
+// The source map holds the app's original source: a visitor does not get it,
+// the cached build keeps it to decode error reports, and a dev instance
+// serves it. The code before it is the same byte for byte.
+func TestTSXServeKeepsTheSourceMapBack(t *testing.T) {
+	app := tsxServeApp(t, "MAP")
+	const marker = "sourceMappingURL"
+	served := serveTSX(t, app, "/static/app.js", nil).Body.Bytes()
+	if bytes.Contains(served, []byte(marker)) {
+		t.Fatal("the bundle a visitor gets carries its source map")
+	}
+	compiled, err := compileTSXOrTS(filepath.Join(app.Dir, "static", "app.tsx"), filepath.Join(app.Dir, "static"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(compiled, []byte(marker)) || !bytes.HasPrefix(compiled, served) {
+		t.Fatal("the cached build lost its map, or differs from what is served")
+	}
+	t.Setenv("BENMORE_APP_NAME", "orchard-dev")
+	if got := servedBundleBytes(compiled); !bytes.Equal(got, compiled) {
+		t.Fatal("a dev instance's bundle has no source map")
+	}
+	t.Setenv("BENMORE_APP_NAME", "orchard")
+	for _, body := range []string{"a()\n", "", "x(\"//# sourceMappingURL=data:application/json;base64,\")\nb()\n"} {
+		if got := servedBundleBytes([]byte(body)); string(got) != body {
+			t.Errorf("%q served as %q", body, got)
+		}
+	}
+}

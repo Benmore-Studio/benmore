@@ -1,1 +1,5 @@
 A page that declares `<meta name="bm-cookie-banner" content="off">` (static HTML, or the content of an SSR page) is served without the consent banner, for embeds shown inside another product (a player unfurled in Slack). Analytics stays on for the rest of the app and the beacon still counts the page's views; no visitor cookie is set there because no one can accept it.
+
+A page shown in a frame needs no tag: the banner is left out there by itself, and no visitor cookie is set unless the visitor has already accepted on this site.
+
+To use a banner of your own, put the tag on every page and store the answer in the same cookie, which is what the server reads: `document.cookie = 'bm_cookie_consent=accepted; Max-Age=31536000; Path=/; SameSite=Lax; Secure'` (or `declined`). Offer both answers with equal weight. window.bmCookieConsent, window.bmCookieSettings and the bm:cookie-consent event belong to the framework's banner and are absent on such a page.

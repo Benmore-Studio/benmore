@@ -176,7 +176,7 @@ func TestStepKeyWriteGateRefusesKeysTheRuntimeIgnores(t *testing.T) {
 		// `with:` keys no row of the table lists.
 		"api with.data": {
 			"      - run: api\n        with: { method: POST, url: \"https://example.com/x\", data: { a: 1 } }\n",
-			"`with.data` is not read on a `run: api` step, so it would be ignored. Under `with:` it reads: auth, body, form, handled_statuses, headers, json, method, paginate, query, sign, success_when, timeout, url.",
+			"`with.data` is not read on a `run: api` step, so it would be ignored. Under `with:` it reads: auth, body, body_upload, form, handled_statuses, headers, json, max_bytes, method, paginate, query, sign, success_when, timeout, url.",
 		},
 		"email with.unsupported_copy": {
 			"      - run: email\n        with: { to: a@example.com, unsupported_copy: b@example.com, subject: Hi, text: hello }\n",

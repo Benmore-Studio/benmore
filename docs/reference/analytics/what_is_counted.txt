@@ -1,0 +1,11 @@
+Analytics counts page views and nothing else. There are no custom events: to count an action in the app (a button pressed, an export made), write a row to a table of your own from the flow or hook that does it, and count the rows.
+
+A mobile shell that opens the live URL is counted like a browser. A native app can send each screen as a page view after its user has agreed to be counted:
+
+    POST /api/_analytics
+    Cookie: bm_cookie_consent=accepted
+    Content-Type: application/json
+
+    {"p": "/screens/home", "r": "", "sw": 390, "sh": 844}
+
+Keep the `_bm_vid` cookie the answer sets and send it with the next screens, otherwise each screen counts as a new visitor. Without the consent cookie the answer is still 204 and nothing is recorded.

@@ -267,7 +267,7 @@ for (const [name, html] of [['Badge', sdui.Badge(TAG)], ['Avatar', sdui.Avatar({
     const body = p === '/api/_auth/mfa/setup' ? { secret: 'MFASECRETVALUE', otpauth_uri: 'otpauth://totp/x?secret=MFASECRETVALUE' }
       : p === '/api/_auth/profile' ? { id: 2, email: 'a@b.test', mfa_enabled: false } : null;
     if (!body) return realFetch(u, init);
-    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(body) };
+    return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => JSON.stringify(body) };
   };
   try {
     await (await import(bmURL)).default.auth.refreshMe(); // drop the cached profile

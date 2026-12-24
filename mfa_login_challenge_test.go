@@ -375,7 +375,9 @@ func TestOTPChallengeCannotSkipNewlyActivatedMFA(t *testing.T) {
 func TestSignupOTPStillUsesEmailWithPhoneLogin(t *testing.T) {
 	app := signupLimitFixture(t, map[string]string{"otp": "true", "identifier": "phone"})
 	var w *httptest.ResponseRecorder
-	out := captureLog(t, func() { w = postSignup(app, "signup-otp@example.test", "198.51.100.92:4000") })
+	out := captureLog(t, func() {
+		w = postSignupForm(app, url.Values{"email": {"signup-otp@example.test"}, "phone": {"+14155550123"}}, "198.51.100.92:4000")
+	})
 	step := stepCookieValue(w, flowCookieName(flowCookieOTP, true))
 	if w.Code != http.StatusOK || step == "" || !strings.Contains(out, "signup OTP email failed") {
 		t.Fatalf("signup no longer attempts email delivery with phone login: status=%d step=%t email=%t", w.Code, step != "", strings.Contains(out, "signup OTP email failed"))

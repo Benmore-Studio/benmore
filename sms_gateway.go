@@ -33,6 +33,8 @@ type smsGatewayResp struct {
 	MessageID string `json:"message_id,omitempty"`
 	From      string `json:"from,omitempty"` // origination number used
 	Error     string `json:"error,omitempty"`
+	// Transient says that nothing was sent and a later try can succeed.
+	Transient bool `json:"transient,omitempty"`
 }
 
 func smsGatewayReachable() bool {
@@ -43,7 +45,7 @@ func smsGatewayReachable() bool {
 func requestGatewaySMSSend(req smsGatewayReq) (*smsGatewayResp, error) {
 	conn, err := net.DialTimeout("unix", smsGatewaySocketPath(), 3*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, messageCallError(err)
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(20 * time.Second))
@@ -59,7 +61,11 @@ func requestGatewaySMSSend(req smsGatewayReq) (*smsGatewayResp, error) {
 		return nil, err
 	}
 	if resp.Error != "" {
-		return nil, fmt.Errorf("platform sms: %s", resp.Error)
+		err := fmt.Errorf("platform sms: %s", resp.Error)
+		if resp.Transient {
+			return nil, flowTransientError{err}
+		}
+		return nil, err
 	}
 	return &resp, nil
 }

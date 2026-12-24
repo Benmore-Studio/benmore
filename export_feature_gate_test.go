@@ -15,7 +15,8 @@ func TestExportFeatureGateBeforeSessionOrRendering(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterPDFRoutes(mux, app)
 	RegisterDSARRoute(mux, app)
-	for _, path := range []string{"/pdf/refer", "/api/_my-data"} {
+	RegisterAdminExportRoute(mux, app)
+	for _, path := range []string{"/pdf/refer", "/api/_my-data", "/api/_admin/export"} {
 		t.Run(path, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, path, nil)
 			r.AddCookie(&http.Cookie{Name: "session", Value: "synthetic-session"})

@@ -355,7 +355,7 @@ func TestReviewedAppWithAStaleReviewServesTheDirectory(t *testing.T) {
 		"/static/styles.css?v=" + current:  staticImmutableCC,
 		"/static/styles.css?v=" + captured: "public, no-cache",
 		"/static/styles.css":               "public, no-cache",
-		"/styles.css":                      "",
+		"/styles.css":                      "public, no-cache",
 	} {
 		rec := staticGET(mux, target)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "edited-after-review") {
@@ -364,11 +364,16 @@ func TestReviewedAppWithAStaleReviewServesTheDirectory(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != wantCC {
 			t.Errorf("GET %s Cache-Control = %q, want %q", target, got, wantCC)
 		}
+		if got := rec.Header().Get("ETag"); got != `"`+current+`"` {
+			t.Errorf("GET %s ETag = %q, want the directory's version %q", target, got, current)
+		}
 	}
 }
 
-// Without mcp.yaml nothing changes: files come from the directory, the root
-// alias sends no cache headers, and only the page's own ?v= is immutable.
+// Without mcp.yaml files come from the directory. /<path> carries the headers
+// of /static/<path>, so a CDN revalidates a file served at the root instead of
+// keeping it for a lifetime of its own, and only the page's own ?v= is
+// immutable.
 func TestOrdinaryAppStaticServingIsUnchanged(t *testing.T) {
 	app, _ := auditApp(t)
 	for name, source := range staticPathsSources {
@@ -389,6 +394,19 @@ func TestOrdinaryAppStaticServingIsUnchanged(t *testing.T) {
 			t.Errorf("GET %s body %q, want it to contain %q", target, rec.Body.String(), body)
 		}
 	}
+	// A root file has the ETag of the same file under /static/, and answers
+	// 304 to it.
+	wantRoot := func(rel, body string) {
+		t.Helper()
+		want("/"+rel, "public, no-cache", "", body)
+		etag := staticGET(mux, "/"+rel).Header().Get("ETag")
+		if etag == "" || etag != staticGET(mux, "/static/"+rel).Header().Get("ETag") {
+			t.Errorf("GET /%s ETag %q is not the one of /static/%s", rel, etag, rel)
+		}
+		if rec := staticGET(mux, "/"+rel, "If-None-Match", etag); rec.Code != http.StatusNotModified {
+			t.Errorf("GET /%s with its ETag = %d, want 304", rel, rec.Code)
+		}
+	}
 	js, css := pageAssetVersion(t, page, "/static/app.js"), pageAssetVersion(t, page, "/static/styles.css")
 	want("/static/app.js?v="+js, staticImmutableCC, "", "reviewed-bundle")
 	want("/static/app.js", staticRevalidateCC, "no-store", "reviewed-bundle")
@@ -398,19 +416,26 @@ func TestOrdinaryAppStaticServingIsUnchanged(t *testing.T) {
 	want("/static/styles.css?v=000000000000", "public, no-cache", "", "reviewed-css")
 	want("/static/assets/x.js?v="+js, staticImmutableCC, "", "reviewed-asset-js")
 	want("/static/assets/x.js", "public, no-cache", "", "reviewed-asset-js")
-	want("/assets/x.js", "", "", "reviewed-asset-js")
-	want("/assets/x.css", "", "", "reviewed-asset-css")
-	want("/styles.css", "", "", "reviewed-css")
-	want("/hello.txt", "", "", "reviewed-text")
+	wantRoot("assets/x.js", "reviewed-asset-js")
+	wantRoot("assets/x.css", "reviewed-asset-css")
+	wantRoot("styles.css", "reviewed-css")
+	wantRoot("hello.txt", "reviewed-text")
 
 	// The directory is what is served: an edit shows on the next request and
 	// moves the page's version.
 	writeTestFile(t, app.Dir, "static/styles.css", "body { color: #222; } /* edited-on-disk */\n")
-	want("/styles.css", "", "", "edited-on-disk")
+	wantRoot("styles.css", "edited-on-disk")
 	want("/static/styles.css", "public, no-cache", "", "edited-on-disk")
 	want("/static/styles.css?v="+css, "public, no-cache", "", "edited-on-disk")
 	if next := pageAssetVersion(t, staticGET(mux, "/", "Accept", "text/html").Body.String(), "/static/styles.css"); next == css {
 		t.Errorf("stylesheet version did not follow the directory: %s", next)
+	}
+	// Development mode sends no caching headers at either address.
+	dev := buildAppMux(app, true, "https://fixture.example.com")
+	for _, target := range []string{"/styles.css", "/static/styles.css"} {
+		if h := staticGET(dev, target).Header(); h.Get("Cache-Control") != "" || h.Get("ETag") != "" {
+			t.Errorf("development GET %s sends Cache-Control %q ETag %q", target, h.Get("Cache-Control"), h.Get("ETag"))
+		}
 	}
 	if rec := staticGET(mux, "/assets/missing.js"); rec.Code != http.StatusNotFound {
 		t.Errorf("missing asset = %d, want 404", rec.Code)

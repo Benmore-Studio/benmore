@@ -46,6 +46,7 @@ type ErrorGroupResult struct {
 type errorReportingState struct {
 	Sentry          string           `json:"sentry"`
 	SlackConfigured bool             `json:"slack_configured"`
+	EmailConfigured bool             `json:"email_configured"`
 	Counters        map[string]int64 `json:"counters"`
 }
 
@@ -91,13 +92,9 @@ func listErrorGroups(ctx context.Context, app *App, p ErrorGroupParams) (*ErrorG
 		where = append(where, "resolved_at IS NULL")
 	}
 	if p.Since != "" {
-		stamp, err := time.Parse(time.RFC3339Nano, p.Since)
+		stamp, err := sinceTime(p.Since)
 		if err != nil {
-			d, parseErr := time.ParseDuration(p.Since)
-			if parseErr != nil || d <= 0 {
-				return nil, appDataFail("bad_request", "since must be an RFC3339 timestamp or positive duration such as 1h")
-			}
-			stamp = time.Now().Add(-d)
+			return nil, err
 		}
 		where = append(where, "last_seen>=?")
 		args = append(args, stamp.UTC().Format(errorTimeFormat))
@@ -141,7 +138,7 @@ func listErrorGroups(ctx context.Context, app *App, p ErrorGroupParams) (*ErrorG
 
 // Reading status must not start a worker or touch the network.
 func appErrorReportingState(app *App) errorReportingState {
-	state := errorReportingState{Sentry: "not_configured", SlackConfigured: GetEnv(app.Dir, "ERROR_SLACK_WEBHOOK") != "", Counters: (&errorCounters{}).snapshot()}
+	state := errorReportingState{Sentry: "not_configured", SlackConfigured: GetEnv(app.Dir, "ERROR_SLACK_WEBHOOK") != "", EmailConfigured: GetEnv(app.Dir, errorEmailEnv) != "", Counters: (&errorCounters{}).snapshot()}
 	dsn := GetEnv(app.Dir, "SENTRY_DSN")
 	if dsn != "" {
 		state.Sentry = "configured"
@@ -178,4 +175,17 @@ func errorHealthCounts(ctx context.Context, app *App) (map[string]int64, error) 
 	}
 	counts["last_24h"], counts["unresolved"] = recent, unresolved
 	return counts, nil
+}
+
+// sinceTime reads a `since` filter: an RFC3339 time, or a duration back from
+// now.
+func sinceTime(value string) (time.Time, error) {
+	if stamp, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return stamp, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return time.Time{}, appDataFail("bad_request", "since must be an RFC3339 timestamp or positive duration such as 1h")
+	}
+	return time.Now().Add(-d), nil
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,5 +45,36 @@ func TestRateLimitMiddleware_SkipsStatic(t *testing.T) {
 	}
 	if code := hit("/api/orders"); code != http.StatusTooManyRequests {
 		t.Fatalf("4th API request should be 429, got %d", code)
+	}
+}
+
+// Browser error reports never spend the visitor's request budget, and stay
+// bounded by the budget of their own route.
+func TestErrorReportsHaveTheirOwnBudget(t *testing.T) {
+	app := errorGroupsFixture(t)
+	t.Cleanup(func() { stopReportingTest(app) })
+	mux := http.NewServeMux()
+	RegisterErrorCaptureRoute(mux, app)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	h := appRateLimitMiddleware(app, NewRateLimiter(3, time.Minute), nil, mux)
+	hit := func(method, path string) int {
+		r := httptest.NewRequest(method, path, strings.NewReader(`{"message":"boom"}`))
+		r.RemoteAddr = "192.0.2.77:5555"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	refused := 0
+	for range 40 {
+		if hit("POST", "/api/_errors") == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if refused != 10 {
+		t.Errorf("%d of 40 reports were refused, want the route's own 30 a minute", refused)
+	}
+	codes := []int{hit("GET", "/api/orders"), hit("GET", "/api/_errors"), hit("POST", "/api/_errors/x"), hit("GET", "/api/orders")}
+	if codes[0] != 200 || codes[3] != http.StatusTooManyRequests {
+		t.Errorf("after the reports, three requests and a fourth answer %v", codes)
 	}
 }

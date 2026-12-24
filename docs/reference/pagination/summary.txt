@@ -1,1 +1,1 @@
-Two modes. Offset (page+per_page) is simple but unstable on append-heavy tables. Cursor (cursor+limit) is stable and recommended for feeds.
+Two modes. Offset (page+per_page) is simple but unstable on append-heavy tables. Cursor (cursor+limit) is stable and recommended for feeds. `POST /api/_query` takes `limit` and `offset` (api({at:"query"}) spec). To read every row in page code, use `bm.table(t).all()` (page_cap).

@@ -12,3 +12,6 @@ async function loadMore() {
   cursor = next_cursor;
   return data;
 }
+
+// Every matching row, in id order. Throws code 'too_many_rows' past maxRows.
+const trees = await bm.table('trees').all({ where: { orchard_id: 3 }, maxRows: 5000 });

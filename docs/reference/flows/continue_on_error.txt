@@ -1,0 +1,22 @@
+`continue_on_error: true`, a step-level key next to `run:`, lets the run go on when that step fails. It is for work that may fail for one item without spoiling the rest: an insert a UNIQUE rule may refuse, a mail to one of many addresses, an optional outside call. Left out, a failed step ends the flow.
+
+What happens: the step's `retry` attempts are used first. Then the failure is written to the app log (`FLOW STEP FAILED, CONTINUING [<flow>] step "<id>": ...`), its text is readable as `${{ steps.<id>.outputs.error }}`, the step's other outputs are absent, and the next step runs. Inside a `for_each` the same iteration goes on, and then the next element. Each iteration starts with the step's results cleared, so `outputs.error` is empty for an element that worked. The run counts as a success: an async or scheduled run is recorded as done and is not retried.
+
+      - for_each: ${{ params.addresses }}
+        as: address
+        steps:
+          - id: add
+            run: sql
+            continue_on_error: true        # an address that is already there
+            with:
+              query: "INSERT INTO invites (email, user_id) VALUES (:email, :user_id)"
+              params: { email: "${{ address }}" }
+          - if: ${{ steps.add.outputs.error }}
+            run: sql
+            with:
+              query: "INSERT INTO invite_problems (email, reason) VALUES (:email, :reason)"
+              params: { email: "${{ address }}", reason: "${{ steps.add.outputs.error }}" }
+
+The error text is the text `${{ error }}` has in an `on_error` handler: values from the app's env are replaced by [redacted], and text a failure quotes from the request stays request input (error_value). It can name tables and columns, so do not show it to visitors; test it with `if:` and answer in your own words.
+
+The value is `true` or `false` as written, not a template. Refused when the file is written: in a `transaction: true` flow (one failed statement undoes the whole transaction); next to `on_error:` on the same step; on respond, redirect, serve_file, proxy, parse, set, purge_current_user and revoke_user_sessions; on an `if:`, `for_each:` or `run: parallel` block and on a direct child of a parallel block (put it on the step inside); on the step a sign-in answer reads its session from; and in an approved connector command or a connector read flow. It does not carry a run past its time limit. For an expected 4xx of an outside service prefer `handled_statuses` on the api step: the answer is then readable like any other.

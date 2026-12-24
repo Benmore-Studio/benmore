@@ -29,7 +29,7 @@ func TestCheckWarnsAboutPublicDeleteUploadWithoutRecord(t *testing.T) {
 	for _, auth := range []string{"required", "none"} {
 		for _, path := range []string{"uploads/avatars/a.png", "/uploads/avatars/${{ steps.f.outputs.name }}", "/Uploads/logos/x.png"} {
 			w := ghaPublicDeleteRecordWarnings(erasureWarningFlow(auth, step(path, "")))
-			if len(w) != 1 || !strings.Contains(w[0], "names a public upload") || !strings.Contains(w[0], "refused when it runs") || !strings.Contains(w[0], `step "rm"`) {
+			if len(w) != 1 || !strings.Contains(w[0], "names a public upload") || !strings.Contains(w[0], "refused when it runs") || !strings.Contains(w[0], `step steps[0] ("rm")`) {
 				t.Errorf("auth %s, public path %q without record: warnings = %q", auth, path, w)
 			}
 			if w := ghaPublicDeleteRecordWarnings(erasureWarningFlow(auth, step(path, record))); len(w) != 0 {
@@ -44,7 +44,7 @@ func TestCheckWarnsAboutPublicDeleteUploadWithoutRecord(t *testing.T) {
 	}
 	// A template may resolve to either tier.
 	w := ghaPublicDeleteRecordWarnings(erasureWarningFlow("required", step(tmpl, "")))
-	if len(w) != 1 || !strings.Contains(w[0], "If the reference it resolves is a public upload") || !strings.Contains(w[0], "record:") {
+	if len(w) != 1 || !strings.Contains(w[0], "If that is a public upload") || !strings.Contains(w[0], "record:") || !strings.Contains(w[0], tmpl) || !strings.Contains(w[0], "start the path with the text `uploads/private/`") {
 		t.Errorf("template in a signed-in flow without record: warnings = %q", w)
 	}
 	if w := ghaPublicDeleteRecordWarnings(erasureWarningFlow("required", step(tmpl, record))); len(w) != 0 {
@@ -59,7 +59,7 @@ func TestCheckWarnsAboutPublicDeleteUploadWithoutRecord(t *testing.T) {
 	}
 	// Nested steps are read too.
 	nested := "      - if: ${{ params.a }} == 1\n        steps:\n          - run: delete_upload\n            with: { path: \"uploads/avatars/a.png\" }\n"
-	if w := ghaPublicDeleteRecordWarnings(erasureWarningFlow("required", nested)); len(w) != 1 {
+	if w := ghaPublicDeleteRecordWarnings(erasureWarningFlow("required", nested)); len(w) != 1 || !strings.Contains(w[0], "steps[0].steps[0]") {
 		t.Errorf("nested step: warnings = %q", w)
 	}
 }

@@ -86,16 +86,60 @@ type FlowFileGHA struct {
 //	  request: { method, path, ... }
 //	  schedule: { cron: "*/5 * * * *" }
 //	  event: { table: notes, op: insert }
+//	  queue: {}
 type FlowTriggerGHA struct {
 	Request  *FlowRequestTrigger  `yaml:"request"`
 	Schedule *FlowScheduleTrigger `yaml:"schedule"`
 	Event    *FlowEventTrigger    `yaml:"event"`
+	Queue    *FlowQueueTrigger    `yaml:"queue"`
+}
+
+// FlowQueueTrigger is a flow with no route: only a `run: enqueue` step or a
+// cron.yaml job naming it runs it. Transaction, MaxAttempts and Inputs read
+// as they do on on.request; the inputs are checked when the job starts.
+type FlowQueueTrigger struct {
+	Transaction bool                 `yaml:"transaction"`
+	MaxAttempts *int                 `yaml:"max_attempts"`
+	Inputs      map[string]FlowInput `yaml:"inputs"`
+}
+
+// declared reports whether `on:` names a trigger.
+func (on FlowTriggerGHA) declared() bool {
+	return on.Request != nil || on.Schedule != nil || on.Event != nil || on.Queue != nil
+}
+
+// transactional reports whether the trigger runs the flow in one transaction.
+func (on FlowTriggerGHA) transactional() bool {
+	return on.Request != nil && on.Request.Transaction || on.Schedule != nil && on.Schedule.Transaction || on.Queue != nil && on.Queue.Transaction
+}
+
+// inputs are the declared inputs of the trigger.
+func (on FlowTriggerGHA) inputs() map[string]FlowInput {
+	switch {
+	case on.Request != nil:
+		return on.Request.Inputs
+	case on.Queue != nil:
+		return on.Queue.Inputs
+	}
+	return nil
+}
+
+// maxAttempts is the trigger's `max_attempts:`, with the key it stands under.
+func (on FlowTriggerGHA) maxAttempts() (*int, string) {
+	switch {
+	case on.Request != nil:
+		return on.Request.MaxAttempts, "on.request.max_attempts"
+	case on.Queue != nil:
+		return on.Queue.MaxAttempts, "on.queue.max_attempts"
+	}
+	return nil, ""
 }
 
 // FlowScheduleTrigger fires on a cron schedule. Same parser the legacy
 // `trigger: cron <expr>` shape uses.
 type FlowScheduleTrigger struct {
 	Cron        string `yaml:"cron"`
+	Timezone    string `yaml:"timezone"` // IANA name; empty is the server's zone
 	Transaction bool   `yaml:"transaction"`
 }
 
@@ -120,6 +164,10 @@ type FlowRequestTrigger struct {
 	// StrictJSON makes this HTTP route accept only one bounded JSON object
 	// with unambiguous keys before any flow step runs.
 	StrictJSON yaml.Node `yaml:"strict_json"`
+	// RecentSignIn and ConfirmPassword ask the signed-in caller to prove again
+	// who they are before the flow runs (flows_step_up.go).
+	RecentSignIn    string    `yaml:"recent_sign_in"`
+	ConfirmPassword yaml.Node `yaml:"confirm_password"`
 	// Verify configures inbound webhook signature verification. The
 	// canonical shape is a YAML map declaring a recipe + its inputs:
 	//
@@ -227,6 +275,9 @@ type FlowStepGHA struct {
 	Retry      int            `yaml:"retry"`
 	RetryDelay string         `yaml:"retry_delay"`
 	Timeout    string         `yaml:"timeout"`
+	// ContinueOnError is a node so that anything but a written true or false
+	// can be refused (flowContinueOnErrorProblem).
+	ContinueOnError yaml.Node `yaml:"continue_on_error"`
 	// Only ordered recipe computation needs the source mapping order; With
 	// remains the compatibility map used by validators and other actions.
 	signComputeOrder []string
@@ -440,7 +491,7 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 	if err := decodeConfigYAML(data, &file); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if file.Jobs == nil || (file.On.Request == nil && file.On.Schedule == nil && file.On.Event == nil) {
+	if file.Jobs == nil || !file.On.declared() {
 		return nil, fmt.Errorf("%s: expected on and jobs with at least one trigger", path)
 	}
 	if msg := validateGHAFlowsContents(file); msg != "" {
@@ -471,10 +522,11 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 	}
 	// Step values that cannot be sent as written (a refused response
 	// header, two bodies): refused at write time, dropped here with a log.
-	// A send inside a `transaction: true` flow is logged the same way: it
-	// still runs, and is a warning at write time.
-	valueProblems, transactionalSends := flowStepValueFindings(file)
-	for _, problem := range append(valueProblems, transactionalSends...) {
+	// What is a warning at write time and still runs (a send inside a
+	// `transaction: true` flow, an email template name that holds a
+	// reference) is logged the same way.
+	valueProblems, valueWarnings := flowStepValueFindings(file, "")
+	for _, problem := range append(valueProblems, valueWarnings...) {
 		warn.printf("WARNING: %s: %s", path, problem)
 	}
 	// An email whose HTML body is only a value the caller sends is escaped
@@ -490,17 +542,18 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 	}
 	// Bounds declared on an input that is not a number are not checked: a
 	// warning at write time, and a log line here.
-	if file.On.Request != nil {
-		for _, problem := range flowInputBoundsProblems(file.On.Request.Inputs) {
-			warn.printf("WARNING: %s: %s", path, problem)
-		}
+	inputs := file.On.inputs()
+	for _, problem := range flowInputBoundsProblems(inputs) {
+		warn.printf("WARNING: %s: %s", path, problem)
 	}
 	// Build the FlowTrigger from whichever `on:` shape was set.
 	var trigger FlowTrigger
 	var verify, secret, auth, role string
 	var permissions []string
-	var transaction, async bool
-	maxAttempts := 1
+	var async, confirmPassword bool
+	var recentSignIn time.Duration
+	maxAttempts := flowLoadedMaxAttempts(file.On, path, warn)
+	transaction := file.On.transactional()
 	var rateLimit *FlowRateLimit
 	var timeout time.Duration
 	var verifyConfig *FlowVerify
@@ -510,7 +563,7 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			Type:   "http",
 			Method: strings.ToUpper(file.On.Request.Method),
 			Path:   file.On.Request.Path,
-			Inputs: file.On.Request.Inputs,
+			Inputs: inputs,
 		}
 		// A bad contract is refused at write time and logged above
 		// (flowTriggerProblems); at load it only drops the description,
@@ -523,6 +576,7 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		trigger.StrictJSON = strictJSON
+		trigger.CallerIP = strings.Contains(string(data), "request.ip")
 		if trigger.Method == "" {
 			trigger.Method = "POST"
 		}
@@ -540,13 +594,22 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			return nil, fmt.Errorf("%s: verify must be a string or map", path)
 		}
 		secret = file.On.Request.Secret
-		transaction = file.On.Request.Transaction
 		auth = normalizeFlowAuth(file.On.Request.Auth, path, warn)
+		// A step-up rule that cannot be read drops the file: the flow would
+		// run without the check its author wrote.
+		if recentSignIn, err = flowRecentSignIn(file.On.Request.RecentSignIn); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if confirmPassword, err = flowRequestSwitch("confirm_password", file.On.Request.ConfirmPassword); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if recentSignIn > 0 || confirmPassword {
+			auth = "required"
+		}
 		role = canonicalFlowRole(string(file.On.Request.Role))
 		permissions = file.On.Request.Permissions
 		async = strings.EqualFold(strings.TrimSpace(file.On.Request.Mode), "async")
 		rateLimit = parseRateLimit(file.On.Request.RateLimit)
-		maxAttempts = flowLoadedMaxAttempts(file.On.Request.MaxAttempts, path, warn)
 		// Refused at write time when unreadable or out of range; a deployed
 		// file keeps the default limit (or the maximum) and logs it.
 		if d, err := parseFlowRequestTimeout(file.On.Request.Timeout); err != nil {
@@ -563,7 +626,7 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			}
 		}
 	case file.On.Schedule != nil:
-		trigger = FlowTrigger{Type: "cron", Cron: file.On.Schedule.Cron}
+		trigger = FlowTrigger{Type: "cron", Cron: file.On.Schedule.Cron, Timezone: file.On.Schedule.Timezone}
 		transaction = file.On.Schedule.Transaction
 	case file.On.Event != nil:
 		op := strings.ToLower(file.On.Event.Op)
@@ -571,6 +634,8 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			op = "insert"
 		}
 		trigger = FlowTrigger{Type: "on_" + op, Table: file.On.Event.Table}
+	case file.On.Queue != nil:
+		trigger = FlowTrigger{Type: "queue", Inputs: inputs}
 	}
 
 	// When a file holds a single job (the common case for
@@ -600,12 +665,13 @@ func parseGHAFlowFileWarn(path string, data []byte, warn flowLoadWarn) ([]Flow, 
 			Auth:         auth,
 			Role:         role,
 			Permissions:  permissions,
-			Async:        async,
-			Idempotent:   file.Idempotent,
-			MaxAttempts:  maxAttempts,
-			RateLimit:    rateLimit,
-			Timeout:      timeout,
-			Steps:        convertGHASteps(job.Steps),
+			RecentSignIn: recentSignIn, ConfirmPassword: confirmPassword,
+			Async:       async,
+			Idempotent:  file.Idempotent,
+			MaxAttempts: maxAttempts,
+			RateLimit:   rateLimit,
+			Timeout:     timeout,
+			Steps:       convertGHASteps(job.Steps),
 		}
 		if flowRequestSignedIn(file.On.Request) {
 			dropSharedCacheControl(flow.Steps)
@@ -726,8 +792,11 @@ var flowRunTypes = map[string]bool{
 	"inspect_private_upload": true, "render_pdf_signatures": true, "extract_text": true,
 	"convert_to_pdf": true, "export_docx": true,
 	"revoke_user_sessions": true,
+	"end_sessions":         true,
+	"oauth_token":          true,
 	"broadcast":            true,
 	"notify":               true,
+	"log":                  true,
 	"proxy":                true,
 }
 
@@ -905,6 +974,7 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 				fs.Redirect = normalizeGHARefs(t)
 			}
 			fs.RedirectAllowHosts = flowRedirectAllowHosts(s.With["allow_hosts"])
+			fs.RedirectAllowSchemes, _ = flowRedirectAllowSchemes(s.With["allow_schemes"])
 		case "respond":
 			fs.Type = "respond"
 			fs.Respond = withToRespond(s.With)
@@ -1023,6 +1093,14 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 			if id, ok := s.With["user_id"].(string); ok {
 				fs.RevokeUserID = normalizeGHARefs(id)
 			}
+		case "end_sessions":
+			fs.Type = "end_sessions"
+			if id, ok := s.With["user_id"].(string); ok {
+				fs.EndSessionsUserID = normalizeGHARefs(id)
+			}
+		case "oauth_token":
+			fs.Type = "oauth_token"
+			fs.OAuthTokenProvider, _ = s.With["provider"].(string)
 		case "transcribe":
 			// `run: transcribe` - local audio→text via host ffmpeg +
 			// whisper-cli (transcribe.go). `file:` is app-relative
@@ -1059,17 +1137,21 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 				fs.Broadcast.Payload = normalizeRefsInTree(p)
 				fs.Broadcast.HasPayload = true
 			}
+		case "log":
+			fs.Type = "log"
+			fs.Log = withToLog(s.With)
 		case "notify":
 			// `run: notify` - an in-app notification for one user, stored
 			// and announced like a hooks.yaml `notify:` (execStepNotify,
 			// flows_notify.go). Validated by ghaNotifyViolation.
 			fs.Type = "notify"
 			fs.Notify = &FlowNotify{
-				UserID: ghaNotifyText(s.With["user_id"]),
-				Title:  ghaNotifyText(s.With["title"]),
-				Body:   ghaNotifyText(s.With["body"]),
-				Type:   ghaNotifyText(s.With["type"]),
-				Link:   ghaNotifyText(s.With["link"]),
+				UserID:   ghaNotifyText(s.With["user_id"]),
+				Title:    ghaNotifyText(s.With["title"]),
+				Body:     ghaNotifyText(s.With["body"]),
+				Type:     ghaNotifyText(s.With["type"]),
+				Link:     ghaNotifyText(s.With["link"]),
+				SenderID: ghaNotifyText(s.With["sender_id"]),
 			}
 		case "parse":
 			fs.Type = "parse"
@@ -1180,6 +1262,8 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 		if len(s.OnError) > 0 {
 			fs.OnError = convertGHASteps(s.OnError)
 		}
+		// A use the gate refuses reads as unset (and is logged at load).
+		fs.ContinueOnError = s.ContinueOnError.Value == "true" && flowStepKeyTable[fs.Type].readsRoot("continue_on_error") && flowContinueOnErrorProblem(s, false) == ""
 
 		// `if:` may also appear on non-conditional steps as a per-step
 		// gate. If we already classified the step as something other
@@ -1288,6 +1372,16 @@ func withToAPI(with map[string]any) *FlowAPICall {
 	if pagRaw, ok := with["paginate"].(map[string]any); ok {
 		api.Paginate = withToPaginate(pagRaw)
 	}
+	if m, ok := with["body_upload"].(map[string]any); ok {
+		path, _ := m["path"].(string)
+		api.BodyUpload = &FlowBodyUpload{Path: normalizeGHARefs(path)}
+		if record, ok := m["record"]; ok {
+			api.BodyUpload.Record = ghaUploadRecord(record)
+		}
+	}
+	if n, ok := with["max_bytes"].(int); ok && apiMaxBytesProblem(with) == "" {
+		api.MaxBytes = int64(n)
+	}
 	if v, ok := with["success_when"].(string); ok {
 		api.SuccessWhen = normalizeGHARefs(v)
 	}
@@ -1367,6 +1461,12 @@ func withToPaginate(raw map[string]any) *FlowAPIPaginate {
 	}
 	if v, ok := raw["page_start"].(int); ok && v >= 0 {
 		p.PageStart, p.PageStartSet = v, true
+	}
+	if v, ok := raw["offset_param"].(string); ok {
+		p.OffsetParam = v
+	}
+	if v, ok := raw["next_field"].(string); ok {
+		p.NextField = v
 	}
 	if v, ok := raw["items_field"].(string); ok {
 		p.ItemsField = v
@@ -1730,6 +1830,14 @@ func translateGHAExpr(expr string) string {
 	// interpolation can handle it uniformly. Done first so the rest
 	// of this translation operates on dotted-only expressions.
 	expr = bracketIndexRe.ReplaceAllString(expr, ".$1")
+	// `a || b` names a reference on each side; an expression with other
+	// operators is translated ref by ref when it is parsed.
+	if operands := splitOutsideQuotes(expr, "||"); len(operands) > 1 && !flowValueExprUsesOperators(expr) {
+		for i, operand := range operands {
+			operands[i] = translateGHAExpr(operand)
+		}
+		return strings.Join(operands, " || ")
+	}
 	switch {
 	case strings.HasPrefix(expr, "steps."):
 		// `outputs.rows` and `outputs.*` are both aliases for "the
@@ -1758,6 +1866,10 @@ func translateGHAExpr(expr string) string {
 		// Trailing .outputs with nothing after means "the result set."
 		rest = strings.TrimSuffix(rest, ".outputs")
 		return rest
+	case expr == "request.ip":
+		return flowRequestIPKey
+	case ghaRefBase(expr) == "request.ip":
+		return flowRequestIPKey + " " + expr[strings.Index(expr, "|"):]
 	case expr == "user.group_id" || expr == "user.org_id":
 		return "user_group_id"
 	case ghaRefBase(expr) == "user.group_id" || ghaRefBase(expr) == "user.org_id":

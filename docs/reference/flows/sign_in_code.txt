@@ -1,4 +1,4 @@
-A passwordless browser sign-in uses one route for both sending a code and verifying it. Declaring this route lets someone who controls the destination sign in without a password. Enable it only for apps that intend that policy. OAuth-only apps and apps that require a code in addition to a password (`auth.otp: true`) refuse this flow.
+A passwordless browser sign-in uses one route for both sending a code and verifying it. Declaring this route lets someone who controls the destination sign in without a password. Enable it only for apps that intend that policy. OAuth-only apps (`auth.oauth_only: true`) and apps that require a code in addition to a password (`auth.otp: true`) refuse this flow: every request to it answers 403, and `benmore check` warns. Remove that setting, or the flow. This is also the sign-in by texted code alone for `auth.identifier: phone`; auth.otp is the other thing, a password and then a code (api(at:"auth.otp")).
 
     on:
       request:
@@ -56,3 +56,5 @@ For signup, declare `sign_in_code: signup` at a separate path. Use the same requ
 A failed write or commit leaves no new account, consent or cookie. Only the successful commit consumes the proof. For reauthentication use `sign_in_code: reauth` and add `auth: required` under `on.request`. Send and verify in the same signed-in browser for its own identifier. Success rotates that session, preserves its expiry and counts as recent sign-in for passkey registration. See api(at:"auth.passkeys").
 
 Use one synchronous job per file. Leave out webhook verification, custom response fields, conditions, retry and error handlers. For native apps see api(at:"oauth.native_sign_in"). For a trusted service that already supplies a fresh session see api(at:"flows.session_from").
+
+`benmore test` cannot run this answer: its test server always gets 403. Check it on the deployed dev app with a browser journey (`benmore verify .`, api(at:"verification")).

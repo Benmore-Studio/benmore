@@ -14,7 +14,7 @@ import (
 func TestMarkdownRateLimitKeysOnResolvedClient(t *testing.T) {
 	t.Cleanup(resetMarkdownRateLimiters)
 	mux := http.NewServeMux()
-	registerMarkdownRoutes(mux)
+	registerMarkdownRoutes(mux, &App{})
 
 	// A Cloudflare edge address: clientIP believes CF-Connecting-IP from it.
 	const edge = "173.245.48.10:443"

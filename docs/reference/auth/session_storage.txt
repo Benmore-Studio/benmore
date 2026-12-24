@@ -3,3 +3,5 @@ The session cookie / Bearer session token is the credential; _benmore_sessions.i
 For email or SMS code sign-in, signup and passkey confirmation see api(at:"flows.sign_in_code"). Use the session interfaces to issue credentials. Direct inserts into `_benmore_sessions` have no compatibility guarantee. For native clients see api(at:"oauth.native_sign_in").
 
 For a custom sign-in that returns an existing session token on the server, see api(at:"flows.session_from").
+
+A production app on your own server needs HTTPS in front of it, and a proxy that ends HTTPS must send `X-Forwarded-Proto: https`. Over plain HTTP the browser drops the Secure session cookie. The symptom: the sign-in goes through, and the next request is anonymous.

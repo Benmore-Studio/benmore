@@ -101,10 +101,10 @@ func TestFlowPaginateValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
 		return ignoredValueFlow("      - id: c\n        run: api\n        with:\n          url: https://api.example.com/v1/contacts\n          paginate: " + paginate + "\n")
 	}
 	runIgnoredValueCases(t, []ignoredValueCase{
-		{name: "not a map", flow: step("true"), want: []string{"`with.paginate` must be a map", "the boolean `true`", "makes one request and does not paginate", "cursor_field, cursor_param, items_field, max_pages, page_param, page_start, strategy"}},
+		{name: "not a map", flow: step("true"), want: []string{"`with.paginate` must be a map", "the boolean `true`", "makes one request and does not paginate", "cursor_field, cursor_param, items_field, max_pages, next_field, offset_param, page_param, page_start, strategy"}},
 		{name: "a list", flow: step("[page]"), want: []string{"`with.paginate` must be a map", "not a list"}},
-		{name: "unknown keys", flow: step("{ strategy: page, limit: 100, next_field: $.next }"), want: []string{"`with.paginate.limit` is not read", "`with.paginate.next_field` is not read", "`paginate` reads: cursor_field"}},
-		{name: "unknown strategy", flow: step("{ strategy: offset, items_field: $.data }"), want: []string{"`with.paginate.strategy: offset` is not a strategy", "`cursor`", "`page`", "fails when it runs"}},
+		{name: "unknown keys", flow: step("{ strategy: page, limit: 100, total: $.count }"), want: []string{"`with.paginate.limit` is not read", "`with.paginate.total` is not read", "`paginate` reads: cursor_field"}},
+		{name: "unknown strategy", flow: step("{ strategy: scroll, items_field: $.data }"), want: []string{"`with.paginate.strategy: scroll` is not a strategy", "`cursor`", "`page`", "fails when it runs"}},
 		{name: "strategy not text", flow: step("{ strategy: 1 }"), want: []string{"`with.paginate.strategy: 1` is not a strategy"}},
 		{name: "max_pages quoted", flow: step("{ strategy: page, max_pages: \"2\" }"), want: []string{"`with.paginate.max_pages` must be a whole number written without quotes", `the text "2"`, "up to the default 50 pages"}},
 		{name: "page_start quoted", flow: step("{ strategy: page, page_start: \"0\" }"), want: []string{"`with.paginate.page_start` must be a whole number written without quotes", "starts at page 1"}},
@@ -122,6 +122,10 @@ func TestFlowPaginateValuesTheRuntimeCannotHonorAreRefused(t *testing.T) {
 		{name: "items_field indexed", flow: step("{ strategy: page, items_field: \"$.data[0].rows\" }"), want: []string{"`with.paginate.items_field` `$.data[0].rows` is a dotted path", "Indexing"}},
 		{name: "items_field templated", flow: step("{ strategy: page, items_field: \"${{ params.field }}\" }"), want: []string{"`with.paginate.items_field` is literal text"}},
 
+		{name: "next_url without next_field", flow: step("{ strategy: next_url }"), want: []string{"has no `next_field`", "fails when it runs"}},
+		{name: "offset key on the page strategy", flow: step("{ strategy: page, offset_param: skip }"), want: []string{"`with.paginate.offset_param` is read only with `strategy: offset`"}},
+		{name: "offset strategy", flow: step("{ strategy: offset, offset_param: skip, items_field: \"$.data\" }")},
+		{name: "next_url strategy", flow: step("{ strategy: next_url, next_field: \"$.links.next\", items_field: \"$.data\" }")},
 		{name: "page strategy", flow: step("{ strategy: page, page_param: \"page[number]\", page_start: 1, items_field: \"$.data\", max_pages: 50 }")},
 		{name: "page_start 0 for a zero-based upstream", flow: step("{ strategy: page, page_param: p, page_start: 0 }")},
 		{name: "cursor strategy", flow: step("{ strategy: cursor, cursor_field: \"$.next_cursor\", cursor_param: cursor, items_field: \"$.results\", max_pages: 25 }")},
@@ -140,6 +144,7 @@ func TestFlowPaginateKeysMatchLoader(t *testing.T) {
 	probes := map[string]any{
 		"strategy": "page", "items_field": "$.probe", "max_pages": 7,
 		"cursor_field": "$.next", "cursor_param": "after", "page_param": "p", "page_start": 3,
+		"offset_param": "skip", "next_field": "$.links.next",
 	}
 	empty := *withToPaginate(map[string]any{})
 	set := map[string]bool{}
@@ -175,7 +180,7 @@ func TestFlowPaginateKeysMatchLoader(t *testing.T) {
 			t.Errorf("FlowAPIPaginate.%s is set by no key of flowPaginateKeys: add the key withToPaginate reads it from", name)
 		}
 	}
-	if got := *withToPaginate(map[string]any{"limit": 5, "next_field": "$.next"}); !reflect.DeepEqual(got, empty) {
+	if got := *withToPaginate(map[string]any{"limit": 5, "total": "$.next"}); !reflect.DeepEqual(got, empty) {
 		t.Errorf("withToPaginate reads a key outside flowPaginateKeys: %+v", got)
 	}
 }

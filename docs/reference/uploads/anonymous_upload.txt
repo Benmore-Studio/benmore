@@ -1,0 +1,16 @@
+A visitor who is not signed in can send a file with a form in one request: a multipart create on a table with `write: anon`. POST /api/_upload and POST /api/_files answer such a visitor 401 in an app that uses auth.
+
+app.yaml: `access: { applications: { read: admin, write: anon, update: admin, delete: admin } }`. The file field is named after the column (`cv_url`):
+
+<form method="post" action="/api/applications" enctype="multipart/form-data">
+  <input name="full_name" required>
+  <input name="cv_url" type="file" required>
+</form>
+
+or from page code: `await fetch('/api/applications', { method: 'POST', body: new FormData(form) })`.
+
+- The file is PUBLIC: anyone who has its address can read it, and the address is in the row. `read: admin` hides the row, not the file. Only an app with `compliance: hipaa` stores it as a private file. Do not collect identity papers or health documents this way in another app.
+- There is no private upload for a visitor who is not signed in. When the file must be private, sign the visitor in first (an emailed code is enough) and use `kind=private`.
+- The type, size and media-allowance checks of every upload apply, and requests count against the anonymous rate limit of the client address.
+- The file has an uploader record with no user, so no row can vouch for it and `run: delete_upload` refuses it (public_deletion).
+- A create that is refused stores no file (refused_create_files).

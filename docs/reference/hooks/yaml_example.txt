@@ -20,3 +20,8 @@ before_insert:
   orders:
     - sql: "SELECT 'amount over limit' AS error"   # a row with a non-empty error column refuses the write (422)
       when: "amount > 10000"
+  bookings:
+    # Several rules in one entry: every WHEN branch and every statement is checked, in order.
+    # A {{column}} the write does not send and the table gives no value for refuses the write.
+    # RAISE(ABORT, ...) works in a before-hook in two shapes: refuse_a_write.
+    - sql: "SELECT CASE WHEN {{seats}} < 1 THEN RAISE(ABORT, 'book at least one seat') WHEN {{seats}} > 50 THEN RAISE(ABORT, 'at most 50 seats') END"

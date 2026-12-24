@@ -18,6 +18,7 @@ type errorSinkResult struct {
 type errorReportingTestResult struct {
 	Sentry   errorSinkResult  `json:"sentry"`
 	Slack    errorSinkResult  `json:"slack"`
+	Email    errorSinkResult  `json:"email"`
 	Counters map[string]int64 `json:"counters"`
 }
 
@@ -57,6 +58,7 @@ func (r *errorReporter) processTest(ctx context.Context, reply chan errorReporti
 	out := errorReportingTestResult{}
 	out.Sentry.Configured = GetEnv(r.app.Dir, "SENTRY_DSN") != ""
 	out.Slack.Configured = GetEnv(r.app.Dir, "ERROR_SLACK_WEBHOOK") != ""
+	out.Email.Configured = GetEnv(r.app.Dir, errorEmailEnv) != ""
 	if out.Sentry.Configured {
 		// Test sends spend their own budget, never the one real failures use.
 		result := r.sendEventBudget(ctx, ev, "test")
@@ -71,6 +73,15 @@ func (r *errorReporter) processTest(ctx context.Context, reply chan errorReporti
 		} else {
 			r.counters.throttled.Add(1)
 			out.Slack.Muted = true
+		}
+	}
+	if out.Email.Configured {
+		if r.mailLimiter.Allow("test:email") {
+			result := r.sendEmailDirect(ctx, ev)
+			out.Email.OK, out.Email.Rejected = result.OK, result.Rejected
+		} else {
+			r.counters.throttled.Add(1)
+			out.Email.Muted = true
 		}
 	}
 	out.Counters = r.counters.snapshot()

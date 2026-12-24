@@ -1,4 +1,5 @@
 [
   "benmore verify [dir] [--app NAME] [--quick|--release] [--json] [--reason \"why\"]   # --reason goes with every journey that signs in as a user; an app with compliance: hipaa requires it for such journeys (api(at:\"compliance.workforce_reads\"))",
-  "benmore ship [dir] --promote [--reason \"why\"]   # interactive terminal required; release verification (with the same --reason), then explicit production confirmation"
+  "benmore ship [dir] --promote [--reason \"why\"]   # interactive terminal required; release verification (with the same --reason), then explicit production confirmation",
+  "./scripts/house-rules.sh && benmore push <file> [<file>...]   # a rule of your own about the source (banned words, naming): keep it as a script that exits nonzero, and run it before the push; benmore check does not read it. A rule about what the app answers belongs in tests/*.yaml, which `benmore test` and `benmore verify` run"
 ]

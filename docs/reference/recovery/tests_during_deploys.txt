@@ -1,0 +1,7 @@
+Browser and API tests against a hosted instance that someone deploys to:
+
+- A source push reloads the app in place: requests that are running end normally, and new ones get the new version. `benmore env <app> set` restarts it: requests during the restart answer 503 with Retry-After. Set several values in one command, `benmore env <app> set A=1 B=2`, for one restart.
+- Retry a GET that answers 503 (after its Retry-After) or 521, 522 or 523. Do not retry a POST, PATCH or DELETE that way: it may have been done. Check the row, or send an Idempotency-Key (api({at:"idempotency"})).
+- Do not push to the instance during a run. Give the tests an instance of their own when others work on dev.
+- The automatic page reload after a push leaves automated browsers alone (`navigator.webdriver`), so a page under test keeps its state and its old scripts. Load the page again to test the new version.
+- To wait for a push, poll GET /health until `reload_generation` or `instance_id` changes.

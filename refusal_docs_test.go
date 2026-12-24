@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -307,6 +308,7 @@ var refusalCodeIdentifiers = map[string]string{
 	"sharingDisabledCode":           sharingDisabledCode,
 	"mediaAllowanceCode":            mediaAllowanceCode,
 	"emailVerificationRequiredCode": emailVerificationRequiredCode,
+	"accountExistsCode":             accountExistsCode,
 	"adminDemotionProtectedCode":    adminDemotionProtectedCode,
 	"scopedCredentialPageCode":      scopedCredentialPageCode,
 	"databaseBusyCode":              databaseBusyCode,
@@ -503,7 +505,7 @@ func TestWriteGateRefusalAddressesEachIssue(t *testing.T) {
 		t.Errorf("a flow file's refusal does not name the file:\n%s", verdict.Refusal)
 	}
 	// A file that passes answers nothing at all.
-	if verdict, _ = writeGateVerdict(dir, "schema.prisma", refusalTestSchema, true, false, nil); verdict != (gateVerdict{}) {
+	if verdict, _ = writeGateVerdict(dir, "schema.prisma", refusalTestSchema, true, false, nil); !reflect.DeepEqual(verdict, gateVerdict{}) {
 		t.Errorf("a clean file has a verdict: %+v", verdict)
 	}
 	// A YAML file no validator owns that does not parse names the key about
@@ -642,7 +644,7 @@ func TestRuntimeRefusalsCarryTheAddress(t *testing.T) {
 			map[string]any{"error": "record is locked by another user"}, "locks.conflict"},
 		{"app-wide rate limit", func(w http.ResponseWriter) {
 			refuseRateLimited(w, httptest.NewRequest("GET", "/api/notes", nil), 0)
-		}, 429, map[string]any{"error": rateLimitedMessage}, "errors.text_answers"},
+		}, 429, map[string]any{"error": rateLimitedMessage, "limit": "requests", "retry_after": float64(1), "message": "Too many requests. Try again in 1 second."}, "environments.request_budgets"},
 		{"email verification", func(w http.ResponseWriter) { httpJSON(w, http.StatusForbidden, unverifiedCredentialBody(app)) }, 403,
 			map[string]any{"error": "email_verification_required"}, "auth.account_state_signin"},
 	}

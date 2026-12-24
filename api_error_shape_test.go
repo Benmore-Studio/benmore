@@ -85,7 +85,7 @@ func TestCRUDDenialSaysWhatItIsWithoutAnExistenceOracle(t *testing.T) {
 	// A table the caller cannot read answers exactly what an unmatched /api
 	// path answers, for reads and writes alike.
 	unmatched := httptest.NewRecorder()
-	notFoundHandler(app)(unmatched, httptest.NewRequest("POST", "https://app.example.com/api/no_such_table", strings.NewReader("{}")))
+	notFoundHandler(app, app.DevMode)(unmatched, httptest.NewRequest("POST", "https://app.example.com/api/no_such_table", strings.NewReader("{}")))
 	if unmatched.Code != http.StatusNotFound || unmatched.Body.String() != unmatchedAPINotFoundBody {
 		t.Fatalf("unmatched path answer %d %q", unmatched.Code, unmatched.Body.String())
 	}

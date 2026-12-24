@@ -1,0 +1,39 @@
+A service that wants a signed JWT, such as a Google service account: build the claims in a compute step, sign them inside the `sign:` block, and exchange the result for a token there.
+
+The private key is an env value in PEM form (PKCS #8, PKCS #1 or SEC 1, without a passphrase). In one line, write `\n` where the line breaks are: the text the JSON file of a service account has. `rs256:` takes an RSA key and `es256:` a P-256 key. Both sign with SHA-256 and give raw bytes, so `| base64url` follows them.
+
+    # static/google.ts
+    export function claims(a: { email: string; scope: string }) {
+      const from = Math.floor(Date.now() / 1800000) * 1800;   // same text for half an hour, so the token is reused
+      return { text: JSON.stringify({ iss: a.email, scope: a.scope, aud: "https://oauth2.googleapis.com/token", iat: from, exp: from + 3600 }) };
+    }
+
+    # the two steps of the flow
+    - id: jwt
+      run: compute
+      with:
+        module: google
+        function: claims
+        args: { email: "${{ env.GOOGLE_CLIENT_EMAIL }}", scope: "https://www.googleapis.com/auth/calendar.readonly" }
+    - id: events
+      run: api
+      with:
+        url: https://www.googleapis.com/calendar/v3/calendars/${{ env.CALENDAR_ID }}/events
+        sign:
+          head: '{"alg":"RS256","typ":"JWT"}'
+          claims: "${{ steps.jwt.outputs.text }}"
+          before:
+            cache_key: google_calendar
+            request:
+              method: POST
+              url: https://oauth2.googleapis.com/token
+              form:
+                grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+                assertion: "{{ params.head | base64url }}.{{ params.claims | base64url }}.{{ '{{ params.head | base64url }}.{{ params.claims | base64url }}' | rs256:env.GOOGLE_PRIVATE_KEY | base64url }}"
+            extract:
+              access_token: $.access_token
+              ttl: $.expires_in
+          headers:
+            Authorization: "Bearer {{access_token}}"
+
+The token is cached under `cache_key` and the text of the request, so claims that change on every run ask for a new token every time. A service that takes the JWT itself needs no `before:`: put the same expression in `headers: { Authorization: "Bearer ..." }`.

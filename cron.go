@@ -56,6 +56,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -83,6 +84,9 @@ type CronJob struct {
 	// work request retries.
 	MaxAttempts int
 	Monitor     *CronMonitor
+	// Zone is the zone the schedule's clock fields are read in (timezone:);
+	// nil is the server process's own zone.
+	Zone *time.Location
 }
 
 // CronConfig holds an app's parsed cron.yaml. Stored on App so the
@@ -107,6 +111,7 @@ type cronJobYAML struct {
 	SQL         string         `yaml:"sql"`          // one-liner shortcut, as in the map shape
 	MaxAttempts int            `yaml:"max_attempts"` // optional: opt into at-least-once retries (>1); default 1 = at-most-once
 	Monitor     *CronMonitor   `yaml:"monitor"`
+	Timezone    string         `yaml:"timezone"`
 }
 
 type cronConfigYAML struct {
@@ -128,6 +133,7 @@ type cronMapEntry struct {
 	SQL         string         `yaml:"sql"`          // one-liner shortcut
 	MaxAttempts int            `yaml:"max_attempts"` // optional: opt into at-least-once retries (>1); default 1 = at-most-once
 	Monitor     *CronMonitor   `yaml:"monitor"`
+	Timezone    string         `yaml:"timezone"`
 }
 
 func parseCronYAML(data []byte) (*CronConfig, error) {
@@ -166,7 +172,7 @@ func parseCronYAML(data []byte) (*CronConfig, error) {
 		sort.Strings(names)
 		for _, name := range names {
 			entry := config[name]
-			jobs = append(jobs, cronJobYAML{ID: name, Schedule: entry.Schedule, Run: entry.Run, Steps: entry.Steps, Flow: entry.Flow, SQL: entry.SQL, MaxAttempts: entry.MaxAttempts, Monitor: entry.Monitor})
+			jobs = append(jobs, cronJobYAML{ID: name, Schedule: entry.Schedule, Run: entry.Run, Steps: entry.Steps, Flow: entry.Flow, SQL: entry.SQL, MaxAttempts: entry.MaxAttempts, Monitor: entry.Monitor, Timezone: entry.Timezone})
 		}
 	}
 	if len(jobs) == 0 {
@@ -211,12 +217,12 @@ func parseCronYAML(data []byte) (*CronConfig, error) {
 		if err := checkConvertedSteps(converted); err != nil {
 			return nil, fmt.Errorf("cron.yaml: %s: %w", j.ID, err)
 		}
-		out.Jobs = append(out.Jobs, CronJob{ID: j.ID, Schedule: j.Schedule, Steps: converted, Flow: j.Flow, MaxAttempts: j.MaxAttempts, Monitor: j.Monitor.enabled()})
+		out.Jobs = append(out.Jobs, CronJob{ID: j.ID, Schedule: j.Schedule, Steps: converted, Flow: j.Flow, MaxAttempts: j.MaxAttempts, Monitor: j.Monitor.enabled(), Zone: cronZone(j.Timezone)})
 	}
 	return out, nil
 }
 
-// Validate exactly the vocabulary cronShouldFire/cronMatch can execute.
+// Validate exactly the vocabulary cronDue/cronMatch can execute.
 func validateCronSchedule(expr string) error {
 	expr = strings.TrimSpace(expr)
 	switch expr {
@@ -273,7 +279,8 @@ func validateCronSchedule(expr string) error {
 // hot reload (server.go reloadAppConfig). On reload, it closes the
 // previous instance's CronStop channel before spawning a fresh
 // goroutine, so a retired goroutine cannot keep ticking with its own
-// stale lastFire snapshot and each job has exactly one ticker.
+// stale lastFire snapshot and each job has exactly one ticker. The new
+// scheduler takes over what the old one still owed (cronState.settled).
 func StartCronScheduler(app *App) {
 	// Cancel any prior scheduler goroutine BEFORE checking the new
 	// config - even if the new cron.yaml is empty (the agent removed
@@ -289,6 +296,12 @@ func StartCronScheduler(app *App) {
 		app.CronStop = nil
 	}
 	if app == nil {
+		return
+	}
+	previous := app.cronSchedule
+	app.cronSchedule = nil
+	if app.CronOff {
+		log.Print("  cron: off for this process (--no-cron)")
 		return
 	}
 	// Merge flow-level `trigger.cron` declarations into app.Cron.Jobs
@@ -313,6 +326,8 @@ func StartCronScheduler(app *App) {
 	if state.hydrateErr != nil {
 		log.Print("cron: incomplete checkpoint cache; each due job will check its durable state")
 	}
+	state.inherit(previous)
+	app.cronSchedule = state
 	cronStop := make(chan struct{})
 	app.CronStop = cronStop
 	appStop := app.workerStopGeneration()
@@ -322,13 +337,14 @@ func StartCronScheduler(app *App) {
 		// First tick: run any job that was scheduled in the last minute
 		// so a deploy doesn't miss a job that should have just fired.
 		// Persisted last-fire prevents this from re-firing jobs that
-		// already ran in their current schedule window - covered by
-		// cronShouldFire's lastFire arg below.
-		state.tick(app, time.Now())
+		// already ran in their current schedule window.
+		state.tick(app, time.Now)
 		for {
 			select {
-			case now := <-t.C:
-				state.tick(app, now)
+			case <-t.C:
+				// The tick's own time is not used: it can be minutes old
+				// when the previous pass waited for the database.
+				state.tick(app, time.Now)
 			case <-cronStop:
 				// Hot reload retired this scheduler instance - a fresh
 				// one is already running with the latest cron.yaml.
@@ -346,45 +362,96 @@ func StartCronScheduler(app *App) {
 // have minute resolution; a variable for tests.
 var cronTickInterval = newTunableDuration(60 * time.Second)
 
+// cronLateLimit is how late a missed occurrence may still run.
+const cronLateLimit = 10 * time.Minute
+
+// cronState is one scheduler's view of its jobs. Each occurrence (a job and
+// a minute its schedule names) is in one state:
+//
+//	settled  at or before settled[job] or lastFire[job]: queued, not due,
+//	         passed over for a later one, or given up. Terminal.
+//	owed     due after that point and not queued yet, because the database
+//	         refused or delayed the write.
+//	future   later than now.
+//
+//	future -> owed     its minute begins
+//	owed   -> settled  queueDueCron commits it (or a later occurrence of the
+//	                   same job: several missed ones run once), a sibling
+//	                   scheduler queued it, the app is paused, or
+//	                   cronLateLimit passes (logged)
+//
+// Never twice: queueDueCron chooses the occurrence and moves the durable
+// last_fire past it in one transaction, with a clock read after that
+// transaction holds the writer, so neither a buffered tick nor a sibling can
+// choose it again. Never lost silently: a failed write leaves settled where
+// it was, so the next tick finds the occurrence again until cronLateLimit.
+// Nothing extra after a start or a long stop: a job's first tick settles
+// every minute before the current one, and the window never reaches further
+// back than cronLateLimit. An `every` job is level-triggered on last_fire and
+// owes at most one run.
 type cronState struct {
 	mu         sync.Mutex
 	lastFire   map[string]time.Time
+	settled    map[string]time.Time
 	jobs       []CronJob
 	hydrateErr error // non-nil if last_fire could not be read at startup
 }
 
-func newCronState(app *App) *cronState {
-	s := &cronState{
-		lastFire: map[string]time.Time{},
-		jobs:     app.Cron.Jobs,
+// inherit keeps what the scheduler this one replaces (hot reload) still owed,
+// for each job whose schedule did not change.
+func (s *cronState) inherit(previous *cronState) {
+	if previous == nil {
+		return
 	}
+	previous.mu.Lock()
+	defer previous.mu.Unlock()
+	for _, j := range s.jobs {
+		for _, old := range previous.jobs {
+			at, ticked := previous.settled[j.ID]
+			if ticked && old.ID == j.ID && old.Schedule == j.Schedule && cronZoneName(old.Zone) == cronZoneName(j.Zone) {
+				s.settled[j.ID] = at
+			}
+		}
+	}
+}
+
+func newCronState(app *App) *cronState {
+	s := &cronState{settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
 	// Hydrate from persisted table on startup so restart-loops can't
 	// re-fire `every 15m` jobs every 5 seconds. A hydration failure is
 	// recorded (not swallowed) so the caller can warn - an empty map
 	// would otherwise silently weaken the same-minute dedup guard.
-	rows, err := app.DB.Query(`SELECT job_id, last_fire FROM _benmore_cron_state`)
+	s.lastFire, s.hydrateErr = readCronLastFires(app.DB)
+	return s
+}
+
+// readCronLastFires reads when each job last fired. With an error the map
+// holds the rows that could be read.
+func readCronLastFires(db *sql.DB) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	rows, err := db.Query(`SELECT job_id, last_fire FROM _benmore_cron_state`)
 	if err != nil {
-		s.hydrateErr = err
-		return s
+		return out, err
 	}
 	defer rows.Close()
+	var bad error
 	for rows.Next() {
 		var id, ts string
 		if err := rows.Scan(&id, &ts); err != nil {
-			s.hydrateErr = err
+			bad = err
 			continue
 		}
 		t, err := time.Parse(time.RFC3339, ts)
 		if err != nil {
-			s.hydrateErr = fmt.Errorf("invalid last_fire for job %q", id)
+			bad = fmt.Errorf("invalid last_fire for job %q", id)
 			continue
 		}
-		s.lastFire[id] = t
+		out[id] = t
 	}
 	if err := rows.Err(); err != nil {
-		s.hydrateErr = err
+		bad = err
 	}
-	return s
+	return out, bad
 }
 
 // mergeFlowCronsIntoConfig promotes flows declared with
@@ -392,7 +459,7 @@ func newCronState(app *App) *cronState {
 // scheduler in StartCronScheduler picks them up alongside cron.yaml
 // jobs. The synthesized job's ID is the flow name; its Schedule is
 // the trigger.cron expression; its Flow field points back at the
-// flow so runCronJob resolves steps at fire time (same path
+// flow so runCron resolves steps at fire time (same path
 // cron.yaml entries with `flow:` use). Idempotent - if a CronJob
 // with the same ID already exists (the agent put the cron in BOTH
 // flows.yaml AND cron.yaml, or this is the second call from a hot
@@ -428,6 +495,7 @@ func mergeFlowCronsIntoConfig(app *App) {
 			ID:       f.Name,
 			Schedule: strings.TrimSpace(f.Trigger.Cron),
 			Flow:     f.Name,
+			Zone:     cronZone(f.Trigger.Timezone),
 		})
 	}
 }
@@ -462,69 +530,79 @@ func persistCronFire(db jobEnqueueExecer, jobID string, t time.Time) (bool, erro
 	return n == 1, err
 }
 
-// App databases use BEGIN IMMEDIATE. Recheck after acquiring the writer:
-// another process can have fired a different minute of this interval
-// since our last tick. A failed write must leave neither a job with no
-// checkpoint nor a checkpoint with no job.
-func queueDueCron(db *sql.DB, j CronJob, now time.Time) (time.Time, error) {
+// queueDueCron queues j's latest occurrence after `after` that has not run,
+// and records it as the job's last fire, in one transaction: a failed write
+// leaves neither a job with no checkpoint nor a checkpoint with no job. It
+// returns the job's recorded last fire.
+//
+// The write waits for the database's writer, for minutes under load. The
+// clock and the checkpoint are therefore both read after the writer is held:
+// the occurrence is chosen as of that moment, and one that another scheduler
+// fired meanwhile is not chosen again.
+func queueDueCron(db *sql.DB, j CronJob, after time.Time, clock func() time.Time) (time.Time, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer tx.Rollback()
-	// Reserve the writer before the read even on a deferred SQLite
-	// connection. Upgrading a read snapshot can otherwise lose a due
-	// minute to a concurrent write (including the error reporter).
-	stamp := now.Truncate(time.Minute)
-	res, err := tx.Exec("INSERT INTO _benmore_cron_state(job_id,last_fire) VALUES(?,?) ON CONFLICT(job_id) DO NOTHING", j.ID, stamp.UTC().Format(time.RFC3339))
-	if err != nil {
+	// App databases use BEGIN IMMEDIATE. This takes the writer on a deferred
+	// connection too; upgrading a read snapshot could fail the write.
+	if _, err := tx.Exec("UPDATE _benmore_cron_state SET updated_at=updated_at WHERE job_id=?", j.ID); err != nil {
 		return time.Time{}, err
 	}
-	inserted, err := res.RowsAffected()
-	if err != nil {
+	var last time.Time
+	var raw string
+	switch err := tx.QueryRow("SELECT last_fire FROM _benmore_cron_state WHERE job_id=?", j.ID).Scan(&raw); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return time.Time{}, err
-	}
-	if inserted == 0 {
-		var raw string
-		if err := tx.QueryRow("SELECT last_fire FROM _benmore_cron_state WHERE job_id=?", j.ID).Scan(&raw); err != nil {
-			return time.Time{}, err
-		}
-		last, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
+	default:
+		if last, err = time.Parse(time.RFC3339, raw); err != nil {
 			return time.Time{}, fmt.Errorf("invalid cron checkpoint")
 		}
-		if !cronShouldFire(j.Schedule, now, last) {
-			return last, nil
-		}
-		saved, err := persistCronFire(tx, j.ID, stamp)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if !saved {
-			return time.Time{}, fmt.Errorf("cron checkpoint was not saved")
-		}
 	}
-	if _, _, err := EnqueueCronJob(tx, j.ID, cronUniqueKey(j.ID, stamp), cronPayload(j, stamp), &stamp, cronMaxAttempts(j)); err != nil {
+	at, due := cronDue(j, last, after, clock())
+	if !due {
+		return last, nil
+	}
+	saved, err := persistCronFire(tx, j.ID, at)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !saved {
+		return time.Time{}, fmt.Errorf("cron checkpoint was not saved")
+	}
+	if _, _, err := EnqueueCronJob(tx, j.ID, cronUniqueKey(j.ID, at), cronPayload(j, at), &at, cronMaxAttempts(j)); err != nil {
 		return time.Time{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return time.Time{}, err
 	}
-	return stamp, nil
+	return at, nil
 }
 
-func (s *cronState) tick(app *App, now time.Time) {
-	// A paused app fires nothing (app_pause.go). No fire is recorded,
-	// so after resume an `every` job whose interval has passed fires once on
-	// the next tick, and a five-field or @named schedule waits for its next
-	// matching minute; a schedule missed while paused is not made up.
-	if backgroundWorkPaused(app) {
-		return
-	}
+func (s *cronState) tick(app *App, clock func() time.Time) {
+	// A paused app fires nothing (app_pause.go) and owes nothing for the
+	// pause: every minute up to now is settled. No fire is recorded, so after
+	// resume an `every` job whose interval has passed fires once on the next
+	// tick, and a five-field or @named schedule waits for its next matching
+	// minute.
+	paused := backgroundWorkPaused(app)
+	now := clock()
 	s.mu.Lock()
 	jobs := s.jobs
+	for _, j := range jobs {
+		if _, ticked := s.settled[j.ID]; paused {
+			s.settled[j.ID] = now.Truncate(time.Minute)
+		} else if !ticked {
+			s.settled[j.ID] = now.Truncate(time.Minute).Add(-time.Minute)
+		}
+	}
 	retryInit := s.hydrateErr != nil
 	s.mu.Unlock()
+	if paused {
+		return
+	}
 	if retryInit {
 		if err := ensureCronStateTable(app); err != nil {
 			log.Print("cron: checkpoint table unavailable; scheduling held until the next tick")
@@ -535,24 +613,37 @@ func (s *cronState) tick(app *App, now time.Time) {
 		s.mu.Unlock()
 	}
 	for _, j := range jobs {
+		now := clock()
 		s.mu.Lock()
-		last := s.lastFire[j.ID]
+		last, after := s.lastFire[j.ID], s.settled[j.ID]
 		s.mu.Unlock()
-		if !cronShouldFire(j.Schedule, now, last) {
-			continue
+		if limit := now.Add(-cronLateLimit); after.Before(limit) {
+			if at, missed := cronOccurrence(j, laterTime(after, last), limit); missed {
+				log.Printf("CRON [%s] missed its %s run: it could not be queued within %s", j.ID, at.UTC().Format(time.RFC3339), cronLateLimit)
+			}
+			after = limit
 		}
-		recorded, err := queueDueCron(app.DB, j, now)
-		if err != nil {
-			log.Printf("cron: could not queue %s and record its checkpoint: %s", j.ID, jobErrorText(app, err.Error()))
-			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_enqueue", Message: jobErrorText(app, err.Error()), Handled: true, Tags: map[string]string{"cron": j.ID}})
-			continue
+		recorded := last
+		if _, due := cronDue(j, last, after, now); due {
+			var err error
+			if recorded, err = queueDueCron(app.DB, j, after, clock); err != nil {
+				log.Printf("cron: could not queue %s and record its checkpoint: %s", j.ID, jobErrorText(app, err.Error()))
+				reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_enqueue", Message: jobErrorText(app, err.Error()), Handled: true, Tags: map[string]string{"cron": j.ID}})
+				continue
+			}
 		}
 		s.mu.Lock()
-		if recorded.After(s.lastFire[j.ID]) {
-			s.lastFire[j.ID] = recorded
-		}
+		s.lastFire[j.ID] = laterTime(recorded, s.lastFire[j.ID])
+		s.settled[j.ID] = now.Truncate(time.Minute)
 		s.mu.Unlock()
 	}
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // cronMaxAttempts resolves a cron job's retry budget. Default is 1 -
@@ -584,14 +675,16 @@ func cronPayload(j CronJob, firedAt time.Time) map[string]any {
 		"job_id":   j.ID,
 		"fired_at": firedAt.UTC().Format(time.RFC3339),
 		// schedule is informational only:
-		// executeCronJob/runCronJob always re-resolve steps from the live
+		// runQueuedCron/runCron always re-resolve steps from the live
 		// definition (so an edited schedule or flow takes effect), never
 		// from this payload field.
 		"schedule": j.Schedule,
 	}
 }
 
-func executeCronJob(app *App, cronID string, data map[string]any) error {
+// runQueuedCron runs a claimed cron job and returns how many rows its SQL
+// wrote (flowWriteLog.rowsWritten).
+func runQueuedCron(app *App, cronID string, data map[string]any) (int64, error) {
 	j, ok := findCronJob(app, cronID)
 	if !ok {
 		// The cron definition was removed/renamed (config edit or hot
@@ -601,9 +694,9 @@ func executeCronJob(app *App, cronID string, data map[string]any) error {
 		// for work that simply no longer exists.
 		log.Printf("CRON [%s] definition not found (removed/renamed) - completing as no-op", cronID)
 		reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "warning", Type: "cron_missing", Message: "cron definition not found", Handled: true, Tags: map[string]string{"cron": cronID}})
-		return nil
+		return 0, nil
 	}
-	return runCronJob(app, j, data)
+	return runCron(app, j, data)
 }
 
 // findCronJob snapshots the cron definition under app.mu so a concurrent
@@ -627,7 +720,17 @@ func findCronJob(app *App, cronID string) (CronJob, bool) {
 	return CronJob{}, false
 }
 
-func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
+// culprit names a failed run for its error group: the flow the job runs, or
+// the job itself for inline steps.
+func (j CronJob) culprit(step string) string {
+	if j.Flow != "" {
+		return flowCulprit(j.Flow, step)
+	}
+	return "cron " + j.ID + " / step " + step
+}
+
+func runCron(app *App, j CronJob, data map[string]any) (rows int64, err error) {
+	started := time.Now()
 	finishMonitor := beginCronMonitor(app, j)
 	defer func() { finishMonitor(err) }()
 	defer func() {
@@ -648,8 +751,9 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 	// The HTTP and async paths run such a flow atomically; in autocommit, a
 	// cron whose transactional flow failed mid-run would keep its earlier
 	// statements committed, and the next tick would repeat their writes.
-	// Honor the flag here, mirroring executeFlowJob (jobs.go).
+	// Honor the flag here, mirroring runFlowJob (jobs.go).
 	wantTx := false
+	var target *Flow
 	if j.Flow != "" {
 		// Snapshot app.Flows under app.mu so a concurrent hot reload
 		// reassigning the slice (server.go reloadAppConfig) doesn't race
@@ -667,18 +771,22 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 		if found == nil {
 			log.Printf("CRON [%s] flow %q not found in flows.yaml - skipping fire", j.ID, j.Flow)
 			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_flow_missing", Message: "cron flow not found", Handled: true, Tags: map[string]string{"cron": j.ID, "flow": j.Flow}})
-			return fmt.Errorf("flow not found: %s", j.Flow)
+			return 0, fmt.Errorf("flow not found: %s", j.Flow)
 		}
 		if len(found.Steps) == 0 {
 			log.Printf("CRON [%s] flow %q has zero steps - skipping fire", j.ID, j.Flow)
 			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_flow_empty", Message: "cron flow has zero steps", Handled: true, Tags: map[string]string{"cron": j.ID, "flow": j.Flow}})
-			return fmt.Errorf("flow %s has zero steps", j.Flow)
+			return 0, fmt.Errorf("flow %s has zero steps", j.Flow)
+		}
+		if found.asksStepUp() {
+			log.Printf("CRON [%s] flow %q: %s - skipping fire", j.ID, j.Flow, errFlowStepUpUnattended)
+			return 0, errFlowStepUpUnattended
 		}
 		steps = found.Steps
 		wantTx = found.Transaction
+		target = found
 	}
 
-	log.Printf("CRON [%s] firing (steps=%d, flow=%q, tx=%v)", j.ID, len(steps), j.Flow, wantTx)
 	// Initialize both maps - flow steps freely assign to ctx.Params (path
 	// param binding) AND ctx.Data (step outputs), and a nil Params from
 	// an HTTP-less cron path panics on first assignment.
@@ -692,11 +800,19 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 		Params:        map[string]string{},
 		Writes:        newFlowWriteLog(),
 		backgroundRun: true,
+		runLog:        &flowRunLog{flow: j.ID},
+	}
+	if target != nil {
+		if err := bindQueueFlowInputs(ctx, target, data); err != nil {
+			log.Printf("CRON [%s] flow %q: %s", j.ID, j.Flow, err)
+			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_flow_inputs", Message: err.Error(), Handled: true, Tags: map[string]string{"cron": j.ID, "flow": j.Flow}})
+			return 0, err
+		}
 	}
 
 	// Begin a transaction when the resolved flow asked for one, so SQL steps
 	// resolve ctx.Tx via flowDB and the whole run commits or rolls back
-	// atomically - identical to executeFlowJob's transaction handling.
+	// atomically - identical to runFlowJob's transaction handling.
 	//
 	// guard (txCommitGuard, defined in jobs.go) guarantees the *sql.Tx is
 	// finalized exactly once on every path - success (commit), step failure
@@ -713,7 +829,7 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 		tx, txErr := app.DB.BeginTx(withWriteTxLabel(context.Background(), "cron:"+j.ID), nil)
 		if txErr != nil {
 			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_transaction", Message: jobErrorText(app, txErr.Error()), Handled: true, Tags: map[string]string{"cron": j.ID}})
-			return fmt.Errorf("cron %s: begin transaction: %w", j.ID, txErr)
+			return 0, fmt.Errorf("cron %s: begin transaction: %w", j.ID, txErr)
 		}
 		ctx.Tx = tx
 		guard = &txCommitGuard{tx: tx}
@@ -735,9 +851,9 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 			}
 			failure := flowRunFailure(ctx, ctx.Error)
 			log.Printf("CRON [%s] rolled back (step %q failed): %s", j.ID, ctx.FailedStep, failure)
-			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_step", Message: failure.Error(), Handled: true, Tags: map[string]string{"cron": j.ID, "step": ctx.FailedStep}})
+			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_step", Message: failure.Error(), Culprit: j.culprit(ctx.FailedStep), Handled: true, Tags: map[string]string{"cron": j.ID, "step": ctx.FailedStep}})
 			announceFlowWrites(ctx, false)
-			return failure
+			return 0, failure
 		}
 		commitErr := ctx.Tx.Commit()
 		// Whether Commit succeeded or failed, the tx is done from
@@ -747,83 +863,209 @@ func runCronJob(app *App, j CronJob, data map[string]any) (err error) {
 		announceFlowWrites(ctx, commitErr == nil)
 		if commitErr != nil {
 			reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_transaction", Message: jobErrorText(app, commitErr.Error()), Handled: true, Tags: map[string]string{"cron": j.ID}})
-			return fmt.Errorf("cron %s: commit transaction: %w", j.ID, commitErr)
+			return 0, fmt.Errorf("cron %s: commit transaction: %w", j.ID, commitErr)
 		}
-		return nil
+		rows = ctx.Writes.rowsWritten()
+		app.cronLog.finished(j.ID, time.Since(started), rows)
+		return rows, nil
 	}
 
 	announceFlowWrites(ctx, false)
 	// Logged, reported and returned (then stored on the job) redacted, as
 	// the synchronous path logs a flow failure.
+	rows = ctx.Writes.rowsWritten()
 	failure := flowRunFailure(ctx, ctx.Error)
 	if failure != nil {
 		log.Printf("CRON [%s] step %q failed: %s", j.ID, ctx.FailedStep, failure)
-		reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_step", Message: failure.Error(), Handled: true, Tags: map[string]string{"cron": j.ID, "step": ctx.FailedStep}})
+		reportError(app, errorEvent{Source: "server", Kind: "cron", Level: "error", Type: "cron_step", Message: failure.Error(), Culprit: j.culprit(ctx.FailedStep), Handled: true, Tags: map[string]string{"cron": j.ID, "step": ctx.FailedStep}})
+		return rows, failure
 	}
-	return failure
+	app.cronLog.finished(j.ID, time.Since(started), rows)
+	return rows, nil
 }
 
-// cronShouldFire evaluates the schedule expression against `now`.
-// Supports:
-//   - "@hourly", "@daily", "@weekly", "@monthly", "@yearly"
-//   - "every Nm" / "every Nh" (Go time.ParseDuration) - fixed interval since
-//     framework start; uses lastFire to decide
-//   - Standard 5-field cron: "min hour day month weekday" with
-//     "*", "*/N", lists, and ranges
-func cronShouldFire(expr string, now, lastFire time.Time) bool {
-	expr = strings.TrimSpace(expr)
-	// Don't fire twice in the same minute (including :55..:59 after a
-	// minute-truncated persisted lastFire).
-	if !lastFire.IsZero() && (now.Sub(lastFire) < 55*time.Second || now.UTC().Truncate(time.Minute).Equal(lastFire.UTC().Truncate(time.Minute))) {
-		return false
-	}
+// cronRunLog writes the one journal line of a successful run. A run that
+// wrote rows or took longer than cronSlowRun has its own line; the others,
+// which an every-minute job makes 1,440 times a day, are counted and reported
+// together at most once an hour per job. A failed run has its failure line
+// (runCron), and the job list keeps every run.
+type cronRunLog struct {
+	mu    sync.Mutex
+	quiet map[string]cronQuietRuns
+}
 
-	// Named shortcuts
-	switch expr {
-	case "@hourly":
-		return now.Minute() == 0
-	case "@daily", "@midnight":
-		return now.Hour() == 0 && now.Minute() == 0
-	case "@weekly":
-		return now.Weekday() == time.Sunday && now.Hour() == 0 && now.Minute() == 0
-	case "@monthly":
-		return now.Day() == 1 && now.Hour() == 0 && now.Minute() == 0
-	case "@yearly", "@annually":
-		return now.Month() == time.January && now.Day() == 1 && now.Hour() == 0 && now.Minute() == 0
-	}
+type cronQuietRuns struct {
+	runs     int
+	reported time.Time
+}
 
-	// "every Nm" / "every 2h" / etc.
-	if strings.HasPrefix(expr, "every ") {
-		dur, err := time.ParseDuration(strings.TrimPrefix(expr, "every "))
-		if err == nil && dur > 0 {
-			if lastFire.IsZero() {
-				return true
-			}
-			return now.Sub(lastFire) >= dur
+const (
+	cronSlowRun       = 5 * time.Second
+	cronQuietLogEvery = time.Hour
+)
+
+func (l *cronRunLog) finished(id string, took time.Duration, rows int64) {
+	if line := l.line(id, took, rows, time.Now()); line != "" {
+		log.Print(line)
+	}
+}
+
+func (l *cronRunLog) line(id string, took time.Duration, rows int64, now time.Time) string {
+	if rows > 0 || took > cronSlowRun {
+		return fmt.Sprintf("CRON [%s] completed in %s (rows written: %d)", id, took.Round(time.Millisecond), rows)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	q := l.quiet[id]
+	q.runs++
+	line := ""
+	if now.Sub(q.reported) >= cronQuietLogEvery {
+		noun := "times"
+		if q.runs == 1 {
+			noun = "time"
+		}
+		line = fmt.Sprintf("CRON [%s] ran %d %s, no rows written", id, q.runs, noun)
+		q = cronQuietRuns{reported: now}
+	}
+	if l.quiet == nil {
+		l.quiet = map[string]cronQuietRuns{}
+	}
+	l.quiet[id] = q
+	return line
+}
+
+// cronNamed are the shortcuts, as the five fields they stand for.
+var cronNamed = map[string]string{
+	"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0",
+	"@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *",
+}
+
+// cronDue reports whether j has a run to queue at now and the minute that run
+// is for. last is the job's last fire and after its last settled minute. An
+// `every <duration>` job is due once the duration has passed since last (or
+// it never ran); any other schedule is due for its latest matching minute
+// that is later than both.
+func cronDue(j CronJob, last, after, now time.Time) (time.Time, bool) {
+	interval, ok := strings.CutPrefix(strings.TrimSpace(j.Schedule), "every ")
+	if !ok {
+		return cronOccurrence(j, laterTime(after, last), now)
+	}
+	minute := now.Truncate(time.Minute)
+	dur, err := time.ParseDuration(interval)
+	if err != nil || dur <= 0 {
+		return time.Time{}, false
+	}
+	if last.IsZero() {
+		return minute, true
+	}
+	// Never twice in one minute, whatever the interval.
+	return minute, minute.After(last) && now.Sub(last) >= dur
+}
+
+// cronOccurrence is the latest minute in (after, upto] that j's five-field or
+// @named schedule matches, read in the job's zone. A local time a clock change
+// skips has no minute and does not run that day. A local time that a clock
+// change repeats belongs to its first pass, unless the schedule runs every
+// hour (`*` hours): those hours are both real.
+func cronOccurrence(j CronJob, after, upto time.Time) (time.Time, bool) {
+	fields, zone, ok := cronFields(j)
+	if !ok {
+		return time.Time{}, false
+	}
+	for m := upto.Truncate(time.Minute); m.After(after); m = m.Add(-time.Minute) {
+		local := m.In(zone)
+		if cronMatch(fields[0], local.Minute(), 0, 59) && cronMatch(fields[1], local.Hour(), 0, 23) &&
+			cronMatch(fields[2], local.Day(), 1, 31) && cronMatch(fields[3], int(local.Month()), 1, 12) &&
+			cronMatch(fields[4], int(local.Weekday()), 0, 6) && (fields[1] == "*" || !repeatedLocalTime(local)) {
+			return m, true
 		}
 	}
+	return time.Time{}, false
+}
 
-	// 5-field cron: min hour day month weekday
+// cronFields is j's schedule as five fields and the zone they are read in;
+// false for an interval and for text that is no schedule.
+func cronFields(j CronJob) ([]string, *time.Location, bool) {
+	expr := strings.TrimSpace(j.Schedule)
+	if named, ok := cronNamed[expr]; ok {
+		expr = named
+	}
+	zone := j.Zone
+	if zone == nil {
+		zone = time.Local
+	}
 	fields := strings.Fields(expr)
-	if len(fields) != 5 {
+	return fields, zone, len(fields) == 5
+}
+
+// repeatedLocalTime reports a wall-clock time that already happened once
+// before the clocks were last set back.
+func repeatedLocalTime(t time.Time) bool {
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
 		return false
 	}
-	if !cronMatch(fields[0], now.Minute(), 0, 59) {
-		return false
+	_, offset := t.Zone()
+	_, before := start.Add(-time.Second).Zone()
+	return t.Sub(start) < time.Duration(before-offset)*time.Second
+}
+
+// cronZone is the zone a `timezone:` names, nil for none. The write gate and
+// `benmore check` refuse an unknown one (cronTimezoneProblem); a deployed file
+// that names one keeps the server's zone and logs it.
+func cronZone(name string) *time.Location {
+	if name == "" || cronTimezoneProblem(name) != "" {
+		return nil
 	}
-	if !cronMatch(fields[1], now.Hour(), 0, 23) {
-		return false
+	zone, _ := time.LoadLocation(name)
+	return zone
+}
+
+func cronZoneName(zone *time.Location) string {
+	if zone == nil {
+		return ""
 	}
-	if !cronMatch(fields[2], now.Day(), 1, 31) {
-		return false
+	return zone.String()
+}
+
+// cronNextFire is the next minute j fires after now, given its last fire, or
+// the zero time when it has none within five years ("0 0 30 2 *"). The
+// scheduler's own cronOccurrence decides; days without a match are skipped
+// whole.
+func cronNextFire(j CronJob, now, lastFire time.Time) time.Time {
+	t := now.Truncate(time.Minute).Add(time.Minute)
+	if interval, ok := strings.CutPrefix(strings.TrimSpace(j.Schedule), "every "); ok {
+		dur, err := time.ParseDuration(interval)
+		if err != nil || dur <= 0 {
+			return time.Time{}
+		}
+		due := lastFire.Add(dur)
+		if lastFire.IsZero() || !due.After(t) {
+			return t
+		}
+		if up := due.Truncate(time.Minute); up.Before(due) {
+			return up.Add(time.Minute)
+		}
+		return due
 	}
-	if !cronMatch(fields[3], int(now.Month()), 1, 12) {
-		return false
+	fields, zone, ok := cronFields(j)
+	if !ok {
+		return time.Time{}
 	}
-	if !cronMatch(fields[4], int(now.Weekday()), 0, 6) {
-		return false
+	for end := t.AddDate(5, 0, 0); t.Before(end); {
+		local := t.In(zone)
+		if !cronMatch(fields[2], local.Day(), 1, 31) || !cronMatch(fields[3], int(local.Month()), 1, 12) || !cronMatch(fields[4], int(local.Weekday()), 0, 6) {
+			y, m, d := local.Date()
+			// Midnight may not exist on the day the clocks go forward.
+			t = laterTime(time.Date(y, m, d+1, 0, 0, 0, 0, zone), t.Add(time.Minute))
+			continue
+		}
+		if at, fires := cronOccurrence(j, t.Add(-time.Minute), t); fires {
+			return at
+		}
+		t = t.Add(time.Minute)
 	}
-	return true
+	return time.Time{}
 }
 
 // cronMatch handles a single field - "*", "*/N", "N", "N,M", "N-M".
@@ -858,6 +1100,5 @@ func cronMatch(field string, val, min, max int) bool {
 			return true
 		}
 	}
-	_ = fmt.Sprint // silence unused import in some builds
 	return false
 }

@@ -1,0 +1,22 @@
+Two app.yaml settings decide which email addresses may have an account. Both are comma-separated strings, and upper and lower case do not matter.
+
+- Neither set: anyone can sign up.
+- `auth.domain` set: only addresses at those domains, plus the exact addresses in `auth.allow_emails`. A subdomain is a different domain: `example.com` does not let `ann@mail.example.com` in.
+- Only `auth.allow_emails` set: exactly those addresses and nobody else.
+
+A company app with one outside guest:
+
+    auth:
+      identifier: email
+      domain: "example.com, example.org"
+      allow_emails: "guest@partner.example"
+
+A closed list:
+
+    auth:
+      identifier: email
+      allow_emails: "ann@example.com, ben@example.com"
+
+The gate applies to sign-up and to every way of signing in (password, token exchange, OAuth, passkeys, emailed codes), and to an email change. An existing account whose address stops matching cannot sign in. A refused address gets `Only @example.com / @example.org emails are allowed`, or `Access is restricted to approved accounts.` for a closed list.
+
+To stop new accounts and keep the existing ones, set `auth.signup: false` instead (api(at:"auth.self_service_controls")).

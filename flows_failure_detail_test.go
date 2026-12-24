@@ -143,3 +143,116 @@ func TestFlowFailureReasonNeverQuotesTheError(t *testing.T) {
 		}
 	}
 }
+
+// The hint names the cause the error text gives, not the usual suspect of the
+// step type.
+func TestStepFailureHintNamesTheCause(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ stepType, err, want, not string }{
+		{"sql", `sql: expect_rows assertion failed on step "x": 0 row(s) affected, expected =1`, "WHERE values", "typo"},
+		{"sql", "sql: database is locked", "Another write held the database", "typo"},
+		{"sql", "sql: UNIQUE constraint failed: notes.slug", "ON CONFLICT", "typo"},
+		{"sql", "sql: FOREIGN KEY constraint failed", "names a row that is not there", "typo"},
+		{"api", `api https://api.example.com/v1: Get "https://api.example.com/v1": context canceled`, "The caller closed the connection", "describe_auth"},
+		{"api", "api: https://api.example.com/v1 returned 422: {\"error\":\"field is blocked\"}", "with.handled_statuses", "SSRF"},
+		{"api", "api: https://api.example.com/v1 returned 403: no", "refused the credentials", "busy"},
+		{"api", "api: https://api.example.com/files/a%2Fb returned 404: ", "`%2F`", "credentials"},
+		{"api", "api: https://api.example.com/files/b returned 404: ", "ids in it", "%2F"},
+		{"api", "api: https://api.example.com/v1 returned 503: ", "`retry:`", "credentials"},
+		{"api", "SECURITY: blocked API request to private URL: http://127.0.0.1/x", "SSRF", "DNS"},
+		{"api", "api: the host api.example.com did not resolve; nothing was sent", "DNS", "SSRF"},
+		{"api", "api: the url is empty, so nothing was sent; the value it is built from is not set", "benmore env set", "SSRF"},
+		{"api", "api: nothing was sent: env.KEY had no value in scope", "benmore env set", "describe_auth"},
+		{"compute", "compute: unresolved template reference(s) in args: steps.a.outputs.b", "the function did not run", "Read step_error"},
+		{"email", "email: `to` is empty; there is no recipient, so nothing was sent", "rendered empty", "EMAIL_FROM"},
+		{"email", "email: invalid email recipient list", "not a list of email addresses", "EMAIL_FROM"},
+		{"email", "email: sending is paused for this app: bounces", "benmore email <app>", "EMAIL_FROM"},
+		{"email", "email: 550 mailbox unavailable", "EMAIL_FROM", "paused"},
+		{"sms", "sms: invalid recipient (expected E.164, e.g. +14155551234)", "E.164", "velocity"},
+	}
+	for _, c := range cases {
+		hint := stepFailureHint("s", c.stepType, c.err)
+		if !strings.Contains(hint, c.want) || strings.Contains(hint, c.not) {
+			t.Errorf("%s %q:\n%s\nwant %q and not %q", c.stepType, c.err, hint, c.want, c.not)
+		}
+	}
+	for _, c := range []struct{ stepType, err, want string }{
+		{"api", "api x: context canceled", "the caller disconnected"},
+		{"api", "api: the host h did not resolve; nothing was sent", "the upstream host could not be resolved"},
+		{"api", "api: x returned 422: account blocked, private data", "the upstream service answered with an error status"},
+		{"webhook", "webhook: nothing was sent: env.K had no value in scope", "a ${{ }} reference in the step had no value when it ran"},
+		{"email", "email: `to` is empty; there is no recipient, so nothing was sent", "the email had no recipient"},
+	} {
+		if got := flowFailureReason(c.stepType, errors.New(c.err)); got != c.want {
+			t.Errorf("flowFailureReason(%s, %q) = %q, want %q", c.stepType, c.err, got, c.want)
+		}
+	}
+}
+
+// Every refused URL sends nothing; the error says which kind it was.
+func TestFlowOutboundURLErrorSaysWhy(t *testing.T) {
+	t.Parallel()
+	for url, want := range map[string]string{
+		"":                          "the url is empty",
+		"api.example.com/v1":        "not an absolute http(s) URL",
+		"ftp://api.example.com/v1":  "not an absolute http(s) URL",
+		"https://api.invalid/v1":    "the host api.invalid did not resolve",
+		"http://127.0.0.1/v1":       "blocked API request to private URL",
+		"http://169.254.169.254/v1": "blocked API request to private URL",
+	} {
+		err := flowOutboundURLError(&FlowContext{}, "api", "API request", url)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", url, err, want)
+		}
+	}
+	ctx := &FlowContext{Data: map[string]any{}, Params: map[string]string{}}
+	step := &FlowStep{Type: "api", API: &FlowAPICall{Method: "GET", URL: "{{env.API_BASE}}/v1"}}
+	if err := execAPIRequestWithClient(ctx, step, step.API, nil, nil); err == nil || !strings.Contains(err.Error(), "API_BASE had no value in scope") {
+		t.Errorf("an unset env in the URL: %v", err)
+	}
+}
+
+// A reference to a column of a query that returned no row names the query, in
+// a respond step, in any other step, and after a respond that was passed in a
+// background run.
+func TestUnresolvedReferenceNamesTheEmptyQuery(t *testing.T) {
+	t.Parallel()
+	ctx := &FlowContext{Data: map[string]any{"note": []map[string]any{}, "other": []map[string]any{{"id": 1}}}, Params: map[string]string{}}
+	rr := httptest.NewRecorder()
+	ctx.Writer = rr
+	if err := executeStep(ctx, &FlowStep{Type: "respond", Respond: &FlowRespond{Status: 200, Body: `{"title":"{{note.title}}"}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rr.Body.String(), `step \"note\" returned no rows`) {
+		t.Errorf("respond hint: %s", rr.Body.String())
+	}
+	if err := ctx.unresolvedStepRefsError(&FlowStep{Type: "email"}, []string{"other.title"}); strings.Contains(err.Error(), "returned no rows") {
+		t.Errorf("a query with rows is called empty: %v", err)
+	}
+	background := &FlowContext{Data: map[string]any{"note": []map[string]any{}}, Params: map[string]string{}}
+	if err := executeStep(background, &FlowStep{Type: "respond", Respond: &FlowRespond{Status: 404}}); err != nil {
+		t.Fatal(err)
+	}
+	err := executeStep(background, &FlowStep{Type: "set", Set: map[string]string{"t": "{{note.title}}"}})
+	if err == nil || !strings.Contains(err.Error(), `step "note" returned no rows`) || !strings.Contains(err.Error(), "does not stop the flow") {
+		t.Errorf("background run: %v", err)
+	}
+}
+
+// A run that answered nobody says whether it had an answer to give.
+func TestFlowNoResponseHintKnowsConditionalAnswers(t *testing.T) {
+	app := secretTaintApp(t)
+	run := func(steps ...FlowStep) string {
+		rr := httptest.NewRecorder()
+		_ = executeFlowHTTP(app, &Flow{Name: "f", Trigger: FlowTrigger{Type: "http", Method: "GET", Path: "/api/f"}, Steps: steps}, rr, httptest.NewRequest("GET", "/api/f", nil))
+		return rr.Body.String()
+	}
+	query := FlowStep{Name: "q", Type: "sql", SQL: "SELECT 1 AS id WHERE 0"}
+	answer := FlowStep{Type: "if", Condition: "q", Steps: []FlowStep{{Type: "respond", Respond: &FlowRespond{Status: 200, Body: "ok"}}}}
+	if got := run(query, answer); !strings.Contains(got, "behind an `if:` that did not hold") {
+		t.Errorf("conditional answer: %s", got)
+	}
+	if got := run(query); !strings.Contains(got, "no step was a `run: respond`") {
+		t.Errorf("no answer: %s", got)
+	}
+}

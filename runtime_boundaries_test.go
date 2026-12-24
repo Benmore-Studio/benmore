@@ -87,7 +87,7 @@ func TestRuntimeMarkdownMedia(t *testing.T) {
 			want = http.StatusForbidden
 		}
 		w := httptest.NewRecorder()
-		handleMarkdownRender(w, r)
+		handleMarkdownRender(w, r, &App{})
 		if w.Code != want {
 			t.Fatalf("markdown %s returned %d", content, w.Code)
 		}

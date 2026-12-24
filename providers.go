@@ -46,17 +46,23 @@ func EmailProviderConfigured(appDir string) string {
 }
 
 // SMSProviderConfigured returns the SMS provider name in use, or ""
-// when nothing is wired. Mirrors SendSMS's auto-detection (explicit
+// when nothing is wired: the one SendSMS uses (explicit
 // SMS_PROVIDER wins; otherwise SMS_ACCOUNT_SID implies Twilio and
 // SMS_WEBHOOK_URL implies the generic webhook path).
 func SMSProviderConfigured(appDir string) string {
-	if v := GetEnv(appDir, "SMS_PROVIDER"); v != "" {
+	return smsProviderName(func(key string) string { return GetEnv(appDir, key) })
+}
+
+// smsProviderName is the provider an app's own values name, "" for none.
+// SendSMS and the platform's SMS status both decide by it.
+func smsProviderName(get func(key string) string) string {
+	if v := get("SMS_PROVIDER"); v != "" {
 		return v
 	}
-	if GetEnv(appDir, "SMS_ACCOUNT_SID") != "" {
+	if get("SMS_ACCOUNT_SID") != "" {
 		return "twilio"
 	}
-	if GetEnv(appDir, "SMS_WEBHOOK_URL") != "" {
+	if get("SMS_WEBHOOK_URL") != "" {
 		return "webhook"
 	}
 	return ""
@@ -106,6 +112,7 @@ func ProviderGapWarnings(app *App) []string {
 	if auth["verify_email"] == "true" {
 		needsEmail = append(needsEmail, "auth.verify_email: true")
 	}
+	texted := identifier == "phone" || auth["otp_channel"] == "sms"
 	if auth["otp"] == "true" && identifier != "phone" {
 		needsEmail = append(needsEmail, "auth.otp: true")
 	}
@@ -122,10 +129,10 @@ func ProviderGapWarnings(app *App) []string {
 	}
 
 	// SMS gap - phone-OTP requires an SMS provider.
-	if auth["otp"] == "true" && identifier == "phone" {
+	if auth["otp"] == "true" && texted {
 		if SMSProviderConfigured(app.Dir) == "" {
 			warns = append(warns,
-				"auth.otp: true with identifier: phone requires an SMS provider, "+
+				"auth.otp: true with identifier: phone or otp_channel: sms requires an SMS provider, "+
 					"but none is configured. Set SMS_ACCOUNT_SID + SMS_AUTH_TOKEN "+
 					"(Twilio - buy a number first at https://www.twilio.com/console) "+
 					"or SMS_WEBHOOK_URL (generic HTTP POST to any provider - Vonage, "+
@@ -137,6 +144,9 @@ func ProviderGapWarnings(app *App) []string {
 		}
 	}
 
+	if problem := billingProviderProblem(app.Design); problem != "" {
+		warns = append(warns, problem)
+	}
 	// Stripe gap - billing_provider: stripe requires both keys + a webhook.
 	if auth["billing_provider"] == "stripe" {
 		if !StripeConfigured(app.Dir, app) {

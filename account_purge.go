@@ -54,7 +54,7 @@ func execStepPurgeCurrentUser(ctx *FlowContext, step *FlowStep) error {
 	}
 	confirm := interpolateCtx(step.PurgeCurrentUserConfirm, ctx)
 	if !constantTimeStringEqual(confirm, "DELETE") {
-		return &purgeRefusal{status: http.StatusBadRequest, code: "confirmation_required", reason: "confirmation must exactly equal DELETE"}
+		return purgeRefused(http.StatusBadRequest, "confirmation_required", "confirmation must exactly equal DELETE")
 	}
 
 	userCols, exists, err := purgeTableColumns(ctx.Tx, "_benmore_users")
@@ -108,7 +108,7 @@ func execStepPurgeCurrentUser(ctx *FlowContext, step *FlowStep) error {
 	// be left with no admin (last_admin_guard.go). Checked in the flow's own
 	// transaction, after the steps before this one.
 	if err := refuseLastDurableAdmin(ctx.App, ctx.Tx, uid, dropsAccount); err != nil {
-		return &purgeRefusal{status: http.StatusConflict, code: "last_admin", reason: "refused: " + err.Error()}
+		return purgeRefused(http.StatusConflict, "last_admin", "refused: "+err.Error())
 	}
 
 	var email string
@@ -129,6 +129,7 @@ func execStepPurgeCurrentUser(ctx *FlowContext, step *FlowStep) error {
 	if app := ctx.App; ctx.Writes != nil {
 		ctx.Writes.onCommit(func() {
 			platformAccountDeleted(app, email)
+			announceSessionState(app, uid)
 		})
 	} else {
 		platformAccountDeleted(ctx.App, email)
@@ -142,42 +143,17 @@ func execStepPurgeCurrentUser(ctx *FlowContext, step *FlowStep) error {
 	return nil
 }
 
-// purgeRefusal is a purge_current_user refusal the caller can act on,
-// returned before the step writes anything: a missing or wrong confirmation
-// (400) or a credential that may not erase the account (403). An HTTP flow
-// answers it with that status, code and reason once its transaction has
-// rolled back (answerIfPurgeRefused), instead of the generic 500: a purge
-// flow may not declare on_error, so the answer is the only way a client
-// learns why.
-type purgeRefusal struct {
-	status int
-	code   string
-	reason string
+// purgeRefused is a purge_current_user refusal the caller can act on, returned
+// before the step writes anything: a missing or wrong confirmation (400), a
+// credential that may not erase the account (403) or the app's last admin
+// (409). A purge flow may not declare on_error, so the answer is the only way
+// a client learns why.
+func purgeRefused(status int, code, reason string) error {
+	return &flowStepRefusal{step: "purge_current_user", status: status, code: code, subject: "account deletion", reason: reason}
 }
-
-func (e *purgeRefusal) Error() string { return "purge_current_user " + e.reason }
 
 func purgeCredentialRefused(reason string) error {
-	return &purgeRefusal{status: http.StatusForbidden, code: "credential_not_allowed", reason: reason}
-}
-
-// answerIfPurgeRefused writes a purge refusal's answer: one JSON object with
-// the code, the reason and the request id the failure is logged under.
-func answerIfPurgeRefused(w http.ResponseWriter, err error, requestID string) bool {
-	var refusal *purgeRefusal
-	if !errors.As(err, &refusal) {
-		return false
-	}
-	h := w.Header()
-	h.Del("Content-Length")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set(requestIDHeader, requestID)
-	httpJSON(w, refusal.status, map[string]any{
-		"error":      refusal.code,
-		"message":    "account deletion " + refusal.reason,
-		"request_id": requestID,
-	})
-	return true
+	return purgeRefused(http.StatusForbidden, "credential_not_allowed", reason)
 }
 
 func constantTimeStringEqual(a, b string) bool {
@@ -360,6 +336,85 @@ func purgeAuditLogIdentity(tx *sql.Tx, uid int64, email string) error {
 	return nil
 }
 
+// eraseAccountTx erases account uid, active or deactivated, for somebody else
+// than the account: the operator of the platform (actorID 0) or an admin in
+// the panel. uid must not be a tombstone. It returns the stored artifact
+// references finishAccountErasure deletes after commit.
+func eraseAccountTx(ctx context.Context, app *App, tx *sql.Tx, uid, actorID int64, actorEmail string) ([]string, error) {
+	userCols, exists, err := purgeTableColumns(tx, "_benmore_users")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, errors.New("the app's _benmore_users table is missing")
+	}
+	if err := purgeRequireColumns("_benmore_users", userCols,
+		"id", "username", "email", "phone", "password_hash", "first_name", "last_name", "avatar_url", "role", "verified", "deactivated_at", "last_login_at"); err != nil {
+		return nil, err
+	}
+	sessionCols, sessionsExist, err := purgeTableColumns(tx, "_benmore_sessions")
+	if err != nil {
+		return nil, err
+	}
+	if !sessionsExist {
+		return nil, errors.New("the app's _benmore_sessions table is missing")
+	}
+	if err := purgeRequireColumns("_benmore_sessions", sessionCols, "id", "user_id", "email"); err != nil {
+		return nil, err
+	}
+	// The purge claims live rows only (purgeAccountTx), so that an account
+	// is never erased twice. This one is no tombstone: reactivated inside this
+	// transaction it is claimed like any other, and a failure rolls the
+	// reactivation back with the rest.
+	if _, err := tx.Exec(`UPDATE _benmore_users SET deactivated_at=NULL WHERE id=?`, uid); err != nil {
+		return nil, err
+	}
+	_, artifactRefs, err := purgeAccountTx(ctx, app, tx, uid, userCols, sessionCols, actorID, actorEmail)
+	return artifactRefs, err
+}
+
+// finishAccountErasure is what follows the commit of an erasure somebody else
+// asked for: the open streams of the account end, and the files that were its
+// own are removed. actorID is 0 for an operator of the platform.
+func finishAccountErasure(ctx context.Context, app *App, uid int64, artifactRefs []string, actorID int64, actorEmail string) accountUploadCleanup {
+	deleteAppMCPArtifactBytes(app, artifactRefs)
+	announceSessionState(app, uid)
+	return deleteAccountPrivateUploads(ctx, app, uid, actorID, actorEmail)
+}
+
+// clearAppUserColumns empties the columns the app added to an erased account's
+// row: no flow of the app ran that could have, and the row stays. A column
+// that takes no NULL gets its declared default.
+func clearAppUserColumns(tx *sql.Tx, uid int64) error {
+	cols, err := tableColumnsWith(tx, adminUsersTable)
+	if err != nil {
+		return err
+	}
+	var set []string
+	for _, col := range cols {
+		switch {
+		case frameworkUserColumn(col.Name):
+		case !col.NotNull:
+			set = append(set, quoteIdent(col.Name)+"=NULL")
+		case col.Default != "":
+			set = append(set, quoteIdent(col.Name)+"=("+col.Default+")")
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	_, err = tx.Exec("UPDATE _benmore_users SET "+strings.Join(set, ", ")+" WHERE id=?", uid)
+	return err
+}
+
+// erasedAccount reports whether the account row is the tombstone an erasure
+// leaves: no address, and the name purgeTombstoneUsername gives.
+func erasedAccount(row map[string]any) bool {
+	email, _ := row["email"].(string)
+	username, _ := row["username"].(string)
+	return email == "" && row["deactivated_at"] != nil && strings.HasPrefix(username, fmt.Sprintf("deleted-user-%v-", row["id"]))
+}
+
 // purgeAccountTx irreversibly erases account uid's framework-owned
 // credentials and direct identifiers inside tx and leaves its _benmore_users
 // id as a non-login tombstone, so app tables keep valid foreign keys. App
@@ -405,6 +460,7 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 		{"_benmore_password_resets", []string{"email"}, `DELETE FROM _benmore_password_resets WHERE lower(email)=?`, purgeEmailArgs, true},
 		{"_benmore_login_attempts", []string{"email"}, `DELETE FROM _benmore_login_attempts WHERE lower(email)=?`, purgeEmailArgs, true},
 		{"_benmore_otp", []string{"email"}, `DELETE FROM _benmore_otp WHERE lower(email)=?`, purgeEmailArgs, true},
+		{"_benmore_otp", []string{"email"}, `DELETE FROM _benmore_otp WHERE email LIKE 'phone-proof:' || ? || ':%'`, purgeUIDArgs, false},
 		{"_benmore_user_roles", []string{"user_id", "granted_by"}, `DELETE FROM _benmore_user_roles WHERE user_id=?`, purgeUIDArgs, false},
 		{"_benmore_permissions", []string{"grant_type", "grantee_id", "granted_by"}, `DELETE FROM _benmore_permissions WHERE grant_type='user' AND lower(grantee_id)=?`, purgeEmailArgs, true},
 		{"_benmore_devices", []string{"user_id"}, `DELETE FROM _benmore_devices WHERE user_id=?`, purgeUIDArgs, false},
@@ -433,6 +489,12 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 			return 0, nil, err
 		}
 		deleted += n
+	}
+
+	// Another user's notification stays theirs; it stops naming this account.
+	if _, err := purgeOptionalExec(tx, "_benmore_notifications", []string{"user_id", "sender_id"},
+		`UPDATE _benmore_notifications SET sender_id=NULL WHERE sender_id=?`, uid); err != nil {
+		return 0, nil, err
 	}
 
 	// Connector operations hold the actor only inside their ciphertext.
@@ -647,7 +709,7 @@ func purgeAccountTx(c context.Context, app *App, tx *sql.Tx, uid int64, userCols
 		"first_name='Deleted'", "last_name=''", "avatar_url=''", "role='user'",
 		"verified=0", "last_login_at=NULL",
 	}
-	for _, col := range []string{"totp_secret", "backup_codes", "mfa_last_totp", "mfa_last_totp_at"} {
+	for _, col := range []string{"totp_secret", "backup_codes", "mfa_last_totp", "mfa_last_totp_at", lastSwitchedGroupColumn, verifiedPhoneColumn} {
 		if userCols[col] {
 			setParts = append(setParts, col+"=NULL")
 		}

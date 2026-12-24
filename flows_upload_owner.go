@@ -61,15 +61,16 @@ func ghaUploadRecord(v any) *FlowUploadRecord {
 
 // flowPrivateUploadOwnerRefusal applies the signed-URL ownership rule to the
 // private upload at logical (uploads/private/...), which the step resolved
-// through backend. recordID is the step's interpolated `record.id`. It
-// returns "" when the file may be served or deleted, else why not.
-func flowPrivateUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, logical string) string {
-	return flowStepUploadOwnerRefusal(ctx, "serve_file/delete_upload", record, recordID, backend, logical)
+// through backend from the reference stored. recordID is the step's
+// interpolated `record.id`. It returns "" when the file may be served or
+// deleted, else why not.
+func flowPrivateUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, stored, logical string) string {
+	return flowStepUploadOwnerRefusal(ctx, "serve_file/delete_upload", record, recordID, backend, stored, logical)
 }
 
 // flowStepUploadOwnerRefusal is flowPrivateUploadOwnerRefusal for the step
 // named step, which the log line of a read without `record:` names.
-func flowStepUploadOwnerRefusal(ctx *FlowContext, step string, record *FlowUploadRecord, recordID string, backend StorageBackend, logical string) string {
+func flowStepUploadOwnerRefusal(ctx *FlowContext, step string, record *FlowUploadRecord, recordID string, backend StorageBackend, stored, logical string) string {
 	app := ctx.App
 	if app == nil || app.DB == nil {
 		if record == nil {
@@ -88,7 +89,7 @@ func flowStepUploadOwnerRefusal(ctx *FlowContext, step string, record *FlowUploa
 		}
 		return ""
 	}
-	return uploadRecordRefusal(ctx, record, recordID, backend, logical, privateUploadOwnersTable)
+	return uploadRecordRefusal(ctx, record, recordID, backend, stored, logical, privateUploadOwnersTable)
 }
 
 // flowPublicUploadOwnerRefusal is the proof `run: delete_upload` needs before
@@ -99,25 +100,25 @@ func flowStepUploadOwnerRefusal(ctx *FlowContext, step string, record *FlowUploa
 // the row must reference the file, and it must belong to the uploader or the
 // uploader's tenant (an admin upload or a file with no uploader record still
 // passes). It returns "" when the file may be deleted, else why not.
-func flowPublicUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, logical string) string {
+func flowPublicUploadOwnerRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, stored, logical string) string {
 	if record == nil {
 		return "a public upload is deleted only with `record:` naming the row that owns it: add `with: { record: { table: <table>, id: <row id> } }` (api(at:\"uploads\") public_deletion)"
 	}
 	if ctx.App == nil || ctx.App.DB == nil {
 		return "upload ownership records are unavailable"
 	}
-	return uploadRecordRefusal(ctx, record, recordID, backend, logical, publicUploadOwnersTable)
+	return uploadRecordRefusal(ctx, record, recordID, backend, stored, logical, publicUploadOwnersTable)
 }
 
 // uploadRecordRefusal checks a step's `record:` against the upload at
 // logical: a table of this app and a row, the row references the file, and
 // the row vouches for the uploader recorded in owners.
-func uploadRecordRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, logical, owners string) string {
+func uploadRecordRefusal(ctx *FlowContext, record *FlowUploadRecord, recordID string, backend StorageBackend, stored, logical, owners string) string {
 	app := ctx.App
 	if !safeIdent(record.Table) || !appHasTable(app, record.Table) || recordID == "" {
 		return "`record:` must name a table of this app (`table:`) and a row (`id:`)"
 	}
-	if !recordReferencesPrivateUpload(app, backend, record.Table, recordID, logical) {
+	if !recordReferencesUpload(app, backend, record.Table, recordID, stored, logical) {
 		return "the `record:` row does not reference this file"
 	}
 	if !uploadVouchedIn(app, ctx.Session, owners, record.Table, recordID, uploadRelPath(logical)) {
@@ -193,18 +194,31 @@ func pdfStepUploadRefusal(ctx *FlowContext, stepType string, record *FlowUploadR
 	if record != nil {
 		recordID = strings.TrimSpace(interpolateCtx(record.ID, ctx))
 	}
-	return flowStepUploadOwnerRefusal(ctx, stepType, record, recordID, backend, logical)
+	return flowStepUploadOwnerRefusal(ctx, stepType, record, recordID, backend, raw, logical)
 }
 
-// recordReferencesPrivateUpload reports whether table/id stores the upload at
+// recordReferencesUpload reports whether table/id stores the upload at
 // logical (private, or public for delete_upload) in some column, in any
 // spelling the signed-URL checks accept (recordReferencesLocalFile,
 // recordReferencesFile) or as the object URL of the app's own bucket.
-func recordReferencesPrivateUpload(app *App, backend StorageBackend, table, id, logical string) bool {
-	if recordReferencesLocalFile(app, table, id, logical) {
-		return true
+//
+// stored is the reference the step was given. logical has no media prefix, so
+// it names the object under this instance's own prefix; a media URL under
+// another prefix the instance may read (a dev instance reads production's,
+// appMediaReadPrefixes) is a different object, and only a row that holds that
+// URL references it.
+func recordReferencesUpload(app *App, backend StorageBackend, table, id, stored, logical string) bool {
+	if cfg := getPlatformMedia(); cfg != nil {
+		if url, _, ok := cdnURLForServe(app, stored, cfg); ok {
+			if own, _, ok := cdnURLForServe(app, "/"+strings.TrimPrefix(logical, "/"), cfg); !ok || url != own {
+				return recordReferencesFile(app, table, id, stored, cfg)
+			}
+		}
+		if recordReferencesFile(app, table, id, logical, cfg) {
+			return true
+		}
 	}
-	if cfg := getPlatformMedia(); cfg != nil && recordReferencesFile(app, table, id, logical, cfg) {
+	if recordReferencesLocalFile(app, table, id, logical) {
 		return true
 	}
 	// A configured bucket stores its object URL, which neither form above
@@ -291,6 +305,7 @@ func ghaPrivateUploadRecordWarnings(content string) []string {
 	if flowRequestSignedIn(file.On.Request) {
 		return nil
 	}
+	onDelete := file.On.Event != nil && strings.EqualFold(strings.TrimSpace(file.On.Event.Op), "delete")
 	var out []string
 	var walk func(job string, steps []FlowStepGHA)
 	walk = func(job string, steps []FlowStepGHA) {
@@ -301,6 +316,12 @@ func ghaPrivateUploadRecordWarnings(content string) []string {
 					label := s.ID
 					if label == "" {
 						label = run
+					}
+					if onDelete && run == "delete_upload" {
+						out = append(out, fmt.Sprintf(
+							"job %q step %q deletes a file when a row is deleted. The row is gone by then, so nothing shows whose file it is: a user who copied another user's reference into a row of their own deletes that person's file by deleting the row. Remove the file in a flow that reads the row, runs delete_upload with `record:` and then deletes the row, and set `delete: off` on the table (api(at:\"uploads.private_deletion\")).",
+							job, label))
+						continue
 					}
 					out = append(out, fmt.Sprintf(
 						"job %q step %q (`run: %s`) has no `record:` and the flow has no signed-in caller, so nothing ties a private file a user uploaded to the row it belongs to. Add `record: { table: <table>, id: \"${{ steps.<lookup>.outputs.id }}\" }` naming the row the file belongs to; ignore this if the step only serves public files.",
@@ -332,37 +353,40 @@ func ghaPublicDeleteRecordWarnings(content string) []string {
 		return nil
 	}
 	signedIn := flowRequestSignedIn(file.On.Request)
+	// Two ways to clear the warning: say who owns the file, or say in the path
+	// that it is private.
 	const fix = "Add `record: { table: <table>, id: \"${{ steps.<lookup>.outputs.id }}\" }` naming the row the file belongs to (api(at:\"uploads\") -> public_deletion)."
 	var out []string
-	var walk func(job string, steps []FlowStepGHA)
-	walk = func(job string, steps []FlowStepGHA) {
-		for _, s := range steps {
+	var walk func(job, at string, steps []FlowStepGHA)
+	walk = func(job, at string, steps []FlowStepGHA) {
+		for i, s := range steps {
+			here := fmt.Sprintf("%s[%d]", at, i)
 			if _, named := s.With["record"]; ghaStepRunType(s) == "delete_upload" && !named {
-				label := s.ID
-				if label == "" {
-					label = "delete_upload"
-				}
 				path, _ := s.With["path"].(string)
+				label := here
+				if s.ID != "" {
+					label += fmt.Sprintf(" (%q)", s.ID)
+				}
 				switch {
 				case strings.HasPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(path)), "/"), "uploads/private/"):
 					// Names the private tier: the public rule never applies.
 				case deleteUploadPathNamesPublic(path):
 					out = append(out, fmt.Sprintf(
-						"job %q step %q (`run: delete_upload`) names a public upload (%q) and has no `record:`. A public upload is deleted only with `record:` naming the row that owns it, so this step is refused when it runs and the flow fails. %s",
+						"job %q step %s: `run: delete_upload` names a public upload (%q) and has no `record:`. A public upload is deleted only with `record:` naming the row that owns it, so this step is refused when it runs and the flow fails. %s",
 						job, label, strings.TrimSpace(path), fix))
 				case signedIn:
 					out = append(out, fmt.Sprintf(
-						"job %q step %q (`run: delete_upload`) has no `record:`. If the reference it resolves is a public upload (any folder but `private`), the step is refused when it runs and the flow fails: a public upload is deleted only with `record:` naming the row that owns it. %s Ignore this if the step only ever deletes private files.",
-						job, label, fix))
+						"job %q step %s: `run: delete_upload` of %q has no `record:`. If that is a public upload (any folder but `private`), the step is refused when it runs and the flow fails: a public upload is deleted only with `record:` naming the row that owns it. %s If the step deletes only private files, start the path with the text `uploads/private/` instead: then the public rule never applies.",
+						job, label, strings.TrimSpace(path), fix))
 				}
 			}
-			walk(job, s.Steps)
-			walk(job, s.Else)
-			walk(job, s.OnError)
+			walk(job, here+".steps", s.Steps)
+			walk(job, here+".else", s.Else)
+			walk(job, here+".on_error", s.OnError)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Jobs)) {
-		walk(name, file.Jobs[name].Steps)
+		walk(name, "steps", file.Jobs[name].Steps)
 	}
 	return out
 }

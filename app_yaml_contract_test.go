@@ -69,6 +69,15 @@ func TestAppYAMLAcceptsEveryRuntimeAuthKey(t *testing.T) {
 		if key == "session_duration" {
 			value = "7d" // a duration or whole days, checked at write time
 		}
+		if key == "login_path" {
+			value = "/signin" // a page of the app, checked at write time
+		}
+		if key == "reset_link_minutes" {
+			value = "30" // 15 to 1440, checked at write time
+		}
+		if key == "otp_channel" {
+			value = "sms" // one of two words, checked at write time
+		}
 		if key == "identifier" {
 			value = "username" // one of three words, checked at write time
 		}

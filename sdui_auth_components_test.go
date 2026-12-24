@@ -3,6 +3,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -15,7 +18,7 @@ import (
 func sduiAuthVM(t *testing.T) *goja.Runtime {
 	t.Helper()
 	compiled := esbuild.Build(esbuild.BuildOptions{
-		Stdin:  &esbuild.StdinOptions{Contents: "export { Login, Signup, StepUp, MfaSetup } from 'sdui';"},
+		Stdin:  &esbuild.StdinOptions{Contents: "export { Login, Signup, Reset, StepUp, MfaSetup } from 'sdui';"},
 		Bundle: true, Write: false, Format: esbuild.FormatIIFE, GlobalName: "sdui", Target: esbuild.ES2020,
 		Plugins: []esbuild.Plugin{{Name: "fixture-modules", Setup: func(build esbuild.PluginBuild) {
 			build.OnResolve(esbuild.OnResolveOptions{Filter: "^(sdui|bm)$"}, func(args esbuild.OnResolveArgs) (esbuild.OnResolveResult, error) {
@@ -58,6 +61,7 @@ var fetched = [];
 function fetch(url, init) { fetched.push({url: url, init: init || {}}); return Promise.resolve({ok: true, status: 200, json: function () { return Promise.resolve({ok: true}); }}); }
 var me = {id: 7, email: 'member@example.test', mfa_enabled: false};
 var enrolled = [];
+var answers = {};
 var disabled = [];
 var fixtureBM = {
   auth: {
@@ -71,12 +75,14 @@ var fixtureBM = {
     enroll: function (password) {
       enrolled.push(password);
       if (!password) return Promise.reject(new Error('password required to enable MFA'));
-      return Promise.resolve({secret: 'SECRETB32', otpauth_uri: 'otpauth://totp/App:member@example.test?secret=SECRETB32&issuer=App', backup_codes: ['bkp-one-1111', 'bkp-two-2222']});
+      return Promise.resolve({secret: 'SECRETB32', otpauth_uri: 'otpauth://totp/App:member@example.test?secret=SECRETB32&issuer=App', qr_png: 'data:image/png;base64,QRPICTURE', backup_codes: ['bkp-one-1111', 'bkp-two-2222']});
     },
     verify: function () { return Promise.resolve({ok: true}); },
     disable: function (code) { disabled.push(code); return Promise.resolve({status: 'mfa_disabled'}); },
   },
-  api: {raw: {post: function (path, body) {
+  api: {post: function (path, body) { fetched.push({url: path, body: body}); return Promise.resolve({ok: true}); },
+    get: function (path) { fetched.push({url: path}); return Promise.resolve(answers[path.split('?')[0]] || {}); },
+    raw: {post: function (path, body) {
     fetched.push({url: path, init: {method: 'POST', body: body}});
     if (path === '/api/_auth/token' && body.password === 'right-password') return Promise.resolve({ok: true, status: 200, data: {token: 'minted-session-token', user_id: 7}});
     return Promise.resolve({ok: false, status: 401, data: {error: 'invalid credentials'}});
@@ -151,7 +157,7 @@ func TestSDUIMfaSetupEnrollsWithPasswordAndShowsBackupCodes(t *testing.T) {
 		t.Fatalf("enroll called with %s, want the confirmed password", got)
 	}
 	html := vm.Get("el").ToObject(vm).Get("innerHTML").String()
-	for _, want := range []string{"SECRETB32", "otpauth://totp/App:member@example.test", "bkp-one-1111", "bkp-two-2222"} {
+	for _, want := range []string{"SECRETB32", "otpauth://totp/App:member@example.test", "data:image/png;base64,QRPICTURE", "bkp-one-1111", "bkp-two-2222"} {
 		i := strings.Index(html, want)
 		if i < 0 {
 			t.Fatalf("enrollment view lacks %q: %s", want, html)
@@ -215,5 +221,73 @@ func TestSDUILoginRedirectStaysOnThisOrigin(t *testing.T) {
 				t.Errorf("%s redirect %q navigated to %q, want %q", component, in, got, want)
 			}
 		}
+	}
+}
+
+// What the Reset component posts is what the server accepts: the new password
+// twice, with the link's token. A dead link says so before anyone types.
+func TestSDUIResetSendsWhatTheServerAccepts(t *testing.T) {
+	f := newAnswerFixture(t, nil)
+	f.post(f.app.Paths.ForgotPassword, url.Values{"email": {"writer@example.com"}}, false)
+	next := nextPassword()
+	vm := sduiAuthVM(t)
+	vm.Set("token", f.mailedToken())
+	vm.Set("next", next)
+	sduiRun(t, vm, `answers['/api/_auth/reset-password'] = {valid: true}; var el = mkEl('target'); sdui.Reset(el, {token: token});`)
+	sduiRun(t, vm, `submit(el.kids['form'], {password: next, confirm: next});`)
+	var sent map[string]string
+	if err := json.Unmarshal([]byte(sduiRun(t, vm, `JSON.stringify(fetched.filter(function (c) { return c.url === '/reset-password'; })[0].body)`).String()), &sent); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{}
+	for k, v := range sent {
+		form.Set(k, v)
+	}
+	if w := f.post("/reset-password", form, false); w.Code != http.StatusOK {
+		t.Fatalf("the server refuses what the component posts: %d %s", w.Code, w.Body.String())
+	}
+
+	vm = sduiAuthVM(t)
+	sduiRun(t, vm, `answers['/api/_auth/reset-password'] = {valid: false}; var el = mkEl('target'); sdui.Reset(el, {token: 'dead'});`)
+	if got := sduiRun(t, vm, `String(el.kids['[data-bm-error]'].hidden) + el.kids['[data-bm-error]'].textContent`).String(); !strings.HasPrefix(got, "falseThis reset link is invalid") {
+		t.Errorf("a dead link shows %q", got)
+	}
+}
+
+// bm.auth.passwordProblem tells a person what the server would say.
+func TestPasswordProblemMatchesTheServer(t *testing.T) {
+	t.Parallel()
+	_, js := signInStepVM(t)
+	start := strings.Index(js, "function passwordProblem(")
+	if start < 0 {
+		t.Fatal("embedded/bm.js: passwordProblem not found")
+	}
+	end := strings.Index(js[start:], "\n}\n")
+	vm := goja.New()
+	if _, err := vm.RunString(js[start : start+end+3]); err != nil {
+		t.Fatal(err)
+	}
+	accepted := 0
+	for _, password := range []string{
+		"", "a", "A", "!", "short", "longenough", "Longenough", "longenough!", "Longenough!", "SHORT!", "Aa!4567", "Aa!45678", "Aa 45678", "Aa~45678", "Aa`45678", "Aa_45678",
+		"Éééé!é", "ééééé!A", "密码密码密!A", "\U0001F600\U0001F600!A", "Aaaaaaa\u20ac", strings.Repeat("A!", 64), strings.Repeat("A!", 64) + "x", strings.Repeat("é", 63) + "A!", strings.Repeat("é", 64) + "A!",
+	} {
+		vm.Set("password", password)
+		v, err := vm.RunString("passwordProblem(password)")
+		if err != nil {
+			t.Fatalf("%q: %v", password, err)
+		}
+		got := ""
+		if !goja.IsNull(v) {
+			got = v.String()
+		}
+		if want := validatePasswordComplexity(password); got != want {
+			t.Errorf("%q: the SDK says %q, the server %q", password, got, want)
+		} else if want == "" {
+			accepted++
+		}
+	}
+	if accepted < 5 {
+		t.Errorf("only %d of the samples are acceptable passwords", accepted)
 	}
 }

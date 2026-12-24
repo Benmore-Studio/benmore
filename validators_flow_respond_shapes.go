@@ -6,7 +6,7 @@ package main
 // other than it reads as. Existing files may carry each shape, so none is
 // refused: each is a warning when the file is written and in `benmore check`
 // (respondShapeWarnings) and a log line when the file loads. (In an async
-// flow a respond is a no-op: backgroundRespondWarnings.)
+// flow a respond is a no-op: flowAppWarnings.)
 //
 //   - No `with:` at all: the step answers 200 with an empty body and ends the
 //     run, so a stray one in front of a refusal turns the refusal into a 200.

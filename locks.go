@@ -58,8 +58,8 @@ func registerLockTables(mux appRouteRegistrar, app *App, tables []string) {
 			if session := getSession(app, r); session != nil {
 				key = fmt.Sprintf("user:%d", session.UserID)
 			}
-			if !lockLimiter().Allow(key) {
-				httpRefusal(w, "rate limit exceeded", http.StatusTooManyRequests, refusalLockRateLimit)
+			if ok, retry, _ := lockLimiter().Check(key); !ok {
+				httpRateLimited(w, limitLocks, "rate limit exceeded", "record lock requests", retry, refusalLockRateLimit)
 				return
 			}
 			handleLockAcquire(w, r, app, t)
@@ -117,7 +117,7 @@ func handleLockAcquire(w http.ResponseWriter, r *http.Request, app *App, table s
 
 	// CSRF check (skip for Bearer auth)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 
@@ -261,7 +261,7 @@ func handleLockRelease(w http.ResponseWriter, r *http.Request, app *App, table s
 
 	// CSRF check (skip for Bearer auth)
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 

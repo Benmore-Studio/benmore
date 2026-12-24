@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -31,10 +32,14 @@ type Flow struct {
 	Auth         string   // "required" to require login
 	Role         string   // required role (e.g. "admin"), or several joined with ",": any of them (flowRoleAllowed)
 	Permissions  []string // reviewed scope requirements, also enforced for direct HTTP
+	// RecentSignIn and ConfirmPassword ask the caller to prove again who they
+	// are (flows_step_up.go); 0 and false ask nothing.
+	RecentSignIn    time.Duration
+	ConfirmPassword bool
 	// Async, when true, makes an HTTP-triggered flow enqueue itself onto
 	// the background job worker instead of running inline. The HTTP
 	// handler responds immediately with {job_id, status_url} and the
-	// worker invokes executeFlowJob with the captured params. Authored
+	// worker invokes runFlowJob with the captured params. Authored
 	// as `mode: async` on the `on.request` block.
 	//
 	// This keeps a flow that fans out to slow external APIs or builds a
@@ -63,13 +68,16 @@ type Flow struct {
 
 // FlowTrigger defines what starts a flow.
 type FlowTrigger struct {
-	Type   string // "http", "cron", "on_insert", "on_update", "on_delete"
+	Type   string // "http", "cron", "on_insert", "on_update", "on_delete", "queue", "command"
 	Method string // GET, POST
 	Path   string // /api/orders/:id
 	// StrictJSON requires a bounded, duplicate-free JSON object for this HTTP route.
 	StrictJSON bool
-	Cron       string // "every 5m", "every monday 9am"
-	Table      string // for data triggers
+	// CallerIP says the file reads `${{ request.ip }}` (flowRequestIPKey).
+	CallerIP bool
+	Cron     string // "every 5m", "0 9 * * 1"
+	Timezone string // IANA zone the cron fields are read in; "" is the server's
+	Table    string // for data triggers
 	// Inputs is the optional declared input signature (http triggers).
 	// Surfaced in /_internal/flows.json so bm.flows typing + the FlowForm
 	// component can derive a form. Declared values are validated before execution.
@@ -139,7 +147,12 @@ type FlowStep struct {
 	Retry       int
 	RetryDelay  time.Duration
 	OnError     []FlowStep
-	Timeout     time.Duration
+	// ContinueOnError: a failure of the step is logged and the run goes on
+	// (continuePastFailure). Only a use the write gate accepts sets it.
+	ContinueOnError bool
+	Timeout         time.Duration
+	// Log is a `run: log` step's line for the app log (flows_log.go).
+	Log *FlowLog
 	// Compute carries the (module, function, args) tuple for a
 	// `run: compute` step. The step compiles + runs a
 	// TS/JS module from static/ via goja, returns the named
@@ -177,6 +190,11 @@ type FlowStep struct {
 	// CommandRevokeRef is its compiled captured-intent reference.
 	RevokeUserID     string
 	CommandRevokeRef FlowCommandParamRef
+	// EndSessionsUserID is the authored `user_id` of a `run: end_sessions`
+	// step (flows_end_sessions.go); OAuthTokenProvider the provider of a
+	// `run: oauth_token` step (flows_oauth_token.go).
+	EndSessionsUserID  string
+	OAuthTokenProvider string
 	// PurgeCurrentUserConfirm is the request-bound confirmation for the
 	// identity-bound run: purge_current_user step. The executor never accepts a
 	// target id: it purges only the immutable authenticated Session on the flow
@@ -191,6 +209,9 @@ type FlowStep struct {
 	// Without it a templated target must stay same-origin; see
 	// flowRedirectTarget.
 	RedirectAllowHosts []string
+	// RedirectAllowSchemes lists the app-link schemes (`allow_schemes:`) a
+	// templated target may use when `to:` spells the scheme out.
+	RedirectAllowSchemes []string
 	// ForEachSource is a for_each step's source as the author wrote it
 	// (`${{ steps.rows.outputs }}`), named by the error a source that is
 	// not a list raises (forEachItems). Empty for legacy flows, whose
@@ -231,6 +252,13 @@ type FlowServeFile struct {
 type FlowUploadRecord struct {
 	Table string // a literal table name
 	ID    string // the row id; may be a ${{ }} template
+}
+
+// FlowBodyUpload names the private upload a `run: api` step sends as its
+// body, with the row that owns it (required).
+type FlowBodyUpload struct {
+	Path   string
+	Record *FlowUploadRecord
 }
 
 // FlowProxy is the payload for a `run: proxy` step (flows_proxy.go):
@@ -392,6 +420,8 @@ type FlowNotify struct {
 	Body   string
 	Type   string // info | success | warning | error (default info)
 	Link   string
+	// SenderID, when not empty, is the id of the user it is from.
+	SenderID string
 }
 
 // FlowAPICall represents an outbound HTTP request step.
@@ -420,6 +450,8 @@ type FlowAPICall struct {
 	JSONRef string
 	Form    map[string]string
 	Body    string
+	// BodyUpload is `with.body_upload`: a private upload's bytes as the body.
+	BodyUpload *FlowBodyUpload
 	// Sign, if set, runs a recipe-based signer over the built request
 	// before it ships. The recipe (named built-in or inline) declares
 	// optional token exchange + ordered compute bindings + headers/query
@@ -433,6 +465,12 @@ type FlowAPICall struct {
 	// hardcoded cap silently drops data as the upstream grows. See
 	// FlowAPIPaginate for strategy / param shape.
 	Paginate *FlowAPIPaginate
+	// nextPageURL replaces URL and Query on the paginator's own copy of the
+	// call: the address an answer gave for the next page, already checked.
+	nextPageURL string
+	// MaxBytes is `with.max_bytes`, the largest answer the call reads; 0 is
+	// the default (responseLimit).
+	MaxBytes int64
 	// SuccessWhen is a SQL-style boolean expression evaluated against
 	// the parsed JSON response. When set AND it evaluates false, the
 	// step errors with `api: success_when failed`. Without it, the
@@ -457,8 +495,9 @@ type FlowAPICall struct {
 // outputs.items }}` references see the accumulated list. Hard-capped
 // by MaxPages to avoid runaway loops.
 type FlowAPIPaginate struct {
-	// Strategy: "cursor" (extract next-cursor from response) or "page"
-	// (increment a numeric page counter). Empty defaults to "cursor".
+	// Strategy: "cursor" (send the next cursor each answer names), "page"
+	// (count pages up), "offset" (send how many items have been received) or
+	// "next_url" (request the URL each answer names). Empty is "cursor".
 	Strategy string
 	// Cursor-strategy fields.
 	CursorParam string // query param name to send cursor in (default "cursor")
@@ -471,7 +510,9 @@ type FlowAPIPaginate struct {
 	// first one. Unset, the first page is 1.
 	PageStart    int
 	PageStartSet bool
-	// Either strategy.
+	OffsetParam  string // offset strategy: query param name (default "offset")
+	NextField    string // next_url strategy: JSON path of the next page's URL
+	// Any strategy.
 	ItemsField string // JSON path to the items array in each response (e.g. "$.items")
 	MaxPages   int    // safety cap (default 50, hard max 500)
 }
@@ -573,10 +614,12 @@ type FlowContext struct {
 	// transaction failed, inside it (sealFlowTxReadAudit) or after it ended
 	// (flushFlowTxReadAudit); the HTTP owner must not release rows.
 	readAuditErr error
-	App          *App
-	Request      *http.Request
-	Writer       http.ResponseWriter
-	apiClient    *http.Client // per-execution internal test client for api and webhook steps; nil uses the strict SSRF client
+	// flowName names the request flow in the errors and log rows of the run.
+	flowName  string
+	App       *App
+	Request   *http.Request
+	Writer    http.ResponseWriter
+	apiClient *http.Client // per-execution internal test client for api and webhook steps; nil uses the strict SSRF client
 	// privateResponse remembers identity injected into a public flow even if
 	// a later step revokes the session. It grants no step authorization.
 	privateResponse bool
@@ -594,6 +637,10 @@ type FlowContext struct {
 	// on_error handlers) copy it; every other entry point (the HTTP request,
 	// the admin tool runner) leaves it false, so the step refuses there.
 	backgroundRun bool
+	// respondSkipped means a `run: respond` was reached with no caller to
+	// answer, so the run went on past it. An unresolved reference after that
+	// says so (unresolvedStepRefsError).
+	respondSkipped bool
 	// responseAborted means a `run: proxy` step flushed the status and the
 	// first part of the body to the caller and then failed. Nothing may write after it (no retry, no
 	// on_error handler), and the HTTP entry point aborts the connection so
@@ -705,6 +752,9 @@ type FlowContext struct {
 	// Nil means the run does not announce (a caller that never finishes a
 	// run through announceFlowWrites).
 	Writes *flowWriteLog
+	// oauthTokens holds the provider tokens `run: oauth_token` handed out in
+	// this run (flows_oauth_token.go); nil where the step may not run.
+	oauthTokens *oauthTokenVault
 	// command is a private source-owned execution guard. It is never populated
 	// by ordinary HTTP, job, event, or cron flow dispatch.
 	command *appMCPCommandExecution
@@ -735,6 +785,9 @@ type FlowContext struct {
 	// with on_error and parallel contexts.
 	execCtx   context.Context
 	timeLimit time.Duration
+	// runLog names the flow in the run's log lines and counts its `run: log`
+	// lines. Shared with on_error and parallel contexts.
+	runLog *flowRunLog
 }
 
 // noteMissingRef appends an unresolved expression to ctx.MissingRefs so
@@ -747,6 +800,7 @@ func (ctx *FlowContext) noteMissingRef(expr string) {
 	if ctx == nil || expr == "" {
 		return
 	}
+	expr = strings.Replace(expr, flowRequestIPKey, "request.ip", 1) // as written
 	ctx.DataMu.Lock()
 	defer ctx.DataMu.Unlock()
 	for _, existing := range ctx.MissingRefs {
@@ -794,6 +848,7 @@ func (ctx *FlowContext) clearStepOutputLocked(name string) {
 	}
 	delete(ctx.Data, name)
 	delete(ctx.Data, name+".outputs")
+	delete(ctx.Data, name+".error") // a tolerated failure's text (continuePastFailure)
 }
 
 // setStepOutput stores a step's result under step.Name in ctx.Data and

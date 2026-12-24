@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"sort"
 	"strings"
@@ -68,6 +69,7 @@ func flowSecretValues(ctx *FlowContext, derived bool) []string {
 // the job retry policy and connector effect outcome still see its kind.
 type redactedFlowError struct {
 	text  string
+	step  string // the failed step, for the error group (jobCulprit)
 	cause error
 }
 
@@ -84,7 +86,21 @@ func flowRunFailure(ctx *FlowContext, err error) error {
 	if err == nil {
 		return nil
 	}
-	return &redactedFlowError{text: serverErrorText(flowFailureText(ctx, err)), cause: err}
+	return &redactedFlowError{text: serverErrorText(flowFailureText(ctx, err)), step: ctx.FailedStep, cause: err}
+}
+
+// jobCulprit names a failed flow job's flow and step for its error group;
+// "" for the other job types.
+func jobCulprit(jobType, flowName string, err error) string {
+	if jobType != "flow" {
+		return ""
+	}
+	step := ""
+	var failure *redactedFlowError
+	if errors.As(err, &failure) {
+		step = failure.step
+	}
+	return flowCulprit(flowName, step)
 }
 
 // jobErrorText is a job error as it is stored in _benmore_jobs.error, read

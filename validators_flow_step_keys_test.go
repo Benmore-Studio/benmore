@@ -48,6 +48,8 @@ var stepKeyRootProbes = map[string]any{
 	"retry":       3,
 	"retry_delay": "7s",
 	"timeout":     "7s",
+
+	"continue_on_error": true,
 }
 
 // stepKeyWithProbes are tried one by one under each `with:` key: text, a
@@ -64,6 +66,7 @@ var stepKeyWithProbes = []any{
 	map[string]any{"probe_key": "probe_value"},
 	map[string]any{"X-Probe": "probe"},
 	[]any{404},
+	[]any{"probe"},
 	[]any{map[string]any{"filename": "probe.txt", "content": "cHJvYmU="}},
 }
 

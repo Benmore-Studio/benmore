@@ -1,0 +1,51 @@
+// A client router for an app of one page: static/index.html answers every address
+// with no file of its own (how_routing_works). Save as static/lib/router.ts.
+//
+//   startRouter(document.getElementById('root')!, {
+//     '/': home,
+//     '/trees/:id': (page, { id }) => showTree(page, id),
+//   }, (page) => { page.innerHTML = '<h1>Page not found</h1>'; });
+type View = (page: HTMLElement, params: Record<string, string>) => void | Promise<void>;
+
+const decode = (part: string) => { try { return decodeURIComponent(part); } catch { return part; } };
+
+export function startRouter(root: HTMLElement, routes: Record<string, View>, missing: View): Promise<void> {
+  let shown = '';
+  const match = (path: string) => {
+    const at = path.split('/').filter(Boolean);
+    for (const [pattern, view] of Object.entries(routes)) {
+      const want = pattern.split('/').filter(Boolean);
+      const params: Record<string, string> = {};
+      const fits = want.length === at.length && want.every((part, i) => {
+        if (part[0] !== ':') return part === at[i];
+        params[part.slice(1)] = decode(at[i]);
+        return true;
+      });
+      if (fits) return { view, params };
+    }
+    return null;
+  };
+  const show = async (moveFocus: boolean) => {
+    shown = location.pathname + location.search;
+    const found = match(location.pathname);
+    // Each view gets an element of its own: one that finishes after the
+    // person has moved on writes to an element that is off the page.
+    const page = document.createElement('div');
+    root.replaceChildren(page);
+    await (found ? found.view(page, found.params) : missing(page, {}));
+    const title = page.querySelector('h1');
+    if (moveFocus && page.isConnected && title) { title.tabIndex = -1; title.focus(); }
+  };
+  document.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[href]');
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (a.target || a.hasAttribute('download') || a.origin !== location.origin || !match(a.pathname)) return;
+    if (a.hash && a.pathname + a.search === shown) return; // a place on this page
+    e.preventDefault();
+    history.pushState(null, '', a.href);
+    scrollTo(0, 0);
+    void show(true);
+  });
+  addEventListener('popstate', () => { if (location.pathname + location.search !== shown) void show(true); });
+  return show(false);
+}

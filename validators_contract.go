@@ -51,6 +51,7 @@ var (
 	flowOnKeys       = yamlStructKeys(FlowTriggerGHA{})
 	flowRequestKeys  = yamlStructKeys(FlowRequestTrigger{})
 	flowScheduleKeys = yamlStructKeys(FlowScheduleTrigger{})
+	flowQueueKeys    = yamlStructKeys(FlowQueueTrigger{})
 	flowEventKeys    = yamlStructKeys(FlowEventTrigger{})
 	flowJobKeys      = yamlStructKeys(FlowJobGHA{})
 	flowStepKeys     = yamlStructKeys(FlowStepGHA{})
@@ -106,12 +107,25 @@ var flowVerifyKeyHints = map[string]string{
 	"skew":             "use `skew_seconds:`",
 	"tolerance":        "use `skew_seconds:`",
 	"max_age":          "use `skew_seconds:`",
-	"algorithm":        "the scheme is the `recipe:` (hmac_sha256_body, hmac_timestamp_dot_body, hmac_sha1_body, hmac_sha256_path_bearer)",
+	"algorithm":        "the scheme is the `recipe:` (hmac_sha256_body, hmac_sha512_body, hmac_timestamp_dot_body, hmac_sha1_body, hmac_sha256_path_bearer)",
 	"type":             "use `recipe:`",
 	"provider":         "use `recipe:`, or the string form `verify: <provider>`",
 	"signature_header": "use `header:`",
 	"timestamp-header": "use `timestamp_header:`",
 	"secret_env":       "use `secret: \"${{ env.NAME }}\"`",
+}
+
+// unknownInputKeys refuses a key a declared input does not have.
+func unknownInputKeys(raw any, where string) string {
+	inputs, _ := raw.(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(inputs)) {
+		if in, ok := inputs[name].(map[string]any); ok {
+			if msg := unknownKeyIn(in, flowInputKeys, fmt.Sprintf("`%s.%s`", where, name)); msg != "" {
+				return msg
+			}
+		}
+	}
+	return ""
 }
 
 // flowUnknownKeyViolation walks a GHA flow file and refuses any key its
@@ -142,14 +156,16 @@ func flowUnknownKeyViolation(content string) string {
 					return msg
 				}
 			}
-			if inputs, ok := req["inputs"].(map[string]any); ok {
-				for _, name := range slices.Sorted(maps.Keys(inputs)) {
-					if in, ok := inputs[name].(map[string]any); ok {
-						if msg := unknownKeyIn(in, flowInputKeys, fmt.Sprintf("`on.request.inputs.%s`", name)); msg != "" {
-							return msg
-						}
-					}
-				}
+			if msg := unknownInputKeys(req["inputs"], "on.request.inputs"); msg != "" {
+				return msg
+			}
+		}
+		if queue, ok := on["queue"].(map[string]any); ok {
+			if msg := unknownKeyInHints(queue, flowQueueKeys, "`on.queue`", flowRequestKeyHints); msg != "" {
+				return msg
+			}
+			if msg := unknownInputKeys(queue["inputs"], "on.queue.inputs"); msg != "" {
+				return msg
 			}
 		}
 		if sched, ok := on["schedule"].(map[string]any); ok {
@@ -240,9 +256,9 @@ func flowTriggerValueViolation(file FlowFileGHA) string {
 		if msg := flowRequestTimeoutViolation(req); msg != "" {
 			return msg
 		}
-		if msg := flowMaxAttemptsViolation(req); msg != "" {
-			return msg
-		}
+	}
+	if msg := flowMaxAttemptsViolation(file.On); msg != "" {
+		return msg
 	}
 	if ev := file.On.Event; ev != nil {
 		switch strings.ToLower(strings.TrimSpace(ev.Op)) {
@@ -518,6 +534,7 @@ func contractCrossFileWarnings(appDir string, tables map[string]bool) []string {
 				out = append(out, fmt.Sprintf("app.yaml: access.%s names a table that is not in schema.prisma and that no migrations/ file creates (known tables: %s). The rule takes effect only once a table of that name exists; if the name is misspelled, the table you meant keeps its implicit default (self/group/admin).", table, crossFileSortedKeys(tables)))
 			}
 		}
+		out = append(out, readAuditWarnings(data, known)...)
 	}
 	return out
 }

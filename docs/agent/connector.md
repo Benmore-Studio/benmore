@@ -252,7 +252,8 @@ def rpc(origin, access_token, method, params):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     request = urllib.request.Request(origin + "/api/_mcp", data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": "Bearer " + access_token,
-        "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
+        "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18",
+        "User-Agent": "my-app/1.0"})  # the default one of urllib is answered 403 (error code: 1010)
     text = urllib.request.urlopen(request).read().decode()
     lines = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
     return json.loads(lines[-1] if lines else text)
@@ -705,7 +706,7 @@ refused. To change a trigger, `DROP TRIGGER`
 and `CREATE TRIGGER` again in a new migration (a second `CREATE` alone is
 skipped as already applied), then review and re-enroll. The WHEN clause and body
 may call only these functions: `abs`, `avg`, `char`, `coalesce`, `concat`,
-`concat_ws`, `count`, `date`, `datetime`, `benmore_today`, `glob`, `hex`, `ifnull`, `instr`,
+`concat_ws`, `count`, `date`, `datetime`, `benmore_today`, `benmore_utc`, `benmore_local`, `glob`, `hex`, `ifnull`, `instr`,
 `length`, `like`, `lower`, `ltrim`, `max`, `min`, `nullif`, `printf`, `quote`,
 `replace`, `round`, `rtrim`, `sign`, `sqlite_version`, `substr`,
 `substring`, `sum`, `time`, `total`, `trim`, `typeof`, `unicode`, `upper`,

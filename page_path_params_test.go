@@ -3,6 +3,7 @@
 package main
 
 import (
+	"html"
 	"net/http"
 	"regexp"
 	"strings"
@@ -29,7 +30,11 @@ func pathParamTestApp(t *testing.T) (*App, *http.ServeMux) {
 		"note-:id-history.html": "---\nengine: gotmpl\ntitle: Note history\n---\n<p id=\"h\">history={{.param_id}}</p>",
 		"card-:id.html":         `<page title="Card"><query sql="SELECT title FROM notes WHERE id = {{param_id}}" as="card"><p id="c">card={{title}}</p></query></page>`,
 		"about.html":            `<page title="About us"><p>about</p></page>`,
-		"index.html":            `<page title="Home"><p>home</p></page>`,
+		"story-:id.html": "---\nengine: gotmpl\ntitle: \"{{.story.title}} | Site\"\ndescription: \"{{.story.body}}\"\nqueries:\n  story: \"SELECT title, body FROM notes WHERE id = :id LIMIT 1\"\n---\n" +
+			`<h1>{{.story.title}}</h1>`,
+		"broken-:id.html": "---\nengine: gotmpl\ntitle: \"{{.a | nosuch}}\"\n---\n<p>x</p>",
+		"room-:name.html": `<page title="Room {{param_name}}"><p>room</p></page>`,
+		"index.html":      `<page title="Home"><p>home</p></page>`,
 	})
 	return app, buildAppMux(app, false, "https://site.example")
 }
@@ -154,20 +159,43 @@ func TestPathParamPageCanonicalIsPerRecord(t *testing.T) {
 	}
 }
 
-// title: is fixed text: a path-parameter page shows it for every record. A
-// page with no title gets one from its literal route segments, never the
+// A title: without a template is the same for every record; one that reads
+// the page's data names the record, as plain text. A page with no title, or
+// whose title renders to nothing, gets one from its literal route segments, never the
 // parameter placeholder.
 func TestPathParamPageTitle(t *testing.T) {
-	_, mux := pathParamTestApp(t)
+	app, mux := pathParamTestApp(t)
+	crudScopeMustExec(t, app.DB, `INSERT INTO notes (id, user_id, title, body) VALUES (3, 1, '<b>Tea</b> & "cake"', '`+strings.Repeat("long ", 100)+`'), (4, 1, '', '')`)
 	for _, tc := range []struct{ path, want string }{
 		{"/note/1", "Note"},
 		{"/note/2", "Note"},
 		{"/note/1/history", "Note history"},
 		{"/speaker/ada", "Speaker"},
 		{"/about", "About us"},
+		{"/story/1", "first-note | Site"},
+		{"/story/3", `<b>Tea</b> & "cake" | Site`},
+		{"/story/4", "| Site"},
+		{"/story/99", "| Site"},
+		{"/broken/1", "Broken"},
+		{"/room/%3Cscript%3Ealert(1)%3C%2Fscript%3E", "Room <script>alert(1)</script>"},
 	} {
-		if _, _, title := pageHead(t, mux, tc.path); title != tc.want {
+		if _, _, title := pageHead(t, mux, tc.path); html.UnescapeString(title) != tc.want {
 			t.Fatalf("GET %s: title %q, want %q", tc.path, title, tc.want)
+		}
+	}
+	page := ssrGet(mux, "/story/3", "").Body.String()
+	m := regexp.MustCompile(`<meta name="description" content="([^"]*)"`).FindStringSubmatch(page)
+	if m == nil || !strings.HasPrefix(m[1], "long long") || !strings.HasSuffix(m[1], "…") || len([]rune(m[1])) > pageHeadMaxRunes {
+		t.Errorf("description: %q", m)
+	}
+	for _, raw := range []string{"<title><b>", "content=\"<b>"} {
+		if strings.Contains(page, raw) {
+			t.Errorf("%s reached the head unescaped", raw)
+		}
+	}
+	for _, listing := range []string{GenerateLLMsTxt(app, "https://site.example"), GenerateAtomFeed(app, "https://site.example")} {
+		if strings.Contains(listing, "{{") {
+			t.Errorf("a template reached a listing:\n%s", listing)
 		}
 	}
 }

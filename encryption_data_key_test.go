@@ -3,7 +3,9 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,4 +125,65 @@ func TestKeyRotationNeedsAPlaceForTheKey(t *testing.T) {
 		t.Errorf("%s rotations recorded", n)
 	}
 	f.expectFound(t, "after the refused rotation")
+}
+
+// An app started with a key its stored values were not written under still
+// loads and serves, and says so: in its log, and in the admin health report.
+func TestStartWithAnotherKeyNamesTheUnreadableColumns(t *testing.T) {
+	dir := t.TempDir()
+	envYAML := func(seed string) string { return "ENCRYPTION_KEY: " + strings.Repeat(seed, 8) + "\n" }
+	writeTestFile(t, dir, "app.yaml", "auth:\n  identifier: email\n")
+	writeTestFile(t, dir, "encrypted.yaml", "tables:\n  patients:\n    fields: [ssn, seen_on]\n  visits:\n    fields: [note]\n")
+	writeTestFile(t, dir, "schema.prisma", "model Patient {\n  id Int @id @default(autoincrement())\n  ssn String?\n  seenOn DateTime?\n}\nmodel Visit {\n  id Int @id @default(autoincrement())\n  note String?\n}\n")
+	admin := ""
+	start := func(seed string, seedRows bool) (logged string, status string, check map[string]any) {
+		writeTestFile(t, dir, "env.yaml", envYAML(seed))
+		var app *App
+		logged = captureLog(t, func() {
+			var err error
+			if app, err = loadApp(dir); err != nil {
+				t.Fatalf("the load was refused: %v", err)
+			}
+		})
+		defer app.Shutdown()
+		if seedRows {
+			admin = seedAdminSession(t, app)
+			mustExec(t, app.DB, `INSERT INTO patients (ssn, seen_on) VALUES (NULL, NULL), ('123-45-6789', '2026-01-02 03:04:05')`)
+			mustExec(t, app.DB, `INSERT INTO visits (note) VALUES (NULL)`)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Header.Set("Authorization", "Bearer "+admin)
+		rec := httptest.NewRecorder()
+		healthHandler(app)(rec, req)
+		var body struct {
+			Status string                    `json:"status"`
+			Checks map[string]map[string]any `json:"checks"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusOK {
+			t.Errorf("health: %d %s", rec.Code, rec.Body.String())
+		}
+		anonymous := httptest.NewRecorder()
+		healthHandler(app)(anonymous, httptest.NewRequest(http.MethodGet, "/health", nil))
+		if !strings.Contains(anonymous.Body.String(), `"status":"healthy"`) || strings.Contains(anonymous.Body.String(), "patients") {
+			t.Errorf("anonymous health: %s", anonymous.Body.String())
+		}
+		return logged, body.Status, body.Checks["encryption_key"]
+	}
+	start("first-key-", true)
+	if logged, status, check := start("first-key-", false); strings.Contains(logged, "KEY MISMATCH") || status != "healthy" || check != nil {
+		t.Errorf("the right key: %s %v\n%s", status, check, logged)
+	}
+	logged, status, check := start("other-key-", false)
+	for _, column := range []string{"patients.ssn", "patients.seen_on"} {
+		if !strings.Contains(logged, "ENCRYPTION KEY MISMATCH: "+column+" ") {
+			t.Errorf("the log does not name %s:\n%s", column, logged)
+		}
+	}
+	if strings.Contains(logged, "visits.note") || strings.Contains(logged, "123-45-6789") || strings.Contains(logged, "-key-") || strings.Contains(logged, "enc:v") {
+		t.Errorf("the log names a column without values, or shows a value or a key:\n%s", logged)
+	}
+	if columns, _ := check["columns"].([]any); status != "degraded" || check["status"] != "mismatch" || len(columns) != 2 {
+		t.Errorf("health = %s %v", status, check)
+	}
 }

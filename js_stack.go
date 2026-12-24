@@ -21,6 +21,9 @@ type errorFrame struct {
 	PreContext  []string `json:"pre_context,omitempty"`
 	ContextLine string   `json:"context_line,omitempty"`
 	PostContext []string `json:"post_context,omitempty"`
+	// Unmapped is a compiled bundle's position with no source map at hand
+	// (symbolicateFrames), so it is not where the source line is.
+	Unmapped bool `json:"-"`
 }
 
 var jsStackPositionRE = regexp.MustCompile(`^(.*):([0-9]+):([0-9]+)$`)

@@ -1,0 +1,5 @@
+Promote copies code and never rows. To ship rows that belong to the app itself (plans, categories, page texts) put them in a migrations/ file: each instance runs it once, dev when you push it and production at the promote. Write it so that it can meet rows that are already there: conflict on a natural key with a unique index, and name no ids, because the two databases number their rows differently.
+-- migrations/0012_plans.sql
+INSERT INTO plans (slug, name, price_cents) VALUES ('basic', 'Basic', 900), ('team', 'Team', 2900)
+ON CONFLICT(slug) DO UPDATE SET name = excluded.name, price_cents = excluded.price_cents;
+A row that points at another looks the id up: `(SELECT id FROM plans WHERE slug = 'team')`. Dev has run the file once it is pushed, so to change the rows later add a new file instead of editing this one. The update overwrites what somebody changed in production by hand; use `DO NOTHING` to keep it. Rows users create do not belong in a migration, and the SQL is part of the source, so no personal data either. seeds.sql is for sample data (api(at:"recovery.reset_and_seed")).

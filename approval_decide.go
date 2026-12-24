@@ -50,7 +50,7 @@ func (d approvalDecision) store(ctx context.Context, app *App) (decided bool, er
 	noticeTitle := "Approval " + d.status
 	if notify {
 		level := map[string]string{approvalStatusApproved: "success", approvalStatusRejected: "warning"}[d.status]
-		noticeID, kind, err := insertNotification(ctx, tx, d.requestedBy, noticeTitle, approvalNotificationText(d.title), level, "")
+		noticeID, kind, err := insertNotification(ctx, tx, d.requestedBy, 0, noticeTitle, approvalNotificationText(d.title), level, "")
 		switch {
 		case err == nil:
 			notice = &approvalNotice{id: noticeID, userID: d.requestedBy, kind: kind}

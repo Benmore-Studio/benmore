@@ -55,12 +55,16 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 		log.Printf("  WARNING: MCP %s", appMCPToolProblemsNotice(problem))
 	}
 	// A check load reports these as findings; the load that serves logs them.
+	var flowWarningsLogged []string
 	if !opts.checkOnly {
-		config.logFlowWarnings()
+		flowWarningsLogged = config.logFlowWarnings(nil)
 	}
 	nextEnv, err := config.stageEnvironment(dir)
 	if err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
+	}
+	if !opts.checkOnly {
+		config.logEmptyVerifySecrets(nextEnv)
 	}
 	// A validation load is not the serving process's start (it may be the
 	// boot check, or `benmore check` run by another account). Generating a key
@@ -80,6 +84,8 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 		templateEnvSource: config.templateEnvSource,
 		environment:       nextEnv,
 		Stop:              make(chan struct{}),
+
+		flowWarningsLogged: flowWarningsLogged,
 	}
 	app.errorDeliveryOff.Store(opts.noErrorDelivery)
 
@@ -272,7 +278,7 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 		// What the load leaves in place is logged once per change, by a
 		// serving load (schema_notice_once.go), not on every start.
 		if !opts.checkOnly {
-			logSchemaNoticesOnce(dir, schemaNoticesToLog(db, result.Retained))
+			logSchemaNoticesOnce(dir, result.Retained)
 		}
 		// Did the schema step change the schema? A read error counts as yes.
 		migratedColumns = len(result.Added)
@@ -435,6 +441,8 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 	// load reports them as findings instead (wsRoomRuleWarnings).
 	if !opts.checkOnly {
 		logWSRoomRuleReferences(db, app.WSRooms)
+		logGroupActiveField(db, app.Group)
+		logEncryptionKeyMismatch(db, app.Encrypted)
 	}
 
 	// Load pages
@@ -461,7 +469,7 @@ func loadAppWithOptions(dir string, opts appLoadOptions) (app *App, err error) {
 	}
 
 	// Discover auth paths from page type="" attributes
-	app.Paths = DiscoverAuthPaths(pages)
+	app.Paths = appAuthPaths(pages, app.Design)
 
 	// Cron jobs declared in cron.yaml. The scheduler is started later
 	// from buildAppMux so it has the same lifecycle as other workers.

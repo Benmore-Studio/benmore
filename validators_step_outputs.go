@@ -44,6 +44,9 @@ func stepOutputRefProblems(file FlowFileGHA) (guards, others []string) {
 			if s.ID != "" {
 				seen[s.ID]++
 				if names, ok := sqlStepOutputNames(s); ok {
+					if s.ContinueOnError.Value == "true" {
+						names = append(names, "error")
+					}
 					outputs[s.ID] = names
 				}
 			}
@@ -80,7 +83,7 @@ func stepOutputRefProblems(file FlowFileGHA) (guards, others []string) {
 		}
 		reported[key] = true
 		returns := "returns the columns " + strings.Join(names, ", ")
-		if len(names) == 1 && names[0] == "rows_affected" {
+		if names[0] == "rows_affected" {
 			returns = "is a write without RETURNING, whose only output is rows_affected"
 		}
 		msg := fmt.Sprintf("%s reads `steps.%s.outputs.%s`, but step %q %s. A missing output reads as empty", ref.where, ref.step, ref.name, ref.step, returns)
@@ -205,6 +208,21 @@ var sqlResultColumnNameReserved = map[string]bool{"END": true, "NULL": true, "TR
 // name`. ok is false for `*`, `t.*` or an expression SQLite would name by
 // its own text.
 func sqlResultColumnNames(toks []sqlToken, selectList bool) ([]string, bool) {
+	items := sqlResultItems(toks, selectList)
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		name, ok := sqlResultColumnName(item)
+		if !ok {
+			return nil, false
+		}
+		names = append(names, name)
+	}
+	return names, len(items) > 0
+}
+
+// sqlResultItems splits a result list (the tokens after SELECT, or after
+// RETURNING) at its commas; nil when its brackets do not match.
+func sqlResultItems(toks []sqlToken, selectList bool) [][]sqlToken {
 	if selectList && len(toks) > 0 && toks[0].kind == sqlTokWord && (strings.EqualFold(toks[0].text, "DISTINCT") || strings.EqualFold(toks[0].text, "ALL")) {
 		toks = toks[1:]
 	}
@@ -232,18 +250,9 @@ func sqlResultColumnNames(toks []sqlToken, selectList bool) ([]string, bool) {
 		}
 	}
 	if depth < 0 {
-		return nil, false
+		return nil
 	}
-	items = append(items, toks[start:end])
-	names := make([]string, 0, len(items))
-	for _, item := range items {
-		name, ok := sqlResultColumnName(item)
-		if !ok {
-			return nil, false
-		}
-		names = append(names, name)
-	}
-	return names, true
+	return append(items, toks[start:end])
 }
 
 func sqlResultColumnName(item []sqlToken) (string, bool) {

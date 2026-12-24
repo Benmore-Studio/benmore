@@ -1,0 +1,13 @@
+`features: { testing: true }` in app.yaml marks an app as being tested. It is off unless app.yaml sets it, and `benmore new` sets it. While it is on:
+
+- Every page carries the feedback widget, for visitors without an account too. See api(at:"frontend.feedback_widget").
+- `/_admin/feedback` lists the feedback, with a link in the admin panel, and every signed-in user can read the list with GET /api/_feedback. With `features.feedback` alone, only admins can.
+- When the app also has a visitor password, an admin can empty the app and run seeds.sql from the admin panel ("Reset & Reseed") or with POST /api/_testing/reset. See api(at:"recovery.reset_and_seed").
+- Open pages reload by themselves after a push, and on a dev instance signed-out browsers may connect to /sse/events. See api(at:"sse.gotchas").
+
+`benmore testing-status <app> [--env dev|prod]` shows the setting. `benmore publish <app>` sets it to false in the app.yaml of the selected instance and `benmore unpublish <app>` sets it to true. Promotion copies app.yaml as it is, so an app promoted with `testing: true` has testing mode on in production.
+
+Two things are separate from this setting and stay as they are when you publish:
+
+- The visitor password. It is on while DEMO_PASSWORD is set, whatever `features.testing` says. Take it away with `benmore demo-password <app> --remove`. See api(at:"auth.visitor_password").
+- `features.feedback: true`, which keeps the widget on a published app. Change it with `benmore feedback-widget <app> on|off`.

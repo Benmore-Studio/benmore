@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,5 +138,22 @@ func TestBillingPortalDoesNotRelayStripeErrorBody(t *testing.T) {
 	w := postPortal(mux, sid, `{}`)
 	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "sk_live") || strings.Contains(w.Body.String(), "dashboard.stripe.com") {
 		t.Fatalf("portal failure relayed Stripe's error body: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Any billing_provider turns on the Stripe routes, so a value that is not
+// stripe is named by the check.
+func TestBillingProviderProblem(t *testing.T) {
+	t.Parallel()
+	for provider, warns := range map[string]bool{"": false, "stripe": false, "Stripe": false, "otherpay": true} {
+		dir := t.TempDir()
+		writeTestFile(t, dir, "schema.prisma", "model Note {\n  id Int @id @default(autoincrement())\n}\n")
+		if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: t\nauth:\n  enabled: true\n  billing_provider: "+provider+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		found := strings.Contains(strings.Join(CrossFileWarnings(dir, "app.yaml"), "\n"), "is not a provider the framework has")
+		if found != warns {
+			t.Errorf("billing_provider %q: warns %v, want %v", provider, found, warns)
+		}
 	}
 }

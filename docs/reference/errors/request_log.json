@@ -1,0 +1,7 @@
+{
+  "what": "The request log holds about the newest 5,000 requests of an instance, with no time limit: on a busy app that is a few minutes. Static files are not logged. An app that must keep a longer trail records its own rows in a flow.",
+  "columns": "Each row has method, path, status, duration_ms, user, ip, user_agent, created_at, and `error` and `request_id` for an answer that failed. `error` says why: a server error's cause; `flow <name> answered: <text>` for a respond step with status 400 or above whose JSON has a text `error` or `message` (the text as the flow file writes it, so a `${{ }}` in it is shown and not its value); `serve_file refused: <reason>` for a file a flow may not serve.",
+  "query_strings": "The path is stored without its query string, which on sign-in, reset and signed links holds a credential. A flow that needs a parameter later writes it to a table of its own.",
+  "client_ip": "`request_log: { client_ip: false }` in app.yaml stores no address. Rate limits still see it. The default is true; a value that is neither is refused.",
+  "reading": "`benmore requests <app>` (MCP get_request_logs) filters by path, status, user, time and request id: errors → cli. For anything else query the table: `benmore sql <app> \"SELECT path, COUNT(*) FROM _benmore_request_log WHERE status >= 500 GROUP BY path\"`."
+}

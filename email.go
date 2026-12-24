@@ -61,6 +61,20 @@ type EmailAttachment struct {
 	Content     string `json:"content"` // base64-encoded file bytes
 }
 
+// mailStream says which reputation a message counts toward. An address nobody
+// has confirmed can be typed by anyone (a sign-up form, a reset for an account
+// that never verified), so its bounces are judged apart from the app's other
+// mail and cannot stop it. The framework sets the mark (sendAccountMail); an
+// app has no key for it. It chooses which bounces a message is judged with and
+// nothing else: allowances, suppressions, cooldowns and complaints count both
+// streams together.
+type mailStream string
+
+const (
+	mailOrdinary mailStream = ""
+	mailUnproven mailStream = "unproven"
+)
+
 // EmailOpts is the full sending shape. Use SendEmail for the common
 // transactional path; use SendEmailOpts when you need List-Unsubscribe
 // headers (marketing) or a specific SES configuration set.
@@ -82,6 +96,7 @@ type EmailOpts struct {
 	From                string // override SMTP_FROM
 	ReplyTo             string
 	Attachments         []EmailAttachment // when set: multipart/mixed with base64 file parts
+	Stream              mailStream
 }
 
 // appMailSenders maps an app directory (cleaned) to the function that sends
@@ -104,6 +119,50 @@ func appMailSenderFor(appDir string) func(EmailOpts) error {
 		return v.(func(EmailOpts) error)
 	}
 	return nil
+}
+
+// emailRedirectKey names the app value that sends every message of a
+// development instance to one inbox instead of its recipients.
+const emailRedirectKey = "EMAIL_REDIRECT_TO"
+
+var emailRedirectIgnored sync.Once
+
+// devEmailRedirect is the address a development instance's mail goes to
+// instead of its recipients, "" when the owner set none. Only a hosted
+// development instance honours it. Production ignores a value that reaches it
+// (a value set for both environments does), with one log line, so it cannot
+// take customers' mail. A value that is not one address fails the send: on
+// the instance that set it, the real recipients must not be mailed instead.
+func devEmailRedirect(appDir string) (string, error) {
+	value := strings.TrimSpace(GetEnv(appDir, emailRedirectKey))
+	if value == "" {
+		return "", nil
+	}
+	if !hostedDevInstance() {
+		emailRedirectIgnored.Do(func() {
+			log.Printf("EMAIL: %s is set and ignored: only a hosted development instance redirects its mail", emailRedirectKey)
+		})
+		return "", nil
+	}
+	list, err := parseEmailAddressList(value)
+	if err != nil || len(list) != 1 {
+		return "", fmt.Errorf("email not sent: %s must be one email address", emailRedirectKey)
+	}
+	a, err := mail.ParseAddress(list[0])
+	if err != nil {
+		return "", fmt.Errorf("email not sent: %s must be one email address", emailRedirectKey)
+	}
+	return a.Address, nil
+}
+
+// redirectedEmailSubject names the recipients a redirected message was for:
+// the first address, and how many more there were.
+func redirectedEmailSubject(recipients []string, subject string) string {
+	more := ""
+	if n := len(recipients) - 1; n > 0 {
+		more = fmt.Sprintf(" +%d", n)
+	}
+	return "[to: " + recipients[0] + more + "] " + subject
 }
 
 func SendEmailOpts(appDir string, opts EmailOpts) error {
@@ -130,7 +189,10 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 	if err != nil {
 		return err
 	}
-	if len(to) == 0 || len(to)+len(cc)+len(bcc) > 50 {
+	if len(to) == 0 {
+		return fmt.Errorf("email: `to` is empty; there is no recipient, so nothing was sent")
+	}
+	if len(to)+len(cc)+len(bcc) > 50 {
 		return fmt.Errorf("1-50 recipients per send across to, cc and bcc")
 	}
 	if opts.UnsubscribeOneClick && len(to)+len(cc)+len(bcc) != 1 {
@@ -141,8 +203,18 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 		a, _ := mail.ParseAddress(recipient)
 		recipients[i] = a.Address
 	}
+	redirect, err := devEmailRedirect(appDir)
+	if err != nil {
+		return err
+	}
+	if redirect != "" {
+		log.Printf("EMAIL [redirected by %s] to=%s subject=%s", emailRedirectKey, logRecipientsRef(strings.Join(recipients, ", ")), opts.Subject)
+		opts.Subject = redirectedEmailSubject(recipients, opts.Subject)
+		to, cc, bcc, recipients = []string{redirect}, nil, nil, []string{redirect}
+	}
 	opts.To = strings.Join(to, ", ")
 	opts.CC = strings.Join(cc, ", ")
+	opts.BCC = strings.Join(bcc, ", ")
 
 	// An app whose mail the process sends itself never reaches the gateway,
 	// whose peer check would not know it, or SMTP.
@@ -171,6 +243,7 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 			OneClick:       opts.UnsubscribeOneClick,
 			Attachments:    opts.Attachments,
 			App:            os.Getenv("BENMORE_APP_NAME"),
+			Stream:         opts.Stream,
 		})
 		if gerr != nil {
 			// The broker's errors are precise + actionable (unauthorized
@@ -187,7 +260,7 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 	// unreachable: that host is app-chosen and could name a loopback address.
 	if hostedTenantProcess() {
 		log.Printf("EMAIL [not sent - platform email service unreachable] to=%s subject=%s", logRecipientsRef(opts.To), opts.Subject)
-		return fmt.Errorf("email not delivered: the platform email service is unreachable; retry shortly (SMTP_HOST is not used on the hosted platform)")
+		return flowTransientError{fmt.Errorf("email not delivered: the platform email service is unreachable; retry shortly (SMTP_HOST is not used on the hosted platform)")}
 	}
 	host := GetEnv(appDir, "SMTP_HOST")
 	port := GetEnv(appDir, "SMTP_PORT")
@@ -278,7 +351,7 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 		}
 		addr := host + ":" + port
 		auth := smtp.PlainAuth("", user, pass, host)
-		if err := smtp.SendMail(addr, auth, envelopeFrom.Address, recipients, raw); err != nil {
+		if err := deliverSMTP(addr, auth, envelopeFrom.Address, recipients, raw); err != nil {
 			return fmt.Errorf("send email to %s: %w", opts.To, err)
 		}
 		log.Printf("EMAIL sent (smtp) to=%s subject=%s attachments=%d", logRecipientsRef(opts.To), opts.Subject, len(opts.Attachments))
@@ -318,7 +391,7 @@ func SendEmailOpts(appDir string, opts EmailOpts) error {
 	addr := host + ":" + port
 	auth := smtp.PlainAuth("", user, pass, host)
 
-	if err := smtp.SendMail(addr, auth, envelopeFrom.Address, recipients, []byte(msg)); err != nil {
+	if err := deliverSMTP(addr, auth, envelopeFrom.Address, recipients, []byte(msg)); err != nil {
 		return fmt.Errorf("send email to %s: %w", opts.To, err)
 	}
 
@@ -464,7 +537,13 @@ func resolveEmailFrom(appDir, optsFrom string) string {
 	if optsFrom != "" {
 		return optsFrom
 	}
-	return firstNonEmptyStr(GetEnv(appDir, "EMAIL_FROM"), GetEnv(appDir, "SMTP_FROM"))
+	return configuredEmailFrom(func(key string) string { return GetEnv(appDir, key) })
+}
+
+// configuredEmailFrom is the sender an app's values name for a send with no
+// `from:` of its own.
+func configuredEmailFrom(get func(key string) string) string {
+	return firstNonEmptyStr(get("EMAIL_FROM"), get("SMTP_FROM"))
 }
 
 // sameEmailDomain reports whether two addresses share a domain. Both

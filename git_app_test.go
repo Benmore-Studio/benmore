@@ -184,3 +184,59 @@ func TestGitLog_EmptyForUninitialized(t *testing.T) {
 		t.Errorf("expected empty log for uninitialized dir, got %d commits", len(commits))
 	}
 }
+
+// The history of one file, and the page of commits before a given one.
+func TestGitLogFilteredByPathAndCommit(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app.yaml", "v1")
+	if err := gitEnsureRepo(dir, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	write("flows.yaml", "v1")
+	gitAutoCommit(dir, "write_file: flows.yaml")
+	write("app.yaml", "v2")
+	gitAutoCommit(dir, "write_file: app.yaml")
+	all, err := gitLog(dir, 10)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("log = %v, %v", all, err)
+	}
+	messages := func(before, path string) string {
+		t.Helper()
+		got, err := gitLogFiltered(dir, 10, before, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range got {
+			out = append(out, c.Message)
+		}
+		return strings.Join(out, "|")
+	}
+	if got := messages("", "flows.yaml"); got != "write_file: flows.yaml" {
+		t.Errorf("--path flows.yaml: %s", got)
+	}
+	// A path is a name, not a pattern.
+	if got := messages("", "*.yaml"); got != "" {
+		t.Errorf("--path '*.yaml': %s", got)
+	}
+	if got := messages(all[0].SHA, ""); got != "write_file: flows.yaml|"+all[2].Message {
+		t.Errorf("--before %s: %s", all[0].SHA, got)
+	}
+	if got := messages(all[2].SHA, ""); got != "" {
+		t.Errorf("before the first commit: %s", got)
+	}
+	if _, err := gitLogFiltered(dir, 10, "no-such-commit", ""); err == nil {
+		t.Error("an unknown commit was accepted")
+	}
+	if err := gitSnapshotProblem(dir); err != nil {
+		t.Errorf("a healthy history: %v", err)
+	}
+}

@@ -304,7 +304,7 @@ func validateAppMCPCandidateRoutes(dir string, config *runtimeConfig, db *sql.DB
 	}
 	sort.Strings(names)
 	canonicalizeWorkflowTableNames(config.workflows, names)
-	candidate := &App{Dir: dir, DB: db, Pages: pages, Paths: DiscoverAuthPaths(pages), Design: config.design,
+	candidate := &App{Dir: dir, DB: db, Pages: pages, Paths: appAuthPaths(pages, config.design), Design: config.design,
 		Flows: config.flows, Workflows: config.workflows, Hooks: config.hooks, MCP: config.mcp, sourceFiles: config.sourceFiles,
 		Group: config.group, Access: config.access, routeEnv: environment}
 	// Loading occurs before the server chooses dev mode. Contracts must bind in both.

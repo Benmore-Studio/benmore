@@ -4,15 +4,8 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
-
-// attachDetachRe matches ATTACH/DETACH [DATABASE] as a whole word, case-
-// insensitive - used to reject cross-tenant database attachment on the
-// raw sql write path. \b boundaries so columns/identifiers like
-// "attachment" or "detached_at" aren't falsely flagged.
-var attachDetachRe = regexp.MustCompile(`(?i)\b(ATTACH|DETACH)\b`)
 
 // validateTenantWriteSQL is the whole gate for one caller-written write
 // statement (MCP sql write:true): ATTACH/DETACH and load_extension refused
@@ -20,10 +13,14 @@ var attachDetachRe = regexp.MustCompile(`(?i)\b(ATTACH|DETACH)\b`)
 // is received and again by the app process before it runs it, with the same
 // messages.
 func validateTenantWriteSQL(stmt string) error {
+	if strings.IndexByte(stmt, 0) >= 0 {
+		return fmt.Errorf("the statement holds a NUL byte")
+	}
 	// ATTACH would reach another database file from this connection; the
-	// engine-level SQLITE_LIMIT_ATTACHED=0 backstops it. Word-boundary match
-	// so a column named e.g. "attachment" isn't caught.
-	if attachDetachRe.MatchString(stmt) {
+	// engine-level SQLITE_LIMIT_ATTACHED=0 backstops it. The word is looked for
+	// among the tokens SQLite itself would read as code, so a value that holds
+	// it is data.
+	if sqliteHasBareWord(stmt, "ATTACH", "DETACH") {
 		return fmt.Errorf("ATTACH/DETACH DATABASE is not permitted - it would cross tenant boundaries. Each app's SQL is scoped to its own database.")
 	}
 	// load_extension() would be RCE if the driver ever allowed extensions.
@@ -70,7 +67,7 @@ func validateSQLWriteStatement(stmt string) error {
 		return fmt.Errorf("statement is empty")
 	}
 	if len(statements) > 1 {
-		return fmt.Errorf("sql(write:true) runs exactly one statement; found %d. Send each statement in its own call", len(statements))
+		return fmt.Errorf("sql(write:true) runs exactly one statement; found %d. Send each statement in its own call. To run several together or not at all, put them in a flow with `transaction: true`, or have the app owner load a file with `benmore import <app> --sql <file>` (one transaction; other writes wait while it runs)", len(statements))
 	}
 	toks := statements[0]
 	verb := sqlMainVerb(toks)

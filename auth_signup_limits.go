@@ -93,18 +93,30 @@ func signupSendsMail(app *App) bool {
 
 // signupRateLimited spends one sign-up from the client's budget and, when the
 // sign-up sends mail, one from the mailbox's. The address budget is checked
-// first, so a client past its own limit can't also use up a mailbox's.
-func signupRateLimited(app *App, r *http.Request, email string) (retryAfter time.Duration, limited bool) {
+// first, so a client past its own limit can't also use up a mailbox's. When
+// one is spent, refusal says which and how long to wait; "" lets the sign-up
+// go on. Neither depends on whether the address has an account.
+func signupRateLimited(app *App, r *http.Request, email string) (refusal string, retryAfter time.Duration) {
 	rate, window := signupIPLimit(app)
 	if ok, retry, _ := signupIPLimiterFor(rate, window).Check(appLimiterKey(app, "signup-ip", clientRateBucket(clientIP(r)))); !ok {
-		return retry, true
+		return "Too many sign-ups from this network. " + tryAgainIn(retry), retry
 	}
 	if signupSendsMail(app) {
 		if ok, retry, _ := signupMailboxLimiter.Check(appLimiterKey(app, "signup-mb", mailboxRateKey(email))); !ok {
-			return retry, true
+			return "Too many sign-ups for this mailbox (addresses that differ only after + count as one). " + tryAgainIn(retry), retry
 		}
 	}
-	return 0, false
+	return "", 0
+}
+
+// tryAgainIn is the closing sentence of a limit's refusal, in whole minutes
+// rounded up so a person who waits that long gets through.
+func tryAgainIn(wait time.Duration) string {
+	minutes := int((wait + time.Minute - 1) / time.Minute)
+	if minutes <= 1 {
+		return "Try again in 1 minute."
+	}
+	return fmt.Sprintf("Try again in %d minutes.", minutes)
 }
 
 // mailboxRateKey maps an address to the inbox its mail lands in, as far as

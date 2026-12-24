@@ -6,6 +6,7 @@
     "sql_refresh",
     "job_notes",
     "yaml_example",
+    "refuse_a_write",
     "hint",
     "when_conditions",
     "default_payloads",

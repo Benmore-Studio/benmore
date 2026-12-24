@@ -494,7 +494,7 @@ func htmlScaffoldAuthStepPages(title string) []scaffoldPage {
          sign-out. -->
     <section id="mfa-setup" data-testid="mfa-setup" class="`+scaffoldAuthCard+`">
       <h1 class="text-2xl font-semibold tracking-tight">Set up two-factor sign-in</h1>
-      <p class="`+scaffoldAuthNote+`">Your account needs a second step at sign-in. Add this key to an authenticator app (1Password, Google Authenticator, Authy), then enter the 6-digit code it shows.</p>
+      <p class="`+scaffoldAuthNote+`">Your account needs a second step at sign-in. Scan this code with an authenticator app (1Password, Google Authenticator, Authy) or type the key below it, then enter the 6-digit code it shows.</p>
       `+scaffoldAuthError+`
       <form id="mfa-setup-password-form" method="POST" class="space-y-4" data-testid="mfa-setup-password-form" hidden>
         <p class="`+scaffoldAuthNote+`">Enter your password to begin. If you sign in without one (Google, a passkey), sign out and sign in again instead.</p>
@@ -506,6 +506,7 @@ func htmlScaffoldAuthStepPages(title string) []scaffoldPage {
         <button type="submit" data-testid="mfa-setup-password-submit" class="`+scaffoldAuthButton+`">Continue</button>
       </form>
       <div class="mfa-key space-y-2" hidden>
+        <img class="mfa-qr mx-auto rounded bg-white p-2" width="200" height="200" alt="QR code of the key below" data-testid="mfa-setup-qr" hidden>
         <code class="mfa-secret block p-2 rounded bg-zinc-100 dark:bg-zinc-800 text-sm break-all" data-testid="mfa-setup-secret"></code>
         <a class="mfa-link text-sm `+scaffoldAuthLink+`" data-testid="mfa-setup-link" hidden>Open in an authenticator app on this device</a>
         <p class="`+scaffoldAuthNote+`">Backup codes: each signs you in once if you lose your authenticator. Save them now; they are not shown again.</p>
@@ -525,12 +526,14 @@ func htmlScaffoldAuthStepPages(title string) []scaffoldPage {
       <h1 class="text-2xl font-semibold tracking-tight">Enter your code</h1>
       <p class="`+scaffoldAuthNote+`">We sent you a 6-digit code. It expires in 10 minutes.</p>
       `+scaffoldAuthError+`
+      <div class="success text-sm text-green-700 dark:text-green-400" role="status" hidden></div>
       <input type="hidden" name="next" value="">
 `+codeField("code", "verify-otp-code")+`      <button type="submit" data-testid="verify-otp-submit" class="`+scaffoldAuthButton+`">Verify</button>
+      <button type="submit" formaction="/verify-otp/resend" formnovalidate data-testid="verify-otp-resend" class="text-sm `+scaffoldAuthLink+`">Send a new code</button>
       `+scaffoldAuthBack+`
     </form>
 `)},
-		{"static/forgot-password.html", page("Reset your password", `    <!-- Password recovery, step 1. POST /forgot-password emails a one-hour
+		{"static/forgot-password.html", page("Reset your password", `    <!-- Password recovery, step 1. POST /forgot-password emails a
          link to /reset-password (when the address has an account) and comes
          back here with ?success=. auth.password_reset: false turns this off. -->
     <form id="forgot-password-form" method="POST" action="/forgot-password" data-testid="forgot-password-form" class="`+scaffoldAuthCard+`">
@@ -763,6 +766,8 @@ export async function initMFASetup() {
       return;
     }
     if (passwordForm) passwordForm.hidden = true;
+    const qr = root.querySelector('.mfa-qr') as HTMLImageElement | null;
+    if (qr && setup.qr_png) { qr.src = setup.qr_png; qr.hidden = false; }
     const secret = root.querySelector('.mfa-secret');
     if (secret) secret.textContent = setup.secret;
     const link = root.querySelector('.mfa-link') as HTMLAnchorElement | null;
@@ -954,6 +959,84 @@ export function reconcileList<T>(
     const cur = container.children[i];
     if (cur !== node) container.insertBefore(node, cur || null);
   });
+}
+
+// patch makes root's children match html and touches only what differs, so a
+// form that re-renders while someone types keeps its focus, caret, scroll
+// place and listeners. Children are matched by data-key, then id, then tag in
+// order: give repeated rows a data-key.
+//
+//   patch(root, String(rowsHTML)); // instead of root.innerHTML = rowsHTML
+//
+// What a person typed stays until the html names another value: patch never
+// writes the value of the focused field, and leaves a field alone when its
+// value attribute did not change. To clear one, set its .value yourself.
+export function patch(root: Element, html: string): void {
+  const next = document.createElement('template');
+  next.innerHTML = String(html);
+  const focused = document.activeElement;
+  patchChildren(root, next.content);
+  // A row that changed places lost its focus on the way.
+  if (focused instanceof HTMLElement && focused !== document.activeElement && root.contains(focused)) focused.focus({ preventScroll: true });
+}
+
+const keyOf = (node: Node): string => {
+  if (!(node instanceof Element)) return node.nodeName;
+  const key = node.getAttribute('data-key');
+  return node.nodeName + (key ? ' key ' + key : node.id ? ' id ' + node.id : '');
+};
+
+function patchChildren(from: Element, to: Node): void {
+  const olds = new Map<string, ChildNode[]>();
+  for (const old of Array.from(from.childNodes)) olds.set(keyOf(old), [...(olds.get(keyOf(old)) || []), old]);
+  const pairs = Array.from(to.childNodes, (want) => ({ want, have: olds.get(keyOf(want))?.shift() }));
+  for (const left of olds.values()) for (const old of left) old.remove();
+  let at = from.firstChild; // every child before it is done
+  for (const { want, have } of pairs) {
+    if (!have) {
+      from.insertBefore(want, at);
+      continue;
+    }
+    // Text steps aside for an element, which would lose its focus.
+    while (at && at !== have && !(at instanceof Element)) {
+      const text: ChildNode = at;
+      at = text.nextSibling;
+      text.remove(); // its turn comes
+    }
+    if (have === at) at = have.nextSibling;
+    else from.insertBefore(have, at);
+    patchNode(have, want);
+  }
+}
+
+function patchNode(have: ChildNode, want: ChildNode): void {
+  if (have.isEqualNode(want)) return;
+  if (!(have instanceof Element) || !(want instanceof Element)) {
+    have.nodeValue = want.nodeValue;
+    return;
+  }
+  const changed = (name: string) => have.getAttribute(name) !== want.getAttribute(name);
+  const value = changed('value'), checked = changed('checked'), selected = changed('selected');
+  for (const { name } of Array.from(have.attributes)) if (!want.hasAttribute(name)) have.removeAttribute(name);
+  for (const { name, value: v } of Array.from(want.attributes)) if (have.getAttribute(name) !== v) have.setAttribute(name, v);
+  const focused = have === document.activeElement;
+  if (have instanceof HTMLTextAreaElement) {
+    const text = want.textContent || '';
+    if (have.defaultValue !== text) {
+      have.defaultValue = text;
+      if (!focused) have.value = text;
+    }
+    return;
+  }
+  if (have instanceof HTMLInputElement) {
+    if (checked) have.checked = want.hasAttribute('checked');
+    if (value && !focused && have.type !== 'file') have.value = want.getAttribute('value') || '';
+    return;
+  }
+  if (have instanceof HTMLOptionElement && selected && have.closest('select') !== document.activeElement) {
+    have.selected = want.hasAttribute('selected');
+  }
+  patchChildren(have, want);
 }
 `
 
@@ -1152,17 +1235,18 @@ export const auth: {
   signUp(fields: { email: string; password: string; [extraField: string]: unknown }): Promise<User | null>;
   signOut(): Promise<void>;
   refreshMe(): Promise<User | null>;
+  passwordProblem(password: string): string | null;
   passkey: {
     supported(): boolean;
     signIn(): Promise<User | null>;
   };
 };
 export const mfa: {
-  enroll(password?: string): Promise<{ secret: string; otpauth_uri: string; backup_codes: string[] }>;
+  enroll(password?: string): Promise<{ secret: string; otpauth_uri: string; qr_png?: string; backup_codes: string[] }>;
   verify(code: string): Promise<{ status: 'mfa_enabled'; token?: string; user_id?: number; email?: string }>;
 };
 export const users: {
-  list(opts?: { limit?: number; offset?: number }): Promise<User[]>;
+  list(opts?: { limit?: number; offset?: number; include_deactivated?: boolean }): Promise<User[]>;
   get(id: number): Promise<User>;
 };
 `

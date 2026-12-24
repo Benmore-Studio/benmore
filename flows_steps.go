@@ -9,6 +9,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,9 +46,9 @@ func stepFailureHint(name, stepType, errMsg string) string {
 	// before it acts (unresolvedRefsBeforeEffect); its usual hint (the SQL
 	// engine's message, the mail provider's settings) would point away from
 	// the cause.
-	if strings.Contains(em, "unresolved template reference") {
+	if strings.Contains(em, "unresolved template reference") || strings.Contains(em, flowNoValueText) {
 		if did := unresolvedRefStepOutcome[stepType]; did != "" {
-			return prefix + "A `${{ }}` reference in the step had no value, so " + did + ". step_error names the reference. Give an optional value a fallback (`${{ params.note || '' }}` or `| default:''`). A step's output is `${{ steps.<id>.outputs.<column> }}`: check the step id and that its SELECT or RETURNING list has the column."
+			return prefix + "A `${{ }}` reference in the step had no value, so " + did + ". step_error names the reference. Give an optional value a fallback (`${{ params.note || '' }}` or `| default:''`). A step's output is `${{ steps.<id>.outputs.<column> }}`: check the step id and that its SELECT or RETURNING list has the column. A query that returned no row has no columns to read. An `${{ env.NAME }}` is set with `benmore env set NAME=value`."
 		}
 	}
 	switch stepType {
@@ -64,18 +68,30 @@ func stepFailureHint(name, stepType, errMsg string) string {
 			return prefix + "The step has no SQL statement to run. Write it as `with.query` (or `query:` at the step root); `with.sql` is not read, and a text that is only a comment is not a statement."
 		case strings.Contains(em, "unique constraint failed"):
 			return prefix + "Duplicate-key violation. Add `ON CONFLICT (...) DO NOTHING` or `ON CONFLICT (...) DO UPDATE SET ...` to make the upsert idempotent, OR pre-check existence before the INSERT."
+		case strings.Contains(em, "foreign key constraint failed"):
+			return prefix + "A foreign key names a row that is not there: an INSERT or UPDATE gave an id its parent table does not have, or a DELETE removed a row other rows still point to. Check the id the step sends, write the parent first, or delete the child rows first."
+		case strings.Contains(em, "expect_rows assertion failed"):
+			return prefix + "The statement ran but matched a number of rows the step's `expect_rows` does not allow. Check its WHERE values: an id that is not there, a row somebody else owns, or a state that has already changed. To answer a status of your own (404, 409), leave `expect_rows` out and test the step in an `if:`: `steps.<id>.outputs.rows` for a query, `steps.<id>.outputs.rows_affected` for a write without RETURNING."
+		case strings.Contains(em, "is locked"), strings.Contains(em, "sqlite_busy"):
+			return prefix + "Another write held the database for too long. Send the request again. If it happens often, keep write transactions short: move `run: api`, `run: email` and other slow steps out of a `transaction: true` flow."
 		}
 		return prefix + "Read step_error above for the SQL engine's exact message. Common causes: typo in column/table name, missing migration (push schema.prisma), or a NOT NULL column without a default."
 	case "api":
 		switch {
-		case strings.Contains(em, "ssrf"), strings.Contains(em, "blocked"):
+		case strings.Contains(em, "context canceled"):
+			return prefix + "The caller closed the connection before the upstream answered, so the call was stopped. Nothing is wrong with the request. For work that must finish, use `mode: async` on the route or `run: enqueue`."
+		case strings.Contains(em, "url is empty"), strings.Contains(em, "not an absolute http(s) url"):
+			return prefix + "`url:` must render an absolute address (`https://host/path`). Check the value it is built from: an `${{ env.NAME }}` is set with `benmore env set NAME=value`, and a stored address needs its `https://`."
+		case strings.Contains(em, "did not resolve"):
+			return prefix + "The host name has no address (DNS), so nothing was sent. Check the spelling of the host in `url:`, or the value that holds it."
+		case strings.Contains(em, "security: blocked"):
 			return prefix + "Outbound URL was blocked by the SSRF guard. The framework refuses to hit private IP ranges (10.0/8, 172.16/12, 192.168/16, 169.254/16) from app code. Use a public endpoint."
 		case strings.Contains(em, "paginate:"):
 			return prefix + "The step's `with.paginate` block cannot be run as written. `strategy` is `cursor` (the default) or `page`; the cursor strategy needs `cursor_field`, the dotted path of the next cursor in each answer. See api(at:\"flows\") → checked_values."
 		case strings.Contains(em, "success_when failed"):
 			return prefix + "The HTTP status was 2xx but the success_when: predicate evaluated false. Inspect the response shape via `steps.<id>.outputs.body` or `.json` - many APIs return 200 with an error envelope (status:'error', code:'forbidden', etc.)."
-		case strings.Contains(em, "returned 4"), strings.Contains(em, "returned 5"):
-			return prefix + "Upstream returned an error status. Check the `sign:` recipe (auth) and the URL. If this is OAuth, verify the credentials are set in env.yaml."
+		case apiReturnedStatusRe.MatchString(em):
+			return prefix + apiStatusHint(apiReturnedStatusRe.FindStringSubmatch(em)[1], strings.Contains(em, "%2f"))
 		case strings.Contains(em, "context deadline exceeded"), strings.Contains(em, "timeout"):
 			return prefix + "Upstream timed out. Default HTTP timeout is 30s; raise it with `timeout: 570s` under the api step's `with:` (or at step level). A synchronous flow also has its own limit (`on.request.timeout`, 30s by default, at most 95s hosted), which cuts the call. If it legitimately takes longer, add `mode: async` on the route's `on.request` block so the flow runs in the background and the HTTP handler returns 202 immediately."
 		}
@@ -90,8 +106,24 @@ func stepFailureHint(name, stepType, errMsg string) string {
 		if strings.Contains(em, "attachment") {
 			return prefix + "An attachment the step declares could not be built, so nothing was sent. `with.attachments` is a list of `{ filename, content, content_type }`; `content` is the file's bytes as base64 (use `| base64` to encode text a step produced) and must not render empty. There is no `path:` key."
 		}
+		switch {
+		case strings.Contains(em, "`to` is empty"):
+			return prefix + "`with.to` rendered empty, so there was nobody to send to. Run the step only when there is an address: `if: ${{ steps.<id>.outputs.email }}`."
+		case strings.Contains(em, "recipient list"), strings.Contains(em, "invalid recipient"), strings.Contains(em, "email address exceeds"), strings.Contains(em, "email recipient exceeds"):
+			return prefix + "`with.to`, `cc` or `bcc` is not a list of email addresses. Write one address, or several joined with commas, and check the stored value it is built from."
+		case strings.Contains(em, "is suppressed"):
+			return prefix + "The recipient bounced or reported an earlier message, so no more mail goes to that address. `benmore email <app>` lists the suppressed addresses."
+		case strings.Contains(em, "paused"), strings.Contains(em, "quota"), strings.Contains(em, "limit"):
+			return prefix + "The app's email is paused or has reached its limit, so nothing was sent. `benmore email <app>` shows the state and when it resets."
+		}
 		return prefix + "Email send failed. Verify EMAIL_FROM is a verified sending domain (hosted platform) or, off-platform, that SMTP credentials work. `describe_auth` shows the email config."
 	case "sms":
+		switch {
+		case strings.Contains(em, "invalid recipient"):
+			return prefix + "`with.to` is not a phone number in E.164 form (`+14155550123`: a plus sign, the country code and the number, no spaces). Store numbers in that form."
+		case strings.Contains(em, "paused"), strings.Contains(em, "quota"), strings.Contains(em, "limit"):
+			return prefix + "The app's text messages are paused or have reached a limit, so nothing was sent. `benmore sms <app>` shows the state."
+		}
 		return prefix + "SMS send failed. On the hosted platform every app can text via the shared number - check `benmore sms <app>` for quota/pause state, that `to:` is E.164 (+1...) and within the allowed calling prefixes, and that the per-recipient velocity cap (5 / 10 min) isn't tripped. Self-hosted: set SMS_ACCOUNT_SID/SMS_AUTH_TOKEN (Twilio) or SMS_WEBHOOK_URL."
 	case "webhook":
 		return prefix + "Webhook delivery failed. Same diagnostics as `run: api` (network, status code, SSRF guard). If the receiver requires HMAC, use `run: api` with a `sign:` recipe instead - `run: webhook` is the legacy unsigned path."
@@ -151,12 +183,36 @@ func stepFailureHint(name, stepType, errMsg string) string {
 // step stopped on a reference with no value. Only types that check before
 // acting are listed; sql_dynamic keeps its own hint in stepFailureHint.
 var unresolvedRefStepOutcome = map[string]string{
+	"compute":    "the function did not run",
+	"api":        "nothing was sent",
+	"webhook":    "nothing was sent",
 	"sql":        "the statement did not run and nothing was written",
 	"email":      "nothing was sent",
 	"sms":        "nothing was sent",
 	"enqueue":    "no job was queued",
 	"ws":         "nothing was sent to the room",
 	"transcribe": "the file was not fetched or transcribed",
+}
+
+// flowNoValueText is how an outbound step's error says that a reference had no
+// value (flowOutboundMissingRefs).
+const flowNoValueText = "had no value in scope"
+
+var apiReturnedStatusRe = regexp.MustCompile(`returned ([45]\d\d)\b`)
+
+// apiStatusHint is what to do about an upstream's error status.
+func apiStatusHint(status string, encodedSlash bool) string {
+	switch {
+	case status == "401" || status == "403":
+		return "The upstream refused the credentials (" + status + "). Check the step's `sign:` or `auth:` and that the env value it reads is the one the service issued."
+	case status == "404" && encodedSlash:
+		return "The upstream has no such address (404). A value placed in a URL path is sent as one segment, so a `/` in it went out as `%2F`. Store the full address and use it as the whole `url:`, or write one reference per path segment."
+	case status == "404":
+		return "The upstream has no such address or record (404). Check the URL and the ids in it."
+	case status == "408" || status == "429" || status[0] == '5':
+		return "The upstream is busy or failing (" + status + "). Repeat a call that is safe to repeat with `retry:` on the step, or run the flow as a job with `on.request.max_attempts`."
+	}
+	return "The upstream refused the request (" + status + "); its own message is in step_error. To handle a status you expect, list it in `with.handled_statuses` and test `steps.<id>.outputs.status`."
 }
 
 func executeSteps(ctx *FlowContext, steps []FlowStep) {
@@ -188,6 +244,7 @@ func executeSteps(ctx *FlowContext, steps []FlowStep) {
 		// step and let the flow carry on as if it had succeeded (the write
 		// gate refuses the value, flowStepRetryProblems).
 		retries := max(step.Retry, 1)
+		started := time.Now()
 		if ctx.command != nil && step.Retry != 0 && step.Retry != 1 {
 			ctx.Error = fmt.Errorf("command runtime refuses retries")
 			return
@@ -218,6 +275,7 @@ func executeSteps(ctx *FlowContext, steps []FlowStep) {
 			}
 		}
 
+		traceFlowStep(ctx, &step, started, err)
 		ctx.StepsRun++
 		if ctx.Stopped && ctx.errorResponse {
 			// A nested handler answered the request. Preserve its original
@@ -225,6 +283,9 @@ func executeSteps(ctx *FlowContext, steps []FlowStep) {
 			return
 		}
 		if err != nil {
+			if ctx.continuePastFailure(&step, err) {
+				continue
+			}
 			ctx.Error = err
 			// An if block or a loop fails when a step inside it failed, and
 			// that step has already named itself. Keep its name and type, so
@@ -275,19 +336,19 @@ func executeSteps(ctx *FlowContext, steps []FlowStep) {
 				// public flow's handler may return `${{ error }}` to anonymous
 				// callers.
 				ctx.Data["error"] = serverErrorText(flowFailureText(ctx, err))
-				ctx.markErrorValueTaint(&step)
+				ctx.markErrorValueTaint("error", &step)
 				// A handler shares HTTP and value/security state but starts
 				// with fresh error/control state. It still runs outside Tx:
 				// handler writes are durable independently of the failed run.
 				// The HTTP writer may be the transaction's private buffer.
 				errCtx := &FlowContext{
-					App: ctx.App, Session: ctx.Session, Request: ctx.Request, Writer: ctx.Writer,
+					App: ctx.App, flowName: ctx.flowName, Session: ctx.Session, Request: ctx.Request, Writer: ctx.Writer,
 					privateResponse: ctx.privateResponse, verifiedRequest: ctx.verifiedRequest, apiClient: ctx.apiClient,
 					Data: ctx.Data, Params: ctx.Params, NullParams: ctx.NullParams,
 					RequestKeys: ctx.RequestKeys, SecretKeys: ctx.SecretKeys, SQLTextKeys: ctx.SQLTextKeys, requestStepSources: ctx.requestStepSources, computedKeys: ctx.computedKeys,
 					Writes: ctx.Writes, lazyShadow: ctx.lazyShadow, parallelOutputs: ctx.parallelOutputs, reachedSteps: ctx.reachedSteps,
-					mcpReadConn: ctx.mcpReadConn, mcpReadKey: ctx.mcpReadKey, queuedBody: ctx.queuedBody, requestOnlyParams: ctx.requestOnlyParams,
-					execCtx: ctx.execCtx, timeLimit: ctx.timeLimit, backgroundRun: ctx.backgroundRun,
+					mcpReadConn: ctx.mcpReadConn, mcpReadKey: ctx.mcpReadKey, queuedBody: ctx.queuedBody, requestOnlyParams: ctx.requestOnlyParams, oauthTokens: ctx.oauthTokens,
+					execCtx: ctx.execCtx, timeLimit: ctx.timeLimit, backgroundRun: ctx.backgroundRun, respondSkipped: ctx.respondSkipped, runLog: ctx.runLog,
 				}
 				executeSteps(errCtx, step.OnError)
 				ctx.StepsRun += errCtx.StepsRun
@@ -303,6 +364,46 @@ func executeSteps(ctx *FlowContext, steps []FlowStep) {
 			return
 		}
 	}
+}
+
+// continuePastFailure lets a run go on after a step with
+// `continue_on_error: true` has failed all its attempts. The failure's
+// redacted text is what the step leaves behind, as `steps.<id>.outputs.error`
+// and nothing else: its other outputs are absent, so `outputs.rows` is a
+// missing list and never a map that reads as rows. The run's own result stays
+// clean, so a background run that got past the failure counts as done.
+//
+// Never in a transaction or an approved command, whose writes stand or fall
+// together, nor for a connector read, whose answer would look complete; the
+// write gate refuses those (flowContinueOnErrorProblem) and this is the
+// backstop. A run that has ended (answered, out of time, an answer cut off, a
+// read that could not be audited) has nothing to go on with, and a body the
+// caller sent is the caller's to fix.
+func (ctx *FlowContext) continuePastFailure(step *FlowStep, err error) bool {
+	if !step.ContinueOnError || ctx.command != nil || ctx.mcpReadConn != nil || ctx.Tx != nil ||
+		ctx.Stopped || ctx.responseAborted || ctx.readAuditErr != nil || ctx.timeLimitReached() {
+		return false
+	}
+	var rolledBack *flowTransactionRolledBackError
+	if _, tooLarge := requestBodyTooLarge(err); tooLarge || errors.As(err, &rolledBack) {
+		return false
+	}
+	ctx.takeMissingRefs()
+	text := serverErrorText(flowFailureText(ctx, err))
+	if step.Name != "" {
+		key := step.Name + ".error"
+		ctx.DataMu.Lock()
+		ctx.clearStepOutputLocked(step.Name)
+		ctx.Data[key] = text
+		ctx.DataMu.Unlock()
+		ctx.markErrorValueTaint(key, step)
+		ctx.markParallelOutput(step.Name)
+		ctx.flatCache.invalidate()
+	}
+	// A step inside the tolerated one has named itself as the failed step.
+	ctx.FailedStep, ctx.FailedType = "", ""
+	log.Printf("FLOW STEP FAILED, CONTINUING [%s] %s", ctx.runLog.place(step), text)
+	return true
 }
 
 func executeStep(ctx *FlowContext, step *FlowStep) error {
@@ -381,6 +482,8 @@ func executeStep(ctx *FlowContext, step *FlowStep) error {
 		err = execStepBroadcast(ctx, step)
 	case "notify":
 		err = execStepNotify(ctx, step)
+	case "log":
+		err = execStepLog(ctx, step)
 	case "enqueue":
 		err = execStepEnqueue(ctx, step)
 	case "email":
@@ -416,6 +519,10 @@ func executeStep(ctx *FlowContext, step *FlowStep) error {
 		err = execStepExportDOCX(ctx, step)
 	case "purge_current_user":
 		err = execStepPurgeCurrentUser(ctx, step)
+	case "end_sessions":
+		err = execStepEndSessions(ctx, step)
+	case "oauth_token":
+		err = execStepOAuthToken(ctx, step)
 	case "transcribe":
 		err = execStepTranscribe(ctx, step)
 	case "revoke_user_sessions":
@@ -481,18 +588,49 @@ func executeStep(ctx *FlowContext, step *FlowStep) error {
 	// block's own condition when no branch step ran, and `run: redirect`,
 	// which has answered by now (flows_condition_missing_ref_test.go).
 	if missing := ctx.takeMissingRefs(); len(missing) > 0 {
-		return unresolvedStepRefsError(step, missing)
+		return ctx.unresolvedStepRefsError(step, missing)
 	}
 	return nil
+}
+
+// emptyResultText names the queries behind missing references that ran and
+// returned no row, whose columns therefore have no value ("" when there are
+// none): the usual cause, which a reader otherwise looks for in the step ids.
+func (ctx *FlowContext) emptyResultText(missing []string) string {
+	ctx.DataMu.Lock()
+	defer ctx.DataMu.Unlock()
+	var names []string
+	for _, ref := range missing {
+		root, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(ref), "steps."), ".")
+		if rows, ok := ctx.Data[root].([]map[string]any); ok && len(rows) == 0 {
+			if name := strconv.Quote(flowStepDisplayName(root)); !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "step " + strings.Join(names, " and ") + " returned no rows, so its columns have no value: answer 404 first with an `if: ${{ !steps.<id>.outputs.rows }}` block, or give the reference a fallback (`${{ steps.<id>.outputs.name || '' }}`)"
 }
 
 // unresolvedStepRefsError is a step's failure when its templates referenced
 // values that were not in scope. missing holds the author's reference text,
 // never a resolved value.
-func unresolvedStepRefsError(step *FlowStep, missing []string) error {
+func (ctx *FlowContext) unresolvedStepRefsError(step *FlowStep, missing []string) error {
 	stepLabel := flowStepDisplayName(step.Name)
 	if stepLabel == "" {
 		stepLabel = step.Type
+	}
+	cause := ctx.emptyResultText(missing)
+	if ctx.respondSkipped {
+		if cause != "" {
+			cause += ". "
+		}
+		cause += "This run is in the background, where a respond step does nothing and does not stop the flow, so the steps after it run too"
+	}
+	if cause != "" {
+		return fmt.Errorf("unresolved template reference(s) in step %q: %s - %s", stepLabel, strings.Join(missing, ", "), cause)
 	}
 	return fmt.Errorf(
 		"unresolved template reference(s) in step %q: %s - "+
@@ -519,7 +657,7 @@ func unresolvedStepRefsError(step *FlowStep, missing []string) error {
 // and a job would be queued carrying it. nil when every reference resolved.
 func (ctx *FlowContext) unresolvedRefsBeforeEffect(step *FlowStep) error {
 	if missing := ctx.takeMissingRefs(); len(missing) > 0 {
-		return unresolvedStepRefsError(step, missing)
+		return ctx.unresolvedStepRefsError(step, missing)
 	}
 	return nil
 }

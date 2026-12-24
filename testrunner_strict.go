@@ -332,7 +332,7 @@ type appTestProblem struct {
 	// bad_value or empty_setup.
 	Kind string
 	Key  string // the key the problem is about, when it is about one
-	In   string // unknown_key: the mapping holding it (test, setup, step, expect, files, users)
+	In   string // unknown_key: the mapping holding it (test, setup, step, expect, files, users, mock_api)
 	Line int    // 0 when the test has no source line (a generated test)
 	Text string
 }
@@ -440,6 +440,12 @@ func appTestCaseProblems(tc AppTestCase, node *yaml.Node) []appTestProblem {
 			out = append(out, found)
 		}
 	}
+	for i, mock := range tc.MockAPI {
+		if key, text := mock.problem(); text != "" {
+			out = append(out, appTestProblem{Kind: "bad_value", Key: "mock_api." + key, In: "mock_api", Line: lineOf("mock_api", i),
+				Text: fmt.Sprintf("`mock_api` entry %d %s", i+1, text)})
+		}
+	}
 	for i, setup := range tc.Setup {
 		if strings.TrimSpace(setup.SQL) == "" {
 			out = append(out, appTestProblem{Kind: "empty_setup", Line: lineOf("setup", i),
@@ -520,8 +526,8 @@ func appTestKeyPlace(path []any) (in, place string) {
 	index, _ := path[1].(int)
 	entry := fmt.Sprintf("step %d", index+1)
 	in = "step"
-	if list == "setup" {
-		entry, in = fmt.Sprintf("setup entry %d", index+1), "setup"
+	if list == "setup" || list == "mock_api" {
+		entry, in = fmt.Sprintf("%s entry %d", list, index+1), list
 	}
 	if len(path) == 2 {
 		return in, entry

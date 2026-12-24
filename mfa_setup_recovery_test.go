@@ -49,7 +49,7 @@ func mfaRecoverySetup(t *testing.T, mux *http.ServeMux, token string) string {
 func mfaRecoveryReset(t *testing.T, app *App, email string) {
 	t.Helper()
 	const reset = "synthetic-mfa-recovery-link"
-	if !storeResetLink(app.DB, email, reset) {
+	if !storeResetLink(app.DB, email, reset, time.Hour) {
 		t.Fatal("could not store synthetic reset link")
 	}
 	form := url.Values{"token": {reset}, "password": {"Recovered!Password2"}, "confirm": {"Recovered!Password2"}}

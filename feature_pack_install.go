@@ -129,7 +129,7 @@ func PlanFeatureInstallWithOptions(dir string, pack FeaturePack, files map[strin
 			if opts.Replace {
 				plan.FileUpdates = append(plan.FileUpdates, filepath.ToSlash(p))
 			} else {
-				plan.Collisions = append(plan.Collisions, p+": file exists")
+				plan.Collisions = append(plan.Collisions, p+": file exists; --replace (replace:true) overwrites it")
 				delete(schemaWrites, clean)
 			}
 			continue

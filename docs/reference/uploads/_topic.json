@@ -7,12 +7,14 @@
     "ownership_persistence",
     "refused_create_files",
     "transform_security",
+    "image_transforms",
     "summary",
     "storage_backends",
     "storage_allowance",
     "size_limits",
     "private_ownership",
     "public_vs_private",
+    "save_reference",
     "deletion_example",
     "private_deletion",
     "public_deletion",
@@ -20,6 +22,7 @@
     "sdk_upload",
     "files_endpoint",
     "multipart_bodies",
+    "anonymous_upload",
     "js_snippet",
     "gotchas"
   ]

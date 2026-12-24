@@ -349,6 +349,8 @@ Headers.prototype.get = function (k) { var v = this.m[k.toLowerCase()]; return v
 Headers.prototype.forEach = function (fn) { for (var k in this.m) fn(this.m[k], k); };
 var document = { querySelector: function (sel) { return sel === 'meta[name="csrf-token"]' ? { content: csrfToken } : null; } };
 function observeSessionResponse() {}
+function observeTenantRefusal() {}
+function setTenantHeader() {}
 function captureRequest() {}
 async function fetch(url, init) {
   init = init || {};

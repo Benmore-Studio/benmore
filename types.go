@@ -24,6 +24,9 @@ type App struct {
 	// errorDeliveryOff keeps a `benmore test` run's reports local: the copy
 	// keeps env.yaml, so SENTRY_DSN and ERROR_SLACK_WEBHOOK are live in it.
 	errorDeliveryOff atomic.Bool
+	// testOutbound answers the flows' outbound calls while a `benmore test`
+	// case with `mock_api:` runs (testrunner_mocks.go); nil in a served app.
+	testOutbound atomic.Pointer[http.Client]
 	// jobsInProcess counts processNextJob calls in progress: the worker's
 	// and a test flush's. FlushJobs waits for it to reach zero, so a job the
 	// worker claimed first has finished when the flush returns.
@@ -99,6 +102,9 @@ type App struct {
 	// MCPLocal is `benmore serve --mcp-local`: the connector resource is
 	// http://localhost:<port>/api/_mcp (mcp_local_serve.go).
 	MCPLocal, MCPLocalWrites bool
+	// flowWarningsLogged is the list the last load wrote to the app log
+	// (logFlowWarnings). Loads of one app run one at a time.
+	flowWarningsLogged []string
 	// Optional hosting metadata, populated by the platform layer when present
 	// (all zero/empty in a self-hosted build). Drives the "Built with Benmore"
 	// badge when set.
@@ -119,6 +125,13 @@ type App struct {
 	// per-scheduler-instance stop signal; reloadAppConfig closes it,
 	// StartCronScheduler creates a fresh one.
 	CronStop chan struct{}
+	// cronSchedule is the running scheduler's state; the one that replaces it
+	// on a hot reload takes over what it still owed. StartCronScheduler only.
+	cronSchedule *cronState
+	// cronLog counts the cron runs that get no journal line of their own.
+	cronLog cronRunLog
+	// CronOff keeps the scheduler from starting (`benmore serve --no-cron`).
+	CronOff bool
 	// ServerPort is the bound port of the running HTTP server. Set at
 	// StartServer time so subsystems that need to dial localhost (e.g.
 	// to render a page back into a different request context) can find
@@ -300,7 +313,7 @@ func (app *App) IsUUIDTable(table string) bool {
 // Paths are discovered from page type="" attributes at load time.
 // Falls back to conventional defaults if no typed page exists.
 type AuthPaths struct {
-	Login          string // discovered from type="login", default: /login
+	Login          string // auth.login_path (appAuthPaths), else type="login", default: /login
 	Signup         string // discovered from type="signup", default: /signup
 	Logout         string // POST-only, default: /logout
 	ForgotPassword string // discovered from type="forgot-password", default: /forgot-password
@@ -317,7 +330,7 @@ type AuthPaths struct {
 // (backwards compatibility).
 func DiscoverAuthPaths(pages map[string]*Page) *AuthPaths {
 	paths := &AuthPaths{
-		Login:          "/login",
+		Login:          defaultLoginPath,
 		Signup:         "/signup",
 		Logout:         "/logout",
 		ForgotPassword: "/forgot-password",
@@ -364,7 +377,7 @@ func DiscoverAuthPaths(pages map[string]*Page) *AuthPaths {
 	for _, route := range routes {
 		switch pages[route].Type {
 		case "login":
-			assign(&paths.Login, "/login", route)
+			assign(&paths.Login, defaultLoginPath, route)
 		case "signup":
 			assign(&paths.Signup, "/signup", route)
 		case "forgot-password":
@@ -564,7 +577,7 @@ type FeaturesConfig struct {
 	SSE             *bool `yaml:"sse"`              // /sse/events endpoint (default: true)
 	WS              *bool `yaml:"ws"`               // /ws WebSocket endpoint (default: true)
 	Docs            *bool `yaml:"docs"`             // /api/_docs + /docs endpoints (default: true)
-	Testing         *bool `yaml:"testing"`          // testing/QA mode: feedback flag widget + demo password gate (default: false, opt-in)
+	Testing         *bool `yaml:"testing"`          // testing/QA mode: feedback flag widget + demo password gate (default: false, opt-in; `dev`: on for the dev instance only)
 	Feedback        *bool `yaml:"feedback"`         // visitor feedback widget + API WITHOUT the testing posture (no demo gate); survives publish so live apps can collect feedback (default: false, opt-in)
 	Analytics       *bool `yaml:"analytics"`        // per-app analytics beacon + cookie tracking (default: true)
 	AccountSettings *bool `yaml:"account_settings"` // optional account self-service controls (default: true)
@@ -682,13 +695,16 @@ type DesignConfig struct {
 	Nav             map[string]string               `yaml:"nav"`
 	Table           map[string]any                  `yaml:"table"`
 	SEO             map[string]string               // site_name, description, image, url, favicon
-	CSP             map[string]string               // per-directive CSP allowlist extensions - keys: script_src, style_src, img_src, font_src, connect_src, frame_src
+	CSP             map[string]string               // per-directive CSP allowlist extensions - keys: see knownCSPKeys
 	Auth            map[string]string               // domain, otp, redirect
 	PWA             map[string]string               // name, short_name, icon, theme_color, offline
 	Recording       map[string]string               // enabled, production, mask_inputs
+	RequestLog      map[string]string               // client_ip (request_log.go requestLogKeepsIP)
 	Compliance      string                          // app.yaml `compliance:` ("" or complianceHIPAA)
+	AuditMask       auditMask                       // app.yaml `audit: mask:` (audit_mask.go)
 	Push            string                          // app.yaml `push:` (true/false/generic): notifications on the user's devices (webpush.go)
 	PushContact     string                          // app.yaml `push_contact:` (mailto: or https: URL sent to push services)
+	StaticFallback  string                          // app.yaml `static_fallback:`: "" or "index" (index.html for an unknown page path), "404"
 	Features        *FeaturesConfig                 // opt-in/opt-out for admin, search, sse, docs
 	AutoMemberships map[string]AutoMembershipConfig `yaml:"auto_memberships"`
 }
@@ -697,11 +713,14 @@ type DesignConfig struct {
 type Session struct {
 	// accessTables is the app's `table_scopes: access` table set
 	// (accessDecidesTable); nil otherwise.
-	accessTables   map[string]bool
-	connectorGrant bool // code-created delegated identity; never a tenant bypass
-	ID             string
-	UserID         int64
-	Email          string
+	accessTables map[string]bool
+	// undeclaredRoles names the account's roles when roles: declares none of
+	// them, which is why the session holds no scope (scopeDenied).
+	undeclaredRoles []string
+	connectorGrant  bool // code-created delegated identity; never a tenant bypass
+	ID              string
+	UserID          int64
+	Email           string
 	// GroupID is the tenant key from the configured `groups:` table.
 	// It is a string so UUID / slug / opaque-ID tenants work natively.
 	// SQLite's dynamic typing stores both numeric and TEXT values in
@@ -774,6 +793,9 @@ type Session struct {
 	// (mfa_enrollment_gate.go). getSession never returns such a session; only
 	// the enrollment endpoints and the navigation gate see it.
 	mfaEnrollmentPending bool
+	// tenantMoved marks a session on a request that names another tenant than
+	// the session is in (tenant_expectation.go). getSession never returns it.
+	tenantMoved bool
 }
 
 // HasGroup reports whether the session has a non-empty tenant key.
@@ -867,6 +889,7 @@ type RenderContext struct {
 	Request    *http.Request
 	App        *App
 	Page       *Page
+	HeadPage   *Page    // the page with its title, description and image rendered; set by RenderTemplate
 	QueryCount int      // N+1 detection: number of queries executed during render
 	QueryLog   []string // N+1 detection: SQL of each query (dev mode only, truncated to 200 chars)
 }

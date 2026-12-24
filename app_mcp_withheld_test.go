@@ -68,9 +68,19 @@ func TestStaleMCPReviewWithholdsOnlyTheConnector(t *testing.T) {
 		t.Fatalf("status hides the withheld connector: %+v", st)
 	}
 	notice := appMCPConnectorWithheldNotice(dir)
-	if !strings.Contains(notice, "connector is off") || !strings.Contains(notice, "benmore mcp review <appdir> --reviewed") {
-		t.Fatalf("notice: %q", notice)
+	if !strings.Contains(notice, "starter mcp.yaml") || !strings.Contains(notice, "benmore delete-file mcp.yaml") {
+		t.Fatalf("notice for the untouched starter: %q", notice)
 	}
+	// A manifest somebody wrote (here: one tool renamed) gets the full notice.
+	starter, err := os.ReadFile(filepath.Join(dir, "mcp.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "mcp.yaml", strings.Replace(string(starter), "name: list_notes", "name: read_notes", 1))
+	if authored := appMCPConnectorWithheldNotice(dir); !strings.Contains(authored, "connector is off") || !strings.Contains(authored, "benmore mcp review <appdir> --reviewed") {
+		t.Fatalf("notice for an authored manifest: %q", authored)
+	}
+	writeTestFile(t, dir, "mcp.yaml", string(starter))
 	resp := map[string]any{"ok": true}
 	noteAppMCPConnectorWithheld(resp, dir)
 	if resp["ok"] != true || resp["mcp_connector_withheld"] != notice {

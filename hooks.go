@@ -243,6 +243,10 @@ func LoadHooks(dir string) *HookConfig {
 				if currentHook != nil && currentHook.Notify != nil {
 					currentHook.Notify.Type = val
 				}
+			case "notify_sender_id":
+				if currentHook != nil && currentHook.Notify != nil {
+					currentHook.Notify.Sender = val
+				}
 			case "notify_link":
 				if currentHook != nil && currentHook.Notify != nil {
 					currentHook.Notify.Link = val
@@ -466,18 +470,10 @@ func fireBeforeHooksRows(db mutationQuerier, app *App, event string, table strin
 				continue
 			}
 		}
-		if hook.SQL != "" {
-			// Translate the documented `RAISE(ABORT,'msg')` idiom into the
-			// framework's native abort shape. SQLite rejects RAISE() outside
-			// a trigger program ("RAISE() may only be used within a
-			// trigger-program"), and before-hook SQL is executed directly -
-			// so the idiom cannot run as written. We rewrite
-			//   SELECT CASE WHEN <cond> THEN RAISE(ABORT,'msg') END
-			// into
-			//   SELECT 'msg' AS error WHERE <cond>
-			// which returns the abort row exactly when <cond> holds.
-			raw := translateRaiseAbort(hook.SQL)
-			sql, args := interpolateRowSafeForApp(raw, sqlRow, app)
+		for _, stmt := range hookSQLStatements(hook.SQL) {
+			// The RAISE(ABORT, ..) idiom becomes a statement SQLite can run
+			// (hook_abort.go).
+			sql, args := interpolateRowSafeForApp(translateRaiseAbort(stmt), sqlRow, app)
 			if bound, ok := db.(appMCPContextTx); ok && bound.private {
 				if err := bound.cleanMain(); err != nil {
 					return beforeHookFailure(db, err)
@@ -507,29 +503,6 @@ func fireBeforeHooksRows(db mutationQuerier, app *App, event string, table strin
 		}
 	}
 	return nil
-}
-
-// raiseAbortRe matches the documented before-hook abort idiom:
-//
-//	SELECT CASE WHEN <cond> THEN RAISE(ABORT, 'message') [ELSE ...] END
-//
-// capturing <cond> (group 1) and the message (group 2). Case-insensitive,
-// dot-matches-newline. ABORT/FAIL/ROLLBACK/IGNORE all accepted. Anything
-// that doesn't match this exact shape is returned unchanged (and, if it
-// uses RAISE in some other shape, will error → fail closed → reject).
-var raiseAbortRe = regexp.MustCompile(`(?is)^\s*SELECT\s+CASE\s+WHEN\s+(.+?)\s+THEN\s+RAISE\s*\(\s*(?:ABORT|FAIL|ROLLBACK|IGNORE)\s*,\s*'((?:[^']|'')*)'\s*\).*?\bEND\b\s*;?\s*$`)
-
-// translateRaiseAbort rewrites the documented RAISE(ABORT,…) before-hook
-// pattern into the framework's working `SELECT '<msg>' AS error WHERE
-// <cond>` form. Returns the SQL unchanged when it doesn't match.
-func translateRaiseAbort(sqlText string) string {
-	m := raiseAbortRe.FindStringSubmatch(sqlText)
-	if m == nil {
-		return sqlText
-	}
-	cond := strings.TrimSpace(m[1])
-	msg := m[2] // SQL single-quote escaping ('') preserved verbatim
-	return "SELECT '" + msg + "' AS error WHERE " + cond
 }
 
 // FireHooks executes all hooks for a given event.
@@ -685,6 +658,10 @@ func canonicalHookRefreshTargets(app *App, executedSQL, primaryTable string) []s
 	for _, target := range targets {
 		name := target.Table
 		folded := sqliteIdentifierFold(name)
+		if sessionStateWrite(nil, folded) && !seen[sessionStateTable] {
+			seen[sessionStateTable] = true
+			refresh = append(refresh, sessionStateTable)
+		}
 		if folded == "" || folded == sqliteIdentifierFold(primaryTable) || strings.HasPrefix(folded, "_benmore_") || seen[folded] {
 			continue
 		}

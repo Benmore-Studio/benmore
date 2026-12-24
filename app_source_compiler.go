@@ -179,8 +179,9 @@ func compileCapturedBrowserAsset(ctx context.Context, sources map[string][]byte,
 	cache := &capturedBrowserModules
 	cache.Lock()
 	defer cache.Unlock()
-	// Same backing array: the serving form was built from this very body.
-	if s := cache.served[key]; s != nil && len(s.body) == len(body) && (len(body) == 0 || &s.body[0] == &body[0]) {
+	// Same backing array: the serving form was built from this very body
+	// (servedBundleBytes only cuts its end).
+	if s := cache.served[key]; s != nil && len(s.body) > 0 && len(body) > 0 && &s.body[0] == &body[0] {
 		return s, true, nil
 	}
 	s := newTSXServed(body)

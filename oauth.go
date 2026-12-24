@@ -253,6 +253,7 @@ func handleOAuthRedirect(w http.ResponseWriter, r *http.Request, app *App, provi
 
 	// Store state in session for CSRF protection
 	setFlowCookie(w, flowCookieOAuthState, stateValue, !app.DevMode, 600) // 10 minutes
+	rememberOAuthNext(w, r, state, !app.DevMode)
 
 	// PKCE (RFC 7636) + OIDC nonce, defense-in-depth. The verifier and nonce
 	// stay server-side in HttpOnly cookies (never exposed to JS, never sent to
@@ -272,7 +273,15 @@ func handleOAuthRedirect(w http.ResponseWriter, r *http.Request, app *App, provi
 	// refuses to accept.
 	callbackURL := fmt.Sprintf("%s://%s/auth/%s/callback", protoOf(r), r.Host, name)
 
-	params := url.Values{
+	// An authorization URL may carry a query of its own (a tenant or
+	// audience), which stays; ours are added to it.
+	authorize, err := url.Parse(provider.AuthURL)
+	if err != nil {
+		serverError(w, r, app, "OAuth "+name+" auth_url", err, "OAuth provider is misconfigured")
+		return
+	}
+	params := authorize.Query()
+	for key, value := range (url.Values{
 		"client_id":             {provider.ClientID},
 		"redirect_uri":          {callbackURL},
 		"scope":                 {strings.Join(provider.Scopes, " ")},
@@ -281,9 +290,12 @@ func handleOAuthRedirect(w http.ResponseWriter, r *http.Request, app *App, provi
 		"code_challenge":        {oauthPKCEChallenge(codeVerifier)},
 		"code_challenge_method": {"S256"},
 		"nonce":                 {oidcNonce},
+	}) {
+		params[key] = value
 	}
+	authorize.RawQuery = params.Encode()
 
-	http.Redirect(w, r, provider.AuthURL+"?"+params.Encode(), http.StatusTemporaryRedirect)
+	http.Redirect(w, r, authorize.String(), http.StatusTemporaryRedirect)
 }
 
 func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provider *OAuthProvider, name string) {
@@ -328,6 +340,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	clearFlowCookie(w, flowCookieOAuthState)
 	clearFlowCookie(w, flowCookieOAuthPKCE)
 	clearFlowCookie(w, flowCookieOAuthNonce)
+	adoptOAuthNext(w, r, cookieState)
 
 	code := r.URL.Query().Get("code")
 	if code == "" {
@@ -468,7 +481,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	email = strings.TrimSpace(email)
 	if !validAuthEmail(email) {
 		log.Printf("OAuth login rejected: provider %s returned a value that is not a single plain email address", provider.Name)
-		authRedirect(w, r, app.Paths.Login, "Your sign-in provider returned an email address this app can't use. Sign in another way.")
+		authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "Your sign-in provider returned an email address this app can't use. Sign in another way.")
 		return
 	}
 	// Microsoft Graph's mail / userPrincipalName are set by the account's
@@ -479,7 +492,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		idTok, _ := tokenResp["id_token"].(string)
 		if !microsoftEmailTrusted(accessToken, idTok, email) {
 			log.Printf("OAuth login rejected for %s: Microsoft email domain is not verified by the account's tenant", logAddressRef(email))
-			authRedirect(w, r, app.Paths.Login, "Your Microsoft account's email isn't verified by your organization, so it can't be used to sign in here.")
+			authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "Your Microsoft account's email isn't verified by your organization, so it can't be used to sign in here.")
 			return
 		}
 	}
@@ -491,7 +504,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	// auto-provisioning.
 	if ok, reason := emailAllowedForApp(app, email); !ok {
 		log.Printf("OAuth login rejected for %s: %s", logAddressRef(email), reason)
-		authRedirect(w, r, app.Paths.Login, reason)
+		authRedirect(w, r, app.Paths.Login, authCodeEmailNotAllowed, reason)
 		return
 	}
 
@@ -503,12 +516,12 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	// counts as proven is decided by oauthEmailVerified below.
 	if ev, present := userInfo["email_verified"]; present && !truthyClaim(ev) {
 		log.Printf("OAuth login rejected for %s: provider reports email not verified", logAddressRef(email))
-		authRedirect(w, r, app.Paths.Login, "Your email isn't verified with the provider. Verify it there, then try again.")
+		authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "Your email isn't verified with the provider. Verify it there, then try again.")
 		return
 	}
 	if ev, present := userInfo["verified_email"]; present && !truthyClaim(ev) {
 		log.Printf("OAuth login rejected for %s: provider reports email not verified", logAddressRef(email))
-		authRedirect(w, r, app.Paths.Login, "Your email isn't verified with the provider. Verify it there, then try again.")
+		authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "Your email isn't verified with the provider. Verify it there, then try again.")
 		return
 	}
 
@@ -519,7 +532,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 	userID, ferr := oauthFindOrCreateUser(app, email, displayName, emailVerified)
 	if errors.Is(ferr, errOAuthUnverifiedLink) {
 		log.Printf("OAuth login rejected for %s: provider %s did not verify the email, so it cannot sign in to the existing account (set oauth.%s.trust_email only if the provider verifies every address)", logAddressRef(email), provider.Name, name)
-		authRedirect(w, r, app.Paths.Login, "This sign-in provider didn't confirm your email address, so it can't open an existing account. Sign in another way.")
+		authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "This sign-in provider didn't confirm your email address, so it can't open an existing account. Sign in another way.")
 		return
 	}
 	if errors.Is(ferr, errOAuthAccountDeactivated) {
@@ -571,13 +584,7 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		// No CLI token issued (framework build or invalid port) - fall through.
 	}
 
-	redirectTo := "/"
-	if app.Design != nil {
-		if rd := app.Design.Auth["redirect"]; rd != "" {
-			redirectTo = rd
-		}
-	}
-	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+	redirectSignedIn(w, r, app, userID, signInDestination(app, r.FormValue("next")))
 }
 
 // oauthFindOrCreateUser resolves an OAuth-authenticated email to a local
@@ -701,7 +708,7 @@ var errOAuthAccountDeactivated = errors.New("oauth: the account is deactivated")
 // message a wrong password gets, and no session.
 func refuseDeactivatedProviderSignIn(w http.ResponseWriter, r *http.Request, app *App, email, provider string) {
 	log.Printf("OAuth login rejected for %s: the account is deactivated (provider %s)", logAddressRef(email), provider)
-	authRedirect(w, r, app.Paths.Login, "Invalid credentials")
+	authRedirect(w, r, app.Paths.Login, authCodeInvalidCredentials, "Invalid credentials")
 }
 
 var errAuthSignupDisabled = errors.New("auth: self-service signup is disabled")
@@ -1003,7 +1010,7 @@ func oauthMFAGate(w http.ResponseWriter, r *http.Request, app *App, userID int64
 	}
 	token := mintSignInChallenge(app, tempCookieMFA, userID, email, "")
 	if token == "" {
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		authRedirect(w, r, app.Paths.Login, authCodeCredentialsChanged, "Credentials changed. Sign in again.")
 		return true
 	}
 	setFlowCookie(w, flowCookieMFA, token, !app.DevMode, 300)
@@ -1014,7 +1021,7 @@ func oauthMFAGate(w http.ResponseWriter, r *http.Request, app *App, userID int64
 	if app.Paths != nil && app.Paths.VerifyMFA != "" {
 		verifyPath = app.Paths.VerifyMFA
 	}
-	http.Redirect(w, r, verifyPath, http.StatusSeeOther)
+	http.Redirect(w, r, authStepTarget(verifyPath, r), http.StatusSeeOther)
 	return true
 }
 

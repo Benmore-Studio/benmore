@@ -91,13 +91,18 @@ func restoreVerifyEmailToken(app *App, token string) {
 	}
 }
 
-// refuseVerifyEmailLink answers a link that could not be used: to when the
-// link is spent, expired or unknown, a server error when it could not be
-// read. A fault said to be an expired link would make its holder throw away
-// the only link a sign-up gets.
-func refuseVerifyEmailLink(w http.ResponseWriter, r *http.Request, app *App, err error, to string) {
+// refuseVerifyEmailLink answers a link that could not be used: the sign-in
+// page saying so when the link is spent, expired or unknown, a server error
+// when it could not be read. A fault said to be an expired link would make its
+// holder throw away the only link a sign-up gets. Someone who is signed in
+// opened a link twice or lost nothing by it, and only goes on.
+func refuseVerifyEmailLink(w http.ResponseWriter, r *http.Request, app *App, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		if c, cookieErr := requestSessionCookie(r); cookieErr == nil && getAppSession(app, r, c.Value) != nil {
+			http.Redirect(w, r, app.Paths.Login, http.StatusSeeOther)
+			return
+		}
+		authRedirect(w, r, app.Paths.Login, authCodeLinkExpired, "This verification link is invalid or has expired. If you already used it, sign in.")
 		return
 	}
 	serverError(w, r, app, "verify email", err, "Your email could not be verified. Open the link again.")
@@ -144,20 +149,20 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 	token := r.URL.Query().Get("token")
 	email, err := verifyEmailToken(app, token)
 	if err != nil {
-		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		refuseVerifyEmailLink(w, r, app, err)
 		return
 	}
 	account, err := lookupVerifyEmailAccount(app, email)
 	found := err == nil
 	switch {
 	case !found && !errors.Is(err, sql.ErrNoRows):
-		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		refuseVerifyEmailLink(w, r, app, err)
 		return
 	case !found || account.verified:
 		// Nothing left to unlock: an address with no account, or an
 		// account already verified (marking again only attaches invites).
 		if err := consumeVerifyEmailToken(app, token); err != nil {
-			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+			refuseVerifyEmailLink(w, r, app, err)
 			return
 		}
 		if found {
@@ -168,7 +173,7 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 	case verifyEmailSessionOwner(app, r, account.userID) != "":
 		if err := consumeVerifyEmailToken(app, token); err != nil {
-			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+			refuseVerifyEmailLink(w, r, app, err)
 			return
 		}
 		if err := completeEmailVerification(app, account.userID, email, verifyEmailSessionOwner(app, r, account.userID)); err != nil {
@@ -177,7 +182,7 @@ func handleVerifyEmail(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 	case !account.hasPassword:
 		if err := consumeVerifyEmailToken(app, token); err != nil {
-			refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+			refuseVerifyEmailLink(w, r, app, err)
 			return
 		}
 		if err := claimUnverifiedAccountAs(app, account.userID, email, "email_claim_unverified"); err != nil {
@@ -235,7 +240,7 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 	token := r.FormValue("token")
 	email, err := verifyEmailToken(app, token)
 	if err != nil {
-		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login+"?error="+url.QueryEscape("This verification link is invalid or has expired."))
+		refuseVerifyEmailLink(w, r, app, err)
 		return
 	}
 	if !validateCSRF(r) {
@@ -244,7 +249,7 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 	}
 	account, err := lookupVerifyEmailAccount(app, email)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		refuseVerifyEmailLink(w, r, app, err)
 		return
 	}
 	if err != nil || account.verified || !account.hasPassword {
@@ -262,7 +267,7 @@ func handleVerifyEmailConfirm(w http.ResponseWriter, r *http.Request, app *App) 
 		return
 	}
 	if err := consumeVerifyEmailToken(app, token); err != nil {
-		refuseVerifyEmailLink(w, r, app, err, app.Paths.Login)
+		refuseVerifyEmailLink(w, r, app, err)
 		return
 	}
 	if err := completeEmailVerification(app, account.userID, email, ""); err != nil {

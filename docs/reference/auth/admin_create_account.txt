@@ -1,0 +1,7 @@
+POST /api/_auth/users with JSON `{"email": "...", "role": "user"}` makes an account for somebody else and mails a link that sets its password. The caller is a global admin with a full-access session, and sends X-CSRF-Token. `role` is `user` (the default), `admin` or a role declared under roles: (an app without a roles: block takes any name).
+
+It answers 201 `{id, email, username, role, link_sent}`. The account has no password until the link is used and its address counts as verified. `link_sent: false` means the mail did not go out: the account stands, and "Forgot password" sends another link. The answer never holds the link. An app with auth.oauth_only sends none, because the person signs in with the provider.
+
+Refusals: 400 for an address a sign-up would refuse (its shape, auth.domain, auth.allow_emails) or an undeclared role, and for an app where the account could not sign in (`auth.identifier: phone`, or `auth.password_reset: false`); 409 `{code: "account_exists"}`; 429 with Retry-After past 60 accounts an hour for one admin or three mails per 15 minutes for one mailbox.
+
+It works while `auth.signup: false` closes the public form. It runs the `on_insert` hooks of `_benmore_users` and writes the audit row `app_user_created`. A tenant's own admin is not a global admin: use an invitation (api(at:"scoping.tenant_invitations")).

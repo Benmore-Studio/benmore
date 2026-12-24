@@ -1,0 +1,11 @@
+An open page hears when its session may do something else than before: a membership added, switched off or removed, a role granted, changed or taken away, another current tenant, the account deactivated or signed out. GET /sse/events sends the event `session_changed` with the data `{}`, and /ws sends `{"type":"session_changed"}`.
+
+It goes only to the streams of the account whose session changed, and it carries nothing about the change: read the profile again. A change that leaves the session as it was sends nothing. It is sent after the change is committed, whatever made it: the API, a flow, the /_admin panel or an operator. A `transaction: true` flow that rolls back sends nothing.
+
+With the bm SDK (bm.live, bm.query({ live }) or a room open on the page) the queries are cleared and a window event fires:
+
+    window.addEventListener('bm:session-changed', async () => {
+      render(await bm.auth.me()); // null: signed out or deactivated
+    });
+
+A page with no live connection hears nothing and finds out at its next request. The server checks the session on every request, so the event only tells the page to draw itself again.

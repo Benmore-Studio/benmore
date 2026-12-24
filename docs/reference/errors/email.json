@@ -1,0 +1,6 @@
+{
+  "what": "ERROR_EMAIL is one address that is mailed when an error or fatal group occurs, at most once per group per hour, kept across reloads. Warnings are not mailed. It works beside ERROR_SLACK_WEBHOOK and SENTRY_DSN.",
+  "content": "The mail names the app, the level, where it failed (the flow and step, the source line or the route), the message and the request id. It is scrubbed like every export: no email addresses, secrets, stack, user or client address.",
+  "limits": "At most 10 mails an hour for server errors and 10 for browser errors, so one bad deploy does not fill a mailbox or use up the app's mail allowance. Mails go through the app's own email path and count toward it. A mail that cannot be sent is logged and starts no further error.",
+  "set_up": "`benmore env <app> set ERROR_EMAIL=ops@example.com`, then `benmore errors test <app>`, which sends one test mail whatever the hourly limit per group and reports it under `email`. The value must be exactly one address."
+}

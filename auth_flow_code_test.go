@@ -242,6 +242,9 @@ func TestFlowCodeDeliveryAndNativeConsent(t *testing.T) {
 		if !strings.Contains(m.To, email) {
 			t.Fatal("wrong destination")
 		}
+		if proven := gateScalar(t, a, "SELECT verified FROM _benmore_users WHERE id=?", uid) == "1"; proven != (m.Stream == mailOrdinary) {
+			t.Errorf("a code to an address with proven=%v is marked %q", proven, m.Stream)
+		}
 		message = m.BodyHTML
 		return nil
 	})

@@ -159,8 +159,8 @@ func serveCapturedStatic(w http.ResponseWriter, r *http.Request, manifest *AppMC
 		return false
 	}
 	w.Header().Set("ETag", capturedAssetETag(data))
-	if ver, ok := capturedFileVersion(manifest, key, data); ok && capturedVersionRequested(r, ver) {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if ver, ok := capturedFileVersion(manifest, key, data); contentHashedName(key) || ok && capturedVersionRequested(r, ver) {
+		w.Header().Set("Cache-Control", immutableCacheControl)
 	} else {
 		setRevalidateCacheHeaders(w)
 	}

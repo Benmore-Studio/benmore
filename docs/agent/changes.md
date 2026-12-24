@@ -14,6 +14,66 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.18.0 (2026-12-23)
+
+- An app with `static/admin.html` serves it at `/admin` instead of a redirect to `/_admin`, and a page `title:` or `description:` that contains `{{ }}` is filled from the page's data. Read `api(at:"frontend")`, `how_routing_works` and `ssr_path_params`.
+- An admin can download all tables of an app as CSV files in one zip from `GET /api/_admin/export`; `features.exports: false` turns it off, and an app with `compliance: hipaa` does not have it. See `api(at:"components")` (`export_all`).
+- Deleting an account in the `/_admin` panel erases it and keeps the emptied row, so rows of your tables with `ON DELETE CASCADE` to `_benmore_users` stay; delete them in a flow, or delete the emptied row a second time. See `api(at:"auth.admin_panel_delete")`.
+- `benmore check` warns about SQL in flows, hooks and cron jobs that skips what the API does for you: scoped rows with no caller in the WHERE clause, an encrypted column used without `benmore_decrypt()`, a workflow state set by an UPDATE, a `bool` input bound as text, and several writes without `transaction: true`. Nothing is refused. See `api(at:"flows.gotchas_sql_steps")`.
+- `benmore tool`, `activity`, `git log`, `git show`, `delete-file` and `describe` exit 2 on an argument they cannot use, and `benmore api` exits 5 for a topic, key or table that does not exist: check scripts that pass extra words or read only the output. See `api(at:"cli-contracts.behavior")`.
+- An `async` compute function gives the value it resolves to, and one that waits for something fails the step. A `crypto.hmacSha256` key must be text. See `api(at:"compute.sandbox")`.
+- The cookie banner is a small card that moves away from your page's buttons and shrinks when there is no room; a stylesheet that sets its `left`, `right`, `top` or `bottom` keeps its own place, so remove those rules to get the new behaviour. Read `api(at:"analytics")`, `consent_banner`.
+- Scheduled flows and cron.yaml jobs take `timezone:` (an IANA zone such as `America/New_York`). A cron.yaml that already has the key is read in that zone, so check the time you wrote. A run the busy database delayed starts up to 10 minutes late instead of being skipped, and each scheduled minute runs once. See `api(at:"cron.contract")`.
+- Error groups are named by flow and step, or by route without record ids, so errors that were already resolved can open once more under the new name. See `api(at:"errors.grouping")`.
+- A browser error report that has fields but no `message` answers 400; a native client that posts to /api/_errors must send one. See `api(at:"errors.client_report_body")`.
+- Set `ERROR_EMAIL` to be mailed about an app's errors, and `request_log: { client_ip: false }` in app.yaml to store no client address. See `api(at:"errors.email")` and `api(at:"errors.request_log")`.
+- `ExportButton` applies your `bm.table.before('read', …)` hooks, so an export holds the rows your lists show. Read `api(at:"components")`, `export`.
+- Images and fonts a static export keeps under `static/**/node_modules/` are uploaded by `benmore deploy`; run it once for an app that showed missing icons. See `api(at:"existing-frontends.do_not_copy")`.
+- `benmore check` and pushes warn about more flow mistakes, among them SQL that cannot run on the app's schema, a `respond` in a background run and a compute module that does not build. Nothing is refused. See `api(at:"flows")`.
+- The generated `bm.d.ts` types the answer of a flow from the 2xx responses of its `on.request.contract`, so a type check can report code that reads a field the contract does not declare. See `api(at:"flows.request_contract")`.
+- `run: broadcast` in a `transaction: true` flow is sent after COMMIT, and its `recipients` output is 0 there. See `api(at:"flows.broadcast_step")`.
+- A request with a method the flow at that path does not take answers 405 with an `Allow` header, not 404. See `api(at:"errors.common_envelopes")`.
+- A 429 from a flow's `rate_limit:` carries the seconds left in the caller's window as Retry-After, not the whole window. See `api(at:"flows.rate_limit")`.
+- In a flow, `${{ a || b }}` reads a reference in any operand and keeps a list or object as it is; a word that names nothing is still text. A list or object inside a longer text is written as JSON. See `api(at:"flows.value_expressions")`.
+- `POST /forgot-password` and `POST /reset-password` answer 200 with JSON to a request that sends `Accept: application/json` or a JSON body, not a redirect. See `api(at:"auth.redirects")`.
+- A before-hook with several `WHEN ... THEN RAISE(ABORT, ...)` branches, or several statements, enforces all of them; check that writes your app makes satisfy every rule you wrote. See `api(at:"hooks.refuse_a_write")`.
+- A queued flow with `max_attempts` also runs again when a mail or text message was certainly not taken by the provider, so keep its earlier steps safe to repeat. See `api(at:"async-flows.retries")`.
+- A YouTube or Vimeo link in Markdown shows as a link unless `csp.frame_src` in app.yaml lists that host. Read `api(at:"markdown")`, `summary`.
+- `bm.auth.me()` returns null only when nobody is signed in and throws on a limit or a server error. A page that treated every failure as signed out needs a `catch`. See `api(at:"frontend.gotchas")`.
+- Sign-up and email change refuse an address whose domain has no dot, unless `auth.domain` or `auth.allow_emails` decides who may sign up. Existing accounts keep signing in. See `api(at:"auth.email_shape")`.
+- `GET /api/_notifications` with `per_page` or `limit` over 100 returns up to 100 rows instead of 20. See `api(at:"notifications.endpoints")`.
+- Outbound calls use HTTP/2 when the server offers it; remove a `Connection`, `Upgrade` or `Transfer-Encoding` header of your own. See `api(at:"flows.gotchas_outbound_calls")`.
+- A semicolon, comma or line break in a `csp:` source list is reported by `benmore check` and is going to be refused: write each directive under its own key; workers go under `csp.worker_src`. Read `api(at:"csp")`, `gotchas`.
+- A new `where:` argument on `@@unique` or `@@index` in schema.prisma is refused, because the index would cover every row: create a partial index in a migrations/ file. A schema that already has one still pushes. See `api(at:"schema.attributes")`.
+- In an app with `auth.identifier: phone`, a sign-up without a phone number answers `phone is required`; with `auth.identifier: username`, the posted `username` is stored. See `api(at:"auth.app_yaml_flags")`.
+- `benmore promote <app>` ships all of dev and refuses a second argument with exit 2. To put one file on production, use `benmore push <file> --env prod`. See `api(at:"environments.commands")`.
+- `benmore pull` does not make files executable: a new file is written with mode 0644 and one you already have keeps its mode, so run `chmod +x` once on a script you start directly. See `api(at:"sync-status.safety")`.
+- A push does not add `WHERE true` to an `INSERT ... SELECT ... ON CONFLICT` for you: it is refused with the line to add. See `api(at:"flows.upsert_select")`.
+- `benmore push` with several files, and `benmore deploy` to an existing app, send nothing when one of the files is refused; add `--partial` to send the others. The app reloads once per push. A script that ran `benmore push a b` and relied on the good files landing needs `--partial`. See `api(at:"recovery.push_error_findings")`.
+- A refused sign-in, sign-up, reset or verification step carries a stable code beside its sentence: `error_code` in the redirect, `code` in JSON. Some sentences changed (the password rules, the sign-up limits, the reset answer), so match the code, not the text. See `api(at:"auth.redirects")`.
+- A retention.yaml policy whose `column` is a generated column runs: it deletes the rows older than its ttl, where it deleted nothing before. See `api(at:"retention")` (`keys`).
+- A `role:` or `owner_or_role:` list that holds another access mode (`owner_or_role:manager,member-of:...`) is refused when app.yaml is written; it never matched anyone. Use a view for a row with several kinds of readers. See `api(at:"access.member_of")`.
+- `bm.room` reports `open` once the server has confirmed the join; load the room's data on `open` and no message is missed. See `api(at:"websocket.bm_room_client")`.
+- Set `EMAIL_REDIRECT_TO` on dev to send all of its mail to one address. `benmore email` masks recipients unless you add `--recipients`, and a send to the simulator's `bounce@`, `complaint@` or `suppressionlist@` box is refused. See `api(at:"email.gotchas")`.
+- `benmore users <app> set-password` refuses an email the app does not have, with `--promote` too: make the account with `users create` or `createsuperuser` first. See `api(at:"auth.cli_user_provisioning")`.
+- `POST /api/_upload` and `POST /api/_files` store every `file` part of a request (at most 20) and list them in `files`; a page that sends several and uses only the first now also stores the others. See `api(at:"uploads.multipart_bodies")`.
+- When sign-up links and codes bounce too often, only mail to unconfirmed addresses is paused and the app's other mail still goes out; `benmore email` shows it as `unproven_paused`. See `api(at:"email.sending_health")`.
+- A `sign:` block that names an unknown recipe, or an option its recipe does not read, is refused when you write the file. A deployed file keeps running. See `api(at:"sign.built_in_recipes")`.
+- Bundles on production carry no source map, and a static file whose name ends in 20 or more hex digits is cached for a year: give a changed file a new name. Read `api(at:"frontend")`, `how_compile_works`.
+- `benmore restore <app> --env prod --from <name>.db.gz` restores one of the hourly or pre-deploy snapshots listed under `stored_snapshots`. See `api(at:"recovery")` (`backup_inventory`).
+- `benmore sync-status --diff` prints what differs between the deployed files and yours without a pull, and `--all --json` reports every pulled app as one array. See `api(at:"sync-status.commands")`.
+- `benmore sync-status --json` lists only the files that need attention and gives `synced_count` for the rest; a script that reads every file adds `--all-files`. See `api(at:"sync-status.exit_codes")`.
+- A sign-in with a temporary password goes to `/auth/change-password`, and its JSON answer has `password_change_required` and `redirect`. See `api(at:"auth.required_password_change")`.
+- A create by a user who belongs to no tenant answers `{"error":"tenant_required"}` with a `message` you can show and a `hint` for you. Change a page that looks for the words "no group membership yet" in `error`. See `api(at:"scoping.tenant_bootstrap")`.
+- In `tests/*.yaml`, a case with neither `as_user` nor `anon` keeps the cookies its steps are given, so the steps after a sign-in are signed in. Add `anon: true` to a case that must stay signed out. See `api(at:"verification.test_variables")`.
+- When a trigger of yours refuses a generated create or update with `RAISE(ABORT, '...')`, the caller sees that text: make sure it says nothing you would not show them. See `api(at:"schema.cross_field_validators")`.
+- The TypeScript and OpenAPI type of a table in `ies` is named by its singular in y (`Opportunity`, not `Opportunitie`). `bm.d.ts` keeps the other name as an alias; regenerate a client made from the OpenAPI file. With several foreign keys to such a table, `?include=` follows `opportunity_id` when there is one. See `api(at:"frontend.types_lifecycle")`.
+- `benmore verify` and `browser_check` list a request the browser blocks (for example by a Content Security Policy) in `failed_requests`, so a journey that passed can fail until the page stops asking for it. A `confirm()` or `prompt()` is dismissed unless the action has `dialog: accept`. See `api(at:"browser_check.actions")`.
+- A flow answers 413 to a body over the limit and 400 `invalid_json` to a body that is not JSON; `MAX_REQUEST_BODY_BYTES` in the app's env raises the 1 MiB limit up to 10 MiB. See `api(at:"flows.request_body")`.
+- A push is refused when a flow condition uses a word as an operator (`not`, `and`, `or`, `is`, `in`, `contains`): write `!`, `&&`, `||` or `==`. See `api(at:"flows.gotchas_conditions")`.
+- In an app with `groups:`, a write from a page that was loaded for another tenant (the person switched in another tab, or was removed) answers 409 `tenant_changed` instead of saving in the current tenant. The bm SDK does this by itself; a page that switches the tenant through its own flow must call `await bm.auth.refreshMe()` afterwards. See `api(at:"scoping.tenant_header")`.
+- A person in several tenants signs in to the one they last switched into instead of the oldest. See `api(at:"scoping.membership_identity")`.
+
 ## 2.17.0 (2026-12-23)
 
 - `benmore login` on one device leaves your other devices signed in. Account → Sessions lists each one and signs it out; `benmore logout` ends the login itself, so a CI secret copied from your computer's login stops with it: give CI its own login. A login unused for 90 days ends. See `api(at:"cli-auth.token_source")`.
@@ -44,7 +104,7 @@ tagged. Fixes and internal changes are not listed here.
 
 - `GET /api/_approvals` lists who decided each request (`decided_by`, `decided_email`), which readers of the record can see. Topic: `scheduling` (`approvals`).
 - A scheduled flow that stays `blocked` for 30 days becomes `failed` and does not run; schedule it again if it is still wanted. Topic: `scheduling` (`recovery`).
-- A password reset or change, a confirmed email change and a member removal also remove the phones registered with `POST /api/_devices`. Register the phone on each app start and after each sign-in, or notifications to it stop. Topic: `auth` (`password_change`).
+- A password reset or change, a confirmed email change and a member removal also remove the phones registered with `POST /api/_devices`. Register the phone on each app start and after each sign-in, or the app's own push flow cannot reach it. Topic: `auth` (`password_change`).
 - The audit log has an `impersonate_end` row, with the reason and both times, when an admin's support session ends: `api(at:"audit.impersonation")`.
 
 ## 2.15.5 (2026-12-19)
@@ -86,7 +146,7 @@ tagged. Fixes and internal changes are not listed here.
 
 ## 2.11.0 (2026-12-16)
 
-- Check email health and resume eligible timed pauses in the selected environment, and retry recipients with repeated temporary failures after the cooldown (see `email.gotchas`).
+- Check email health and resume eligible timed pauses in the selected environment, and retry recipients with repeated temporary failures after the cooldown (see `email.sending_health`).
 
 ## 2.9.0 (2026-12-16)
 
@@ -331,7 +391,7 @@ tagged. Fixes and internal changes are not listed here.
 - `benmore env <app> list` names the scope of each value and `--env shared` lists only shared values; `env unset KEY --env <scope>` exits 5 when the key has no value in that scope. See `api(at:"environments")`.
 - Only a dev instance admits the anonymous `/sse/events` reload stream; a testing-mode production instance answers 401. See `api(at:"sse")`.
 - Flows can notify a user with `run: notify` (`with: { user_id, title, body?, link?, type? }`), from any trigger including cron. See `api(at:"flows")` and `api(at:"notifications")`.
-- A JSON `POST /login` for an account that must pass or set up MFA answers `{mfa_required | mfa_setup_required, redirect}`, and `bm.auth.signIn` goes there; scaffolds ship the step pages under `static/` (`verify-mfa.html`, `mfa-setup.html`, `verify-otp.html`, `forgot-password.html`, `reset-password.html`), which an app scaffolded on an earlier version copies from a new scaffold. See `api(at:"auth")` and `api(at:"mfa")`.
+- A JSON `POST /login` for an account that must pass or set up MFA answers `{mfa_required | mfa_setup_required, redirect}`, and `bm.auth.signIn` goes there; a sign-in page that calls /login with its own fetch must do the same (`if (data.redirect) location.href = data.redirect`), or an account with two-step sign-in cannot finish; scaffolds ship the step pages under `static/` (`verify-mfa.html`, `mfa-setup.html`, `verify-otp.html`, `forgot-password.html`, `reset-password.html`), which an app scaffolded on an earlier version copies from a new scaffold. See `api(at:"auth")` and `api(at:"mfa")`.
 - A `<query>` template key that names no page value stops the page with a 500 and a request id (URL values are `{{param_<name>}}`); POST forms need no hand-written `_csrf` field. See `api(at:"ssr")`.
 - `/.well-known/security.txt` answers 404 unless `seo.security_contact` is set or the app ships its own file, and `bm.d.ts` types nullable columns as `T | null`. See `api(at:"frontend")`.
 - Push, `benmore delete-file` and `benmore check` build the TSX bundles a change affects and refuse an import outside `static/`, an import that does not resolve, a missing export, a bare package import, deleting a module another script imports, and an `<include>` whose target is missing. See `api(at:"frontend")`.

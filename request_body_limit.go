@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -26,11 +27,62 @@ import (
 // reports it as the plain error "http: POST too large".
 const netHTTPMaxFormBytes int64 = 10 << 20
 
-// errRequestBodyTooLarge marks a body that exceeded limit bytes.
-type errRequestBodyTooLarge struct{ limit int64 }
+// flowJSONBodyDefaultBytes is the JSON (and signed) body a flow reads when the
+// app sets no limit. The body is read before sign-in is checked, so the
+// default stays small.
+const flowJSONBodyDefaultBytes int64 = 1 << 20
+
+// flowJSONBodyLimit is the JSON body, signed body and `run: parse` body a
+// request flow of the app reads: the default, or the app's own
+// MAX_REQUEST_BODY_BYTES when it is larger, up to what a form body may have.
+// "No cap" (0 or less) keeps the default.
+func flowJSONBodyLimit(appDir string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(GetAppEnv(appDir, "MAX_REQUEST_BODY_BYTES")), 10, 64)
+	if err != nil || n <= flowJSONBodyDefaultBytes {
+		return flowJSONBodyDefaultBytes
+	}
+	if n > netHTTPMaxFormBytes {
+		return netHTTPMaxFormBytes
+	}
+	return n
+}
+
+// errRequestBodyTooLarge marks a body that exceeded limit bytes. queued says
+// the body belongs to a flow that stores it with a background job, whose
+// limit no setting raises.
+type errRequestBodyTooLarge struct {
+	limit  int64
+	queued bool
+}
 
 func (e *errRequestBodyTooLarge) Error() string {
-	return fmt.Sprintf("request body too large: the limit is %s (%d bytes)", humanBytesShort(e.limit), e.limit)
+	text := fmt.Sprintf("request body too large: the limit is %s (%d bytes)", humanBytesShort(e.limit), e.limit)
+	if e.queued {
+		text += " for a flow that runs in the background, because its body is stored with the job"
+	}
+	return text
+}
+
+// errInvalidRequestJSON is a request body a `run: parse` step could not read
+// as JSON: the caller's to fix, so a flow that did not answer it itself
+// answers 400 (answerIfInvalidRequestJSON).
+type errInvalidRequestJSON struct{ cause error }
+
+func (e *errInvalidRequestJSON) Error() string { return "parse body: " + e.cause.Error() }
+func (e *errInvalidRequestJSON) Unwrap() error { return e.cause }
+
+// answerIfInvalidRequestJSON writes the 400 and reports true when err is a
+// request body that is not JSON; otherwise it writes nothing.
+func answerIfInvalidRequestJSON(w http.ResponseWriter, err error) bool {
+	var invalid *errInvalidRequestJSON
+	if !errors.As(err, &invalid) {
+		return false
+	}
+	httpJSON(w, http.StatusBadRequest, withRefusalDocs(map[string]any{
+		"error":   "invalid_json",
+		"message": "the request body is not valid JSON",
+	}, "invalid_json"))
+	return true
 }
 
 // requestBodyTooLarge reports whether err ended a body read because the body
@@ -55,9 +107,13 @@ func requestBodyTooLarge(err error) (int64, bool) {
 
 // writeRequestBodyTooLarge answers 413 with the limit the body exceeded.
 func writeRequestBodyTooLarge(w http.ResponseWriter, limit int64) {
+	writeBodyTooLargeError(w, &errRequestBodyTooLarge{limit: limit})
+}
+
+func writeBodyTooLargeError(w http.ResponseWriter, tooLarge *errRequestBodyTooLarge) {
 	httpJSON(w, http.StatusRequestEntityTooLarge, withRefusalDocs(map[string]any{
-		"error":       (&errRequestBodyTooLarge{limit: limit}).Error(),
-		"limit_bytes": limit,
+		"error":       tooLarge.Error(),
+		"limit_bytes": tooLarge.limit,
 	}, refusalBodyTooLarge))
 }
 
@@ -65,10 +121,13 @@ func writeRequestBodyTooLarge(w http.ResponseWriter, limit int64) {
 // oversized-body error; otherwise it writes nothing.
 func answerIfRequestBodyTooLarge(w http.ResponseWriter, err error) bool {
 	limit, ok := requestBodyTooLarge(err)
-	if ok {
-		writeRequestBodyTooLarge(w, limit)
+	if !ok {
+		return false
 	}
-	return ok
+	tooLarge := &errRequestBodyTooLarge{limit: limit}
+	errors.As(err, &tooLarge) // keeps what the error says beside the limit
+	writeBodyTooLargeError(w, tooLarge)
+	return true
 }
 
 // parseFormBody is r.ParseForm, except that an urlencoded body cut by a cap

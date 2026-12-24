@@ -114,7 +114,7 @@ func TestRunAPIHandledStatusesCapturesOnlyOptedIn4xx(t *testing.T) {
 	}
 }
 
-func TestRunAPIHandledStatusesRejectsMalformedAndPaginatedConfig(t *testing.T) {
+func TestRunAPIHandledStatusesRejectsMalformedConfig(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -127,7 +127,6 @@ func TestRunAPIHandledStatusesRejectsMalformedAndPaginatedConfig(t *testing.T) {
 		{"duplicate", "handled_statuses: [400, 400]"},
 		{"empty", "handled_statuses: []"},
 		{"not a list", "handled_statuses: 400"},
-		{"pagination", "handled_statuses: [400]\n          paginate: {}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -335,7 +334,7 @@ func TestRunAPIHandledStatusesKeepTransportReadAndOversizeAsErrors(t *testing.T)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, strings.Repeat("x", maxAPIResponseBody+1))
+		_, _ = io.WriteString(w, strings.Repeat("x", apiResponseDefaultBytes+1))
 	}))
 	defer server.Close()
 	step.API.URL = "https://8.8.8.8/oversize"

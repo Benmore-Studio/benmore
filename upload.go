@@ -14,11 +14,13 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -798,6 +800,106 @@ func writeUploadsDisabled(w http.ResponseWriter, field string) {
 	}, uploadsDisabledCode))
 }
 
+// maxFilesPerUpload bounds how many files one POST /api/_upload or /api/_files
+// stores.
+const maxFilesPerUpload = 20
+
+// uploadedPart is one file an upload route stored: its reference and the part
+// it came from.
+type uploadedPart struct {
+	url    string
+	header *multipart.FileHeader
+}
+
+// ignoredUploadPart names a file part an upload route did not store, and why.
+type ignoredUploadPart struct {
+	Field    string `json:"field"`
+	Filename string `json:"filename"`
+	Error    string `json:"error"`
+}
+
+// storeFurtherUploads stores the `file` parts of an upload request after the
+// first, which the caller has stored: each under the same folder, checks,
+// owner record, storage allowance and request budget as a request of its own.
+// The first file decides the request's status, so a later part that is
+// refused undoes nothing: it is returned in ignored with its reason, like a
+// file part under another field name, which these routes never store.
+func storeFurtherUploads(app *App, r *http.Request, folder string) (stored []uploadedPart, ignored []ignoredUploadPart) {
+	if r.MultipartForm == nil {
+		return nil, nil
+	}
+	ignore := func(field string, header *multipart.FileHeader, why string) {
+		ignored = append(ignored, ignoredUploadPart{Field: field, Filename: header.Filename, Error: why})
+	}
+	overBudget := false
+	for i, header := range r.MultipartForm.File["file"] {
+		if i == 0 {
+			continue
+		}
+		if i >= maxFilesPerUpload {
+			ignore("file", header, fmt.Sprintf("one request stores at most %d files; send the rest in another request", maxFilesPerUpload))
+			continue
+		}
+		if overBudget = overBudget || !chargeRequestBudget(r); overBudget {
+			ignore("file", header, "rate limit exceeded: each file counts as one request; send it again later")
+			continue
+		}
+		file, err := header.Open()
+		if err != nil {
+			ignore("file", header, uploadPartRefusal(r, err))
+			continue
+		}
+		url, _, err := storeUploadPart(app, r, file, header, folder, maxUploadSize, nil)
+		file.Close()
+		if err != nil {
+			ignore("file", header, uploadPartRefusal(r, err))
+			continue
+		}
+		stored = append(stored, uploadedPart{url: url, header: header})
+	}
+	for _, field := range slices.Sorted(maps.Keys(r.MultipartForm.File)) {
+		if field == "file" {
+			continue
+		}
+		for _, header := range r.MultipartForm.File[field] {
+			ignore(field, header, "only file parts named `file` are stored here")
+		}
+	}
+	return stored, ignored
+}
+
+// uploadPartRefusal is the reason a further part was not stored, in the words
+// writeUploadRefusal answers for a file sent alone. A fault of the store is
+// logged and named in general terms.
+func uploadPartRefusal(r *http.Request, err error) string {
+	var store *uploadStoreError
+	var disk *fs.PathError
+	if errors.As(err, &store) || errors.As(err, &disk) {
+		noteServerError(r, "upload", err)
+		return errUploadStoreFault.Error()
+	}
+	return err.Error()
+}
+
+// addFurtherUploads adds the rest of a request with several file parts to the
+// answer out, which describes the first file: `files` lists every stored file
+// (the first one included) as describe writes it, `ignored_files` the parts
+// that were not stored. A request with one file part answers as is.
+func addFurtherUploads(app *App, r *http.Request, folder string, out map[string]any, describe func(uploadedPart) map[string]any) {
+	stored, ignored := storeFurtherUploads(app, r, folder)
+	if len(stored) == 0 && len(ignored) == 0 {
+		return
+	}
+	files := []map[string]any{maps.Clone(out)}
+	for _, part := range stored {
+		files = append(files, describe(part))
+	}
+	out["files"] = files
+	if len(ignored) > 0 {
+		out["ignored_files"] = ignored
+	}
+}
+
 // HandleFileUpload processes file uploads from multipart forms.
 // Returns the saved file path (relative to uploads/) or empty string.
 // Accepts *App so storage resolves per-app in multi-tenant host mode
@@ -831,6 +933,14 @@ func handleFileUploadAt(app *App, r *http.Request, fieldName, folder string, max
 		return "", "", fmt.Errorf("upload: %w", err)
 	}
 	defer file.Close()
+	return storeUploadPart(app, r, file, header, folder, maxSize, allowedTypes)
+}
+
+// storeUploadPart checks and stores one file part of a parsed multipart body
+// (handleFileUploadAt without the lookup of the part). Every file a client
+// sends is stored here, so each part of a request with several is held to the
+// same size, type, ownership and storage rules.
+func storeUploadPart(app *App, r *http.Request, file multipart.File, header *multipart.FileHeader, folder string, maxSize int64, allowedTypes []string) (url, destPath string, err error) {
 
 	// Check file size
 	if header.Size > maxSize {
@@ -918,7 +1028,7 @@ func handleFileUploadAt(app *App, r *http.Request, fieldName, folder string, max
 	// fails later, retain this harmless reservation: a remote failure may
 	// have persisted bytes even when it returned an error. A public file's
 	// uploader is recorded too, best effort (recordUploadOwner).
-	if err := recordUploadOwner(app, r, destPath); err != nil {
+	if err := recordUploadOwner(app, r, destPath, uploadFacts{size: header.Size, detectedType: mimeType}); err != nil {
 		return "", "", &uploadStoreError{err: fmt.Errorf("record upload owner: %w", err), status: http.StatusInternalServerError}
 	}
 
@@ -1142,6 +1252,10 @@ func generateShortID() string {
 //	  "filename": "<original filename>",
 //	  "size": <bytes> }
 //
+// A request with several `file` parts stores each one; the answer describes
+// the first and adds `files` and, for parts not stored, `ignored_files`
+// (addFurtherUploads).
+//
 // 200 on success, 401 if anonymous + auth required, 403 on CSRF mismatch,
 // 413 (Payload Too Large) when the file exceeds the per-file cap,
 // 415 (Unsupported Media Type) for a refused type or extension.
@@ -1166,7 +1280,7 @@ func RegisterUploadRoute(mux appRouteRegistrar, app *App) {
 		defer release()
 		// CSRF - bypass for bearer.
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		// A scoped credential stores a file only for a table it may write
@@ -1208,17 +1322,11 @@ func RegisterUploadRoute(mux appRouteRegistrar, app *App) {
 		// or an absolute S3 URL. Surface both: callers usually want `path`
 		// for the framework's signed-url + soft-delete handling, plus
 		// `url` for direct rendering.
-		out := map[string]any{
-			"path": savedURL,
-			"url":  savedURL,
+		describe := func(p uploadedPart) map[string]any {
+			return map[string]any{"path": p.url, "url": p.url, "filename": p.header.Filename, "size": p.header.Size}
 		}
-		// Best-effort enrich the response with the original filename + size,
-		// re-read from the form (cheap, header is small).
-		if file, header, ferr := r.FormFile("file"); ferr == nil {
-			out["filename"] = header.Filename
-			out["size"] = header.Size
-			file.Close()
-		}
+		out := describe(uploadedPart{url: savedURL, header: r.MultipartForm.File["file"][0]})
+		addFurtherUploads(app, r, kind, out, describe)
 		httpJSON(w, http.StatusOK, out)
 	})
 }

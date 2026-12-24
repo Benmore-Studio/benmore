@@ -428,7 +428,7 @@ func TestRestoreKeepsLiveCronLastFire(t *testing.T) {
 	if got := state.lastFire["digest"]; !got.Equal(ranAt) {
 		t.Fatalf("restored last run = %s, want the live %s", got, ranAt)
 	}
-	state.tick(restored, time.Now())
+	state.tick(restored, clockAt(time.Now()))
 	if n := credCount(t, restored.DB, `SELECT count(*) FROM _benmore_jobs WHERE job_type = 'cron'`); n != 0 {
 		t.Fatalf("an `every 24h` schedule that ran an hour before the restore was queued again (%d run(s))", n)
 	}

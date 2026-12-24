@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -137,14 +138,8 @@ func planMigration(db mutationQuerier, tables []Table, force bool) (*migrationPl
 
 		// A live column the schema does not declare keeps its data: no
 		// migration drops a column on its own, force or not.
-		schemaColMap := make(map[string]bool)
-		for _, c := range table.Columns {
-			schemaColMap[strings.ToLower(c.Name)] = true
-		}
-		for _, liveCol := range liveCols {
-			if !schemaColMap[strings.ToLower(liveCol.Name)] {
-				result.Retained = append(result.Retained, retainedUndeclaredColumn(table.Name, liveCol.Name))
-			}
+		for _, col := range undeclaredLiveColumns(db, table, liveCols) {
+			result.Retained = append(result.Retained, retainedUndeclaredColumn(table.Name, col))
 		}
 	}
 	return plan, nil
@@ -256,21 +251,55 @@ func DiffSchema(db *sql.DB, tables []Table) (*MigrateResult, error) {
 				}
 				continue
 			}
-			result.Added = append(result.Added, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table.Name, col.Name, col.Type))
+			result.Added = append(result.Added, addedColumnText(table.Name, col))
 		}
 
-		schemaColMap := make(map[string]bool)
-		for _, c := range table.Columns {
-			schemaColMap[strings.ToLower(c.Name)] = true
-		}
-		for _, liveCol := range liveCols {
-			if !schemaColMap[strings.ToLower(liveCol.Name)] {
-				result.Retained = append(result.Retained, retainedUndeclaredColumn(table.Name, liveCol.Name))
-			}
+		for _, col := range undeclaredLiveColumns(db, table, liveCols) {
+			result.Retained = append(result.Retained, retainedUndeclaredColumn(table.Name, col))
 		}
 	}
 
 	return result, nil
+}
+
+// undeclaredLiveColumns names table's live columns the schema does not declare,
+// leaving out the ones the framework added and still uses
+// (frameworkManagedColumn): advice to drop those would break the search on an
+// encrypted column or delete a custom field's values. A custom-field record
+// that cannot be read exempts nothing: this feeds the load, which only reports.
+func undeclaredLiveColumns(db mutationQuerier, table Table, liveCols []Column) []string {
+	declared := make(map[string]bool, len(table.Columns))
+	for _, c := range table.Columns {
+		declared[strings.ToLower(c.Name)] = true
+	}
+	live := make(map[string]LiveColumn, len(liveCols))
+	var extra []string
+	for _, c := range liveCols {
+		live[c.Name] = LiveColumn{Name: c.Name, Type: c.Type}
+		if !declared[strings.ToLower(c.Name)] {
+			extra = append(extra, c.Name)
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	customFields, _ := customFieldColumns(db)
+	return slices.DeleteFunc(extra, func(col string) bool {
+		return frameworkManagedColumn(table.Name, col, live, customFields)
+	})
+}
+
+// addedColumnText is one column DiffSchema reports as added, with the NOT NULL
+// and DEFAULT the schema declares: they decide what rows that exist read.
+func addedColumnText(table string, col Column) string {
+	line := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col.Name, col.Type)
+	if col.NotNull {
+		line += " NOT NULL"
+	}
+	if col.Default != "" {
+		line += " DEFAULT " + col.Default
+	}
+	return line
 }
 
 // Retained entries start "<table>.<column>: " so expandContractGuidance and
@@ -316,7 +345,6 @@ func expandContractGuidance(diff *MigrateResult) []string {
 type additiveColumnChange struct {
 	Table  string
 	Column string
-	Type   string
 }
 
 func parseAdditiveColumnChanges(added []string) []additiveColumnChange {
@@ -331,7 +359,6 @@ func parseAdditiveColumnChanges(added []string) []additiveColumnChange {
 			out = append(out, additiveColumnChange{
 				Table:  fields[2],
 				Column: fields[5],
-				Type:   strings.Join(fields[6:], " "),
 			})
 			continue
 		}
@@ -342,7 +369,6 @@ func parseAdditiveColumnChanges(added []string) []additiveColumnChange {
 				out = append(out, additiveColumnChange{
 					Table:  tableCol[0],
 					Column: tableCol[1],
-					Type:   strings.Join(parts[1:], " "),
 				})
 			}
 		}
@@ -532,6 +558,10 @@ func removeBackupFile(dir, name string) {
 // with RestrictSUIDSGID=yes, which refuses any chmod carrying a set-id bit.
 var backupChmod = os.Chmod
 
+// backupOwned reports whether this process owns a backup file; tests replace
+// it to act like a snapshot another account wrote.
+var backupOwned = fileOwnedByProcess
+
 func prepareBackupDir(backupDir string) error {
 	if err := os.MkdirAll(backupDir, 0700); err != nil {
 		return fmt.Errorf("create backup dir: %w", err)
@@ -580,6 +610,14 @@ func prepareBackupDir(backupDir string) error {
 			return fmt.Errorf("stat backup %s for permission repair: %w", entry.Name(), err)
 		}
 		if err := ensureBackupFilePermission(path, info.Mode(), backupChmod); err != nil {
+			// Only its owner may change a file's mode. An older snapshot
+			// another account put here (an operator's copy) must not refuse
+			// every new one: the directory's own mode, checked above, is
+			// what keeps it from other users.
+			if errors.Is(err, os.ErrPermission) && !backupOwned(info) {
+				log.Printf("  backup: WARNING: %s is owned by another account; its permissions were left as they are (%s). See api(at:\"recovery.startup_checks\").", entry.Name(), info.Mode().Perm())
+				continue
+			}
 			return fmt.Errorf("repair backup permissions for %s: %w", entry.Name(), err)
 		}
 	}

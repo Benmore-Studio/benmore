@@ -64,7 +64,7 @@ const respondHeadersAllowedText = "Content-Type (or `content_type:`), Content-Di
 // the reference states the allowlist from the constant the validator's
 // message uses (referenceGenerators, reference_generated.go).
 func flowRespondHeadersRuleReference() string {
-	return "A `run: respond` step may set: " + respondHeadersAllowedText + ". Anything else is refused when the file is written, and a deployed file loads without it (the app log has a `WARNING`): Set-Cookie, Content-Security-Policy, Access-Control-*, Location and Refresh (use `run: redirect`), Strict-Transport-Security, the framing headers (Content-Length, Transfer-Encoding, Connection, Content-Encoding, ...), X-Frame-Options, X-Content-Type-Options, X-Request-Id, X-Real-IP, X-Forwarded-*, X-Benmore-*, X-Accel-* and the other headers the framework or a proxy in front of the app sets or reads."
+	return "A `run: respond` step may set: " + respondHeadersAllowedText + ". Anything else is refused when the file is written, and a deployed file loads without it (the app log has a `WARNING`): Set-Cookie, Content-Security-Policy, Access-Control-* (the CORS_ORIGIN env var: csrf → cross_origin), Location and Refresh (use `run: redirect`), Strict-Transport-Security, the framing headers (Content-Length, Transfer-Encoding, Connection, Content-Encoding, ...), X-Frame-Options, X-Content-Type-Options, X-Request-Id, X-Real-IP, X-Forwarded-*, X-Benmore-*, X-Accel-* and the other headers the framework or a proxy in front of the app sets or reads."
 }
 
 // respondReservedXHeaders are X- headers the framework or the router sets or
@@ -77,7 +77,7 @@ var respondReservedXHeaders = map[string]bool{
 	"X-Download-Options": true, "X-Ua-Compatible": true,
 	"X-Real-Ip": true, "X-Request-Id": true, "X-Csrf-Token": true, "X-Mfa-Setup-Token": true,
 	"X-Idempotency-Key": true, "X-Expected-Updated-At": true, "X-Member-Of-Autojoin": true,
-	"X-Stripped-Fields": true, "X-Internal-Probe": true,
+	"X-Stripped-Fields": true, unsetTenantHeader: true, "X-Internal-Probe": true,
 	"X-Http-Method-Override": true, "X-Http-Method": true, "X-Method-Override": true,
 	"X-Original-Url": true, "X-Rewrite-Url": true,
 	"X-Sendfile": true, "X-Lighttpd-Send-File": true,
@@ -101,7 +101,7 @@ func respondHeaderRefusal(name string) string {
 	case strings.HasPrefix(lower, "content-security-policy"), lower == "x-content-security-policy", lower == "x-webkit-csp":
 		return "is refused: the Content-Security-Policy is the framework's (app.yaml `csp:`)"
 	case strings.HasPrefix(lower, "access-control-"):
-		return "is refused: CORS is configured for the whole app (the CORS_ORIGIN env var), not per response"
+		return "is refused: CORS is configured for the whole app (the CORS_ORIGIN env var), not per response: api(at:\"csrf.cross_origin\")"
 	case lower == "location" || lower == "refresh":
 		return "is refused: redirect with a `run: redirect` step, which checks the target"
 	case lower == "strict-transport-security":

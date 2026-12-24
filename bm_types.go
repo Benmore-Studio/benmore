@@ -25,7 +25,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -148,6 +151,29 @@ func GenerateBMTypes(app *App) string {
   where?: Record<string, string | number | boolean>;
 }
 
+/** bm.table(name).all(opts): the filters of list(), without order or paging. */
+export interface AllOpts {
+  where?: Record<string, string | number | boolean>;
+  q?: string;
+  fields?: string | string[];
+  include?: string | string[];
+  /** Throws past this many rows (default 50,000). */
+  maxRows?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * What a failed bm call throws (bm.api, bm.table, bm.flows, bm.auth,
+ * bm.upload): message is the server's explanation, code its short error code.
+ */
+export interface BmApiError extends Error {
+  status: number;
+  code?: string;
+  body?: any;
+  /** Seconds to wait before the next try, from the Retry-After header. */
+  retryAfter?: number;
+}
+
 export interface ApiResult<T = unknown> {
   ok: boolean;
   status: number;
@@ -160,6 +186,8 @@ export interface ApiResult<T = unknown> {
    * empty body.
    */
   data: T | null;
+  /** Seconds to wait before trying again, when the answer gave a Retry-After (a 429). A thrown Error has the same retryAfter. */
+  retryAfter?: number;
 }
 
 export interface ApiRequestOptions {
@@ -241,6 +269,10 @@ export interface RecordPermissionGrant {
 interface BaseTableClient<Row> {
   readonly name: string;
   list(opts?: ListOpts): Promise<Row[]>;
+  /** Every row that matches, in id order, read page by page. More than
+   *  maxRows (default 50,000) throws an Error with code 'too_many_rows'
+   *  instead of returning a part. Takes no sort, order or paging option. */
+  all(opts?: AllOpts): Promise<Row[]>;
   get(id: number | string): Promise<Row>;
   create(body: Partial<Row>): Promise<Row>;
   update(id: number | string, body: Partial<Row>): Promise<UpdateReceipt>;
@@ -352,7 +384,8 @@ export interface RoomClient {
 	// triggering TS2666 on `export default bm`. Flat top-level layout
 	// avoids that and is what every npm-published .d.ts uses anyway.)
 	b.WriteString("// ─── bm SDK surface ────────────────────────────────────────\n\n")
-	b.WriteString(`export interface ApiCalls {
+	b.WriteString(`/** The convenience forms throw a BmApiError on a failed answer; raw never throws on one. */
+export interface ApiCalls {
     raw: {
       get<T = any>(path: string, options?: ApiRequestOptions): Promise<ApiResult<T>>;
       post<T = any>(path: string, body?: unknown, options?: ApiRequestOptions): Promise<ApiResult<T>>;
@@ -376,6 +409,7 @@ export interface RoomClient {
   }
 
   export interface AuthCalls {
+    /** The signed-in user, or null when nobody is signed in. Throws when the server could not say (429, 5xx). */
     me(): Promise<User | null>;
     signOut(): Promise<void>;
     refreshMe(): Promise<User | null>;
@@ -385,10 +419,13 @@ export interface RoomClient {
      * mfa_setup_required, redirect}: an emailed code, an authenticator code, or enrolling an
      * authenticator for a role in auth.require_mfa_for_roles), the browser goes to that page
      * (/verify-otp, /verify-mfa, /mfa-setup, keeping ?next=) and the promise does not settle.
+     * The same happens for an account that must replace a temporary password (the answer says password_change_required).
      */
     signIn(identifier: string, password: string): Promise<User | null>;
     /** Sign up. Pass 'email' + 'password' plus any auth.signup_fields configured in app.yaml. Throws on failure. */
     signUp(fields: { email: string; password: string; [extraField: string]: unknown }): Promise<User | null>;
+    /** Why the server would refuse this new password, or null when it would take it. */
+    passwordProblem(password: string): string | null;
     /** Passkeys (WebAuthn): Face ID, Touch ID, Windows Hello, a phone. */
     passkey: PasskeyCalls;
   }
@@ -412,7 +449,8 @@ export interface RoomClient {
   }
 
   export interface UsersCalls {
-    list(opts?: { limit?: number; offset?: number }): Promise<User[]>;
+    /** The accounts the caller may read: only their own, unless app.yaml declares access: _benmore_users: read: (a role, group, everyone) or the caller is an admin. include_deactivated: true also lists deactivated accounts (deactivated_at says which); admins with a full-access session only. */
+    list(opts?: { limit?: number; offset?: number; include_deactivated?: boolean }): Promise<User[]>;
     get(id: number): Promise<User>;
   }
 
@@ -492,6 +530,11 @@ export interface RoomClient {
       opts?: LiveScopedOpts
     ): () => void;
   }
+
+  /** Runs cb once for each new version of the app's scripts, for pages that stay
+   *  open: checked when the tab comes into view and at most every five minutes.
+   *  Offer a reload; do not reload by yourself. Returns an unsubscribe. */
+  export function onNewVersion(cb: (version: string) => void): () => void;
 
   // Join a WebSocket room. Returns a thin client; multi-tenant scope
   // isolation applies - same-app cross-user broadcast works.
@@ -622,7 +665,7 @@ export interface RoomClient {
   export interface QueryAgg { fn: 'count' | 'sum' | 'avg' | 'min' | 'max'; col?: string; as?: string; }
   export interface QueryWhere { [col: string]: string | number | boolean | { eq?: any; ne?: any; gt?: any; gte?: any; lt?: any; lte?: any; like?: string; contains?: string; starts_with?: string; ends_with?: string; in?: any[] }; }
   export interface QueryOrder { col: string; dir?: 'asc' | 'desc'; }
-  export interface QuerySpec { table: TableName; select?: string[]; where?: QueryWhere; group_by?: string[]; aggregates?: QueryAgg[]; order_by?: QueryOrder[]; limit?: number; }
+  export interface QuerySpec { table: TableName; select?: string[]; where?: QueryWhere; group_by?: string[]; aggregates?: QueryAgg[]; order_by?: QueryOrder[]; limit?: number; /** rows to skip; send 0 for the first page */ offset?: number; }
   export interface QuerySnapshot<T = any> {
     data: T | undefined;
     error: any;
@@ -785,7 +828,8 @@ export interface RoomClient {
   export const mfa: {
     /** From a signed-in session pass the current password (required). */
     /** On the /mfa-setup page after a sign-in that requires enrollment, pass nothing: the setup cookie is the proof. Backup codes are shown once. */
-    enroll(password?: string): Promise<{ secret: string; otpauth_uri: string; backup_codes: string[] }>;
+    /** qr_png is a data:image/png URL of otpauth_uri for an <img>. */
+    enroll(password?: string): Promise<{ secret: string; otpauth_uri: string; qr_png?: string; backup_codes: string[] }>;
     /** Turns the factor on. After a sign-in that required enrollment it also signs the person in (token, user_id, email). */
     verify(code: string): Promise<{ status: 'mfa_enabled'; token?: string; user_id?: number; email?: string }>;
     /** Turns the factor off. Takes a current 6-digit code from the authenticator (not the password, not a backup code). */
@@ -860,6 +904,7 @@ declare const bm: {
   table: typeof table;
   live: typeof live;
   room: typeof room;
+  onNewVersion: typeof onNewVersion;
   flows: FlowMap;
   workflow: typeof workflow;
   aggregate: typeof aggregate;
@@ -893,6 +938,13 @@ export default bm;
 declare global {
   interface Window {
     bm: typeof bm;
+  }
+  /** Window events of the SDK: the session changed outside this page. Read bm.auth.me() again and render, or reload. */
+  interface WindowEventMap {
+    /** A write was refused because the session is in another tenant now (null: in none). */
+    'bm:tenant-changed': CustomEvent<{ group_id: string | null }>;
+    /** A role, a membership, the current tenant or the account's standing changed on the server. */
+    'bm:session-changed': CustomEvent<null>;
   }
 }
 `)
@@ -1005,7 +1057,7 @@ declare module 'sdui' {
   export function Reset(target: string | HTMLElement, opts?: { token?: string }): Handle;
   /** Edit the current user's profile (GET/PATCH /api/_auth/profile); protected fields filtered. */
   export function ProfileForm(target: string | HTMLElement, opts?: { onSaved?: (user: any) => void }): Promise<Handle>;
-  /** TOTP enrollment (asks for the current password, shows secret, otpauth URI and backup codes) + verify + disable, which asks for a current authenticator code (bm.mfa). */
+  /** TOTP enrollment (asks for the current password, shows a QR code, the secret and backup codes) + verify + disable, which asks for a current authenticator code (bm.mfa). */
   export function MfaSetup(target: string | HTMLElement, opts?: {}): Promise<Handle>;
   /** OAuth connection controls. Configuration, sign-in semantics, and limits: api(at:"oauth"). */
   export function OAuthConnect(target: string | HTMLElement, opts?: { providers?: string[] }): Promise<Handle>;
@@ -1069,7 +1121,7 @@ declare module 'sdui' {
   export interface QueryAgg { fn: 'count' | 'sum' | 'avg' | 'min' | 'max'; col?: string; as?: string; }
   export interface QueryWhere { [col: string]: string | number | boolean | { eq?: any; ne?: any; gt?: any; gte?: any; lt?: any; lte?: any; like?: string; contains?: string; starts_with?: string; ends_with?: string; in?: any[] }; }
   export interface QueryOrder { col: string; dir?: 'asc' | 'desc'; }
-  export interface QuerySpec { table: TableName; select?: string[]; where?: QueryWhere; group_by?: string[]; aggregates?: QueryAgg[]; order_by?: QueryOrder[]; limit?: number; }
+  export interface QuerySpec { table: TableName; select?: string[]; where?: QueryWhere; group_by?: string[]; aggregates?: QueryAgg[]; order_by?: QueryOrder[]; limit?: number; /** rows to skip; send 0 for the first page */ offset?: number; }
   /** Run a declarative, scoped, column-validated read. Returns rows. */
   export function query(spec: QuerySpec): Promise<any[]>;
   /** Filtered/sorted table from a query spec (results need not be schema fields). Live. */
@@ -1214,7 +1266,7 @@ declare module 'sdui' {
   /** Hide the target unless a module is enabled. */
   export function ModuleGate(target: string | HTMLElement, opts: { module: string; enabled: string[] | (() => Promise<string[]>) }): Promise<boolean>;
   /** Export a table (or filtered subset) to a CSV download. */
-  export function ExportButton(target: string | HTMLElement, opts: { table: TableName; columns?: string; where?: Record<string, string | number | boolean>; q?: string; filename?: string; label?: string; maxRows?: number; /** alias of maxRows */ limit?: number }): { destroy: () => void };
+  export function ExportButton(target: string | HTMLElement, opts: { /** a table, or a GET flow path below /api/ */ table?: TableName | (string & {}); /** rows the page already has, instead of table */ rows?: Record<string, unknown>[] | (() => Record<string, unknown>[] | Promise<Record<string, unknown>[]>); columns?: string; where?: Record<string, string | number | boolean>; q?: string; filename?: string; label?: string; maxRows?: number; /** alias of maxRows */ limit?: number }): { destroy: () => void };
   /** Toggle which columns are visible (for driving a DataTable). */
   export function ColumnChooser(target: string | HTMLElement, opts: { columns: (string | { name: string; label?: string })[]; value?: string[]; onChange?: (cols: string[]) => void }): { value: () => string[]; destroy: () => void };
   /** Cookie-consent banner (localStorage-backed). */
@@ -1373,6 +1425,9 @@ func writeTableInterface(b *strings.Builder, app *App, t Table) {
 		fmt.Fprintf(b, "  %s%s: %s;\n", col.Name, optional, nullableTS(prismaToTS(col.Type), col))
 	}
 	b.WriteString("}\n")
+	if alias := pascalCase(singularizeByS(t.Name)); alias != interfaceName && strings.HasSuffix(t.Name, "ies") {
+		fmt.Fprintf(b, "/** @deprecated Another name of %s. */\nexport type %s = %s;\n", interfaceName, alias, interfaceName)
+	}
 }
 
 // nullableTS adds `| null` to a column's TS type unless the column is NOT
@@ -1407,6 +1462,9 @@ func writeUserInterface(b *strings.Builder, app *App) {
 			}
 			if app.Group != nil && col.Name == "group_id" {
 				continue // the profile's tenant id replaces it (declared below)
+			}
+			if col.Name == "mfa_enabled" || col.Name == "phone_verified" && textsProvedPhones(app) {
+				continue // the profile's own answer replaces it (declared below)
 			}
 			// Special-cased columns:
 			//   id   → UserId brand (so MessageId can't be passed where UserId expected)
@@ -1449,6 +1507,12 @@ func writeUserInterface(b *strings.Builder, app *App) {
 	b.WriteString("  primary_role: Role;\n")
 	b.WriteString("  /** Unioned permission scopes (`resource:action`) across all held roles. */\n")
 	b.WriteString("  permissions: string[];\n")
+	b.WriteString("  /** Two-step sign-in is on for this account. Only on bm.auth.me(). */\n")
+	b.WriteString("  mfa_enabled?: boolean;\n")
+	if textsProvedPhones(app) {
+		b.WriteString("  /** Sign-in codes are texted to `phone`. Only on bm.auth.me(). */\n")
+		b.WriteString("  phone_verified?: boolean;\n")
+	}
 	if app.Group != nil {
 		// GET /api/_auth/profile adds it for a groups: app (settings.go).
 		fmt.Fprintf(b, "  /** Your current tenant: the %s value every scoped read uses (an admin's act-as tenant while stepped in); null before you join or found one. */\n", strings.ReplaceAll(app.Group.Key, "*/", ""))
@@ -1559,27 +1623,32 @@ func pascalCase(s string) string {
 	return strings.Join(parts, "")
 }
 
-// singularize is a very lazy English singularizer. Good enough for
-// table names like `messages` → `message`, `users` → `user`,
-// `admin_logs` → `admin_log`. Edge cases (`stories`/`story`) hit
-// the irregular list; everything else just drops trailing `s`.
+// singularize undoes pluralizeWord for a table name: `messages` → `message`,
+// `boxes` → `box`, `opportunities` → `opportunity`. A word whose singular ends
+// in ie (`movies`) is in the list; any other word drops its trailing s.
 func singularize(s string) string {
-	irregular := map[string]string{
-		"stories":    "story",
-		"categories": "category",
-		"companies":  "company",
-		"countries":  "country",
-		"properties": "property",
-		"libraries":  "library",
-		"queries":    "query",
-		"replies":    "reply",
-		"activities": "activity",
-		"strategies": "strategy",
+	if stem, ok := strings.CutSuffix(s, "ies"); ok {
+		last := s[strings.LastIndex(s, "_")+1:]
+		if len(last) > 4 && !iesKeepsIE[last] {
+			return stem + "y"
+		}
+		if last == "series" || last == "species" {
+			return s
+		}
 	}
-	if v, ok := irregular[s]; ok {
-		return v
-	}
-	// Strip trailing -ies → -y is too aggressive (handled by irregular above).
+	return singularizeByS(s)
+}
+
+// iesKeepsIE are the words in ies that do not come from a y.
+var iesKeepsIE = map[string]bool{
+	"series": true, "species": true, "movies": true, "cookies": true, "calories": true, "brownies": true, "smoothies": true,
+	"selfies": true, "rookies": true, "hoodies": true, "zombies": true, "genies": true, "prairies": true, "talkies": true, "newbies": true,
+}
+
+// singularizeByS drops a plural s and knows no ies. A type or a foreign key
+// may carry the name it makes (`Opportunitie`), so bm.d.ts keeps that name as
+// an alias and an include still finds `opportunitie_id`.
+func singularizeByS(s string) string {
 	// Trim trailing -es for -ses, -xes, -zes, -ches, -shes.
 	for _, suf := range []string{"sses", "xes", "zes", "ches", "shes"} {
 		if strings.HasSuffix(s, suf) {
@@ -1779,8 +1848,8 @@ func writeFlowsType(b *strings.Builder, app *App) {
 			}
 			paramsType = "{ " + strings.Join(pairs, "; ") + " }"
 		}
-		returnType := "unknown"
-		if f.Async {
+		returnType := flowAnswerTS(f.Trigger.Contract)
+		if f.Async { // an async flow declares no contract (parseFlowOpenAPIContract)
 			returnType = "Job<unknown>"
 		}
 		// Derive the body type from declared inputs:. Without an
@@ -1804,6 +1873,11 @@ func writeFlowsType(b *strings.Builder, app *App) {
 					opt = ""
 				}
 				fields = append(fields, fmt.Sprintf("%s%s: %s", n, opt, flowInputTS(in)))
+			}
+			if f.ConfirmPassword {
+				for _, field := range flowProofFields {
+					fields = append(fields, field+"?: string")
+				}
 			}
 			bodyType := "{ " + strings.Join(fields, "; ") + " }"
 			if hasRequired {
@@ -1895,6 +1969,100 @@ func flowInputTS(in FlowInput) string {
 	}
 }
 
+// flowAnswerTS is what a call of a flow resolves: the answers its contract
+// declares for a 2xx status (any other status rejects), "unknown" without a
+// contract. The schemas passed validateFlowOpenAPISchema.
+func flowAnswerTS(contract map[string]any) string {
+	responses, _ := contract["responses"].(map[string]any)
+	var types []string
+	for _, status := range slices.Sorted(maps.Keys(responses)) {
+		if !strings.HasPrefix(status, "2") {
+			continue
+		}
+		response, _ := responses[status].(map[string]any)
+		if content, ok := response["content"].(map[string]any); ok {
+			for _, media := range slices.Sorted(maps.Keys(content)) {
+				types = append(types, jsonSchemaTS(content[media]))
+			}
+			continue
+		}
+		types = append(types, jsonSchemaTS(response))
+	}
+	return unionTS(types)
+}
+
+// jsonSchemaTS is the TypeScript type of a contract schema. Bounds and
+// patterns have no type.
+func jsonSchemaTS(value any) string {
+	schema, _ := value.(map[string]any)
+	if options, ok := schema["anyOf"].([]any); ok {
+		var types []string
+		for _, option := range options {
+			types = append(types, jsonSchemaTS(option))
+		}
+		return unionTS(types)
+	}
+	if values, ok := schema["enum"].([]any); ok {
+		var types []string
+		for _, v := range values {
+			literal, _ := json.Marshal(v)
+			types = append(types, string(literal))
+		}
+		return unionTS(types)
+	}
+	switch schema["type"] {
+	case "string", "boolean", "null":
+		return schema["type"].(string)
+	case "number", "integer":
+		return "number"
+	case "array":
+		return "Array<" + jsonSchemaTS(schema["items"]) + ">"
+	case "object":
+		properties, _ := schema["properties"].(map[string]any)
+		required, _ := schema["required"].([]any)
+		var fields []string
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			key := name
+			if !tsIdentifierRe.MatchString(name) {
+				quoted, _ := json.Marshal(name)
+				key = string(quoted)
+			}
+			if !slices.Contains(required, any(name)) {
+				key += "?"
+			}
+			fields = append(fields, key+": "+jsonSchemaTS(properties[name]))
+		}
+		if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+			if len(fields) == 0 {
+				return "Record<string, " + jsonSchemaTS(extra) + ">"
+			}
+			// An index signature must admit the named fields too.
+			fields = append(fields, "[key: string]: unknown")
+		}
+		if len(fields) == 0 {
+			return "Record<string, never>"
+		}
+		return "{ " + strings.Join(fields, "; ") + " }"
+	}
+	return "unknown"
+}
+
+var tsIdentifierRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+// unionTS joins types, each once; "unknown" for none.
+func unionTS(types []string) string {
+	var out []string
+	for _, t := range types {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return "unknown"
+	}
+	return strings.Join(out, " | ")
+}
+
 // writeI18nType emits the I18nKey union from translation files.
 func writeI18nType(b *strings.Builder, app *App) {
 	b.WriteString("// ─── I18n keys (from i18n/*.yaml) ───────────────────────────\n")
@@ -1931,10 +2099,12 @@ func writeAncillaryTypes(b *strings.Builder) {
 	b.WriteString("export interface Notification {\n")
 	b.WriteString("  id: number;\n")
 	b.WriteString("  user_id: number;\n")
-	b.WriteString("  kind: string;\n")
+	b.WriteString("  type: 'info' | 'success' | 'warning' | 'error';\n")
 	b.WriteString("  title: string;\n")
 	b.WriteString("  body: string;\n")
-	b.WriteString("  href?: string;\n")
+	b.WriteString("  link: string;\n")
+	b.WriteString("  /** The user it is from, when the flow or hook named one. */\n")
+	b.WriteString("  sender_id: number | null;\n")
 	b.WriteString("  read: number;\n")
 	b.WriteString("  created_at: string;\n")
 	b.WriteString("}\n\n")

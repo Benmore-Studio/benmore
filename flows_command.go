@@ -1615,7 +1615,7 @@ func commandRefusalCode(status int) string {
 // commandRefusalStep reports the refusal a compiled respond step carries.
 func commandRefusalStep(step *FlowStep) (status int, message string, ok bool) {
 	if step == nil || step.Type != "respond" || step.Name != "" || step.Respond == nil || len(step.Steps) != 0 || len(step.ElseSteps) != 0 ||
-		step.Retry != 0 || step.RetryDelay != 0 || len(step.OnError) != 0 || step.Condition != "" {
+		step.Retry != 0 || step.RetryDelay != 0 || step.ContinueOnError || len(step.OnError) != 0 || step.Condition != "" {
 		return 0, "", false
 	}
 	r := step.Respond
@@ -1827,7 +1827,7 @@ func validateCommandStep(s FlowStepGHA, phase string, depth int, writes []string
 	if depth > 32 {
 		return fmt.Errorf("step nesting exceeds 32")
 	}
-	if s.OnError != nil || s.Retry != 0 || s.RetryDelay != "" || s.When != "" || s.Query != "" || s.RawParams != nil {
+	if s.OnError != nil || !s.ContinueOnError.IsZero() || s.Retry != 0 || s.RetryDelay != "" || s.When != "" || s.Query != "" || s.RawParams != nil {
 		return fmt.Errorf("unsupported step field")
 	}
 	if s.ExpectRows != "" && (phase != "apply" || s.Run != "sql") {
@@ -2031,7 +2031,7 @@ func parseCommandRequest(n *yaml.Node) (*FlowCommandRequest, error) {
 			return nil, fmt.Errorf("invalid rate_limit")
 		}
 		req.RateLimit = parseRateLimit(v)
-		if req.RateLimit == nil {
+		if req.RateLimit == nil || req.RateLimit.EnvName != "" {
 			return nil, fmt.Errorf("invalid rate_limit")
 		}
 	}

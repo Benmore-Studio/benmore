@@ -111,6 +111,7 @@ const (
 	gateCron           gateRule = "cron"
 	gateWorkflows      gateRule = "workflows"
 	gateAppYAML        gateRule = "app_yaml"
+	gateAuditMask      gateRule = "audit_mask"
 	gateHIPAAReadAudit gateRule = "hipaa_read_audit"
 	gateWorkflowState  gateRule = "workflow_encrypted_state"
 	gateAuthz          gateRule = "authz"
@@ -224,6 +225,8 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"run: export_docx", "pdf.export_docx"},
 		{"`run: parse`", "parse.with_shape"},
 		{"inside a `run: parallel` block", "flows.parallel"},
+		{"continue_on_error", "flows.continue_on_error"},
+		{"`run: log`", "flows.log_step"},
 		{"with.attachments", "flows.email_attachments"},
 		{"unsubscribe", "flows.email_headers"},
 		{"with.handled_statuses", "flows.gotchas_outbound_calls"},
@@ -242,7 +245,7 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"inside the quoted string", "flows.event_row_params"},
 		{"RAISE()", "flows.upsert_select"},
 		{"ON CONFLICT", "flows.upsert_select"},
-		{"expect_rows", "flows.gotchas_sql_steps"},
+		{"expect_rows", "flows.expect_rows"},
 		{"`retry", "flows.step_retry"},
 		{"`as: ", "flows.for_each"},
 		{"is not read", "flows.step_keys"},
@@ -251,7 +254,11 @@ var gateRuleDocs = map[gateRule]docsRule{
 	gateFlowRoutes:     {At: "flows.route_collisions"},
 	gateFlowEventTable: {At: "flows.trigger_event"},
 
-	gateHooks:       {At: "hooks.yaml_example"},
+	gateHooks: {At: "hooks.yaml_example", When: []docsWhen{
+		{"RAISE() only inside a trigger", "hooks.refuse_a_write"},
+		{"RAISE() cannot refuse it", "hooks.refuse_a_write"},
+		{"ON CONFLICT needs a WHERE", "flows.upsert_select"},
+	}},
 	gateWhen:        {At: "hooks.when_conditions"},
 	gateMCPManifest: {At: "connector.manifest_authoring", When: []docsWhen{{"digest mismatch", "connector.connector_source_review"}}},
 	gateCron:        {At: "cron.contract", When: []docsWhen{{"monitor", "cron.monitors"}}},
@@ -269,7 +276,9 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"app.yaml: access.", "access.modes"},
 		{"app.yaml: ws_rooms", "websocket.room_authorization"},
 		{"app.yaml: auth.signup_rate_limit", "auth.signup_limits"},
+		{"app.yaml: auth.reset_link_minutes", "auth.recovery_hardening"},
 		{"app.yaml: auth.", "auth.app_yaml_flags"},
+		{"app.yaml: request_log", "errors.request_log"},
 		{"app.yaml: oauth.", "oauth.configuration_notes"},
 		{"app.yaml: auto_memberships.", "auto_memberships.verifying"},
 		{"app.yaml: nav.theme", "ssr.appearance"},
@@ -279,10 +288,11 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"app.yaml: table_scopes", "rbac.gotchas"},
 		{"app.yaml: role ", "rbac.roles_yaml"},
 	}},
+	gateAuditMask:      {At: "audit.mask"},
 	gateHIPAAReadAudit: {At: "compliance.read_audit"},
 	gateWorkflowState:  {At: "workflows.encrypted_state"},
 	gateAuthz:          {At: "rbac.gotchas"},
-	gateSignupFields:   {At: "auth.profile_fields"},
+	gateSignupFields:   {At: "auth.profile_fields", When: []docsWhen{{"auth.signup_required", "auth.app_yaml_flags"}}},
 	gateCompliance:     {At: "compliance.controls"},
 	gateAggregates:     {At: "aggregates.declare"},
 	gateEncryptedYAML:  {At: "encryption.yaml_shape"},
@@ -332,6 +342,8 @@ type gateVerdict struct {
 	Refusal string
 	// Docs is the address of the first issue: a check finding's `docs`.
 	Docs string
+	// Rules are the rules behind the issues, in order.
+	Rules []gateRule
 	// StaleReview is set, by a check only, for an mcp.yaml whose review no
 	// longer binds the source: the file is not refused as written and
 	// rewriting it is not the fix, so it is no part of Message. A check
@@ -356,6 +368,7 @@ func newGateVerdict(issues []string, rules map[int]gateRule, rename func(string)
 		at := ""
 		if rule, ok := rules[i]; ok {
 			at = gateDocs(rule, issue)
+			v.Rules = append(v.Rules, rule)
 		}
 		if v.Docs == "" {
 			v.Docs = at
@@ -383,14 +396,20 @@ var checkSourceDocs = map[string]docsRule{
 	"syntax": {Exempt: "the write gate's layer: a finding carries the address of its own rule (gateRuleDocs)"},
 	"tests":  {At: "verification.test_file_load"},
 	"cross_file": {At: "schema.config_references", When: []docsWhen{
+		{"does not run for a sign-up", "auth.signup_limits"},
+		{"it is a framework table, and hooks fire", "hooks.triggers"},
 		{"app.yaml: access.", "access.modes"},
 		{"but no ordinary flow has that name", "flows.enqueue"},
+		{"auth.read_audit_sync is on", "audit.read_coverage"},
+		{"auth.read_audit names", "audit.read_coverage"},
 		{"which is absent from the schema", "flows.gotchas_sql_steps"},
+		{"is not a provider the framework has", "payments.subscription_sync"},
 	}},
 	// An app.yaml key or value that is accepted and has no effect
 	// (app_yaml_no_effect.go, app_yaml_unread.go).
 	"config": {At: "frontend.site_identity", When: []docsWhen{
 		{"named after a built-in provider", "oauth.configuration_notes"},
+		{"app.yaml: `csp.", "csp.gotchas"},
 		{"is not a key the framework reads", "recovery.configuration_loading"},
 		{"is not a value the framework knows", "ssr.appearance"},
 		{"takes text", "recovery.configuration_loading"},
@@ -400,10 +419,13 @@ var checkSourceDocs = map[string]docsRule{
 		{"`features.", "recovery.configuration_loading"},
 	}},
 	"flows": {At: "flows.checked_values", When: []docsWhen{
+		{"on.schedule", "flows.trigger_schedule"},
 		{"on.request.role", "flows.role_gate"},
+		{"purge_current_user flow has a `default:`", "auth.account_erasure"},
 		{"sends at once and is not undone", "flows.transactional_sends"},
 		{"is one reference to a value the caller sends", "flows.email_html_request_text"},
 		{"write-transaction limit", "flows.time_limits"},
+		{"every delivery is refused with 401", "verify.failure_behavior"},
 		{"is `mode: async` but has a respond", "async-flows.hint"},
 		{"redirects to a templated", "flows.redirect"},
 		{"shadows the request field", "flows.step_named_request_fields"},
@@ -411,16 +433,62 @@ var checkSourceDocs = map[string]docsRule{
 		// that is not text.
 		{"`run: respond` has no `with:`", "flows.step_types"},
 		{"this `run: respond` ", "flows.respond_bodies"},
+		// What a step does that it does not read as
+		// (validators_flow_step_advice.go).
+		{"is a file name read as written", "flows.email_step"},
+		{"reaches the function as JSON text", "compute.args"},
+		{"function returns. Read the field as", "compute.referencing_outputs"},
+		{"a list never equals it", "flows.gotchas_conditions"},
+		{"is never taken from the request", "flows.identity_binding"},
+		{"sends every request field", "flows.webhook"},
+		{"removes the file at once", "flows.transactional_sends"},
+		{"is not a pipe of a signing recipe", "sign.built_in_recipes"},
+		{"is not a pipe, so", "ssr.pipes"},
+		{"is not an operator here", "flows.value_expressions"},
+		{"value has no functions", "flows.value_expressions"},
+		{"an env name is written out", "flows.gotchas_request_input"},
+		{"request headers are read by a step", "flows.gotchas_request_input"},
+		{"request fields are read as", "flows.gotchas_request_input"},
+		{"the caller gets a JSON string", "flows.gotchas_bodies"},
+		{"which is never equal", "flows.gotchas_sql_steps"},
+		{"longer than the flow's own time limit", "flows.time_limits"},
+		// What it does in this app (validators_flow_app_advice.go).
+		{"cannot run on the app's schema", "flows.gotchas_sql_steps"},
+		{"start only for writes through the generated API", "hooks.triggers"},
+		{"does nothing and does not stop later steps", "flows.trigger_schedule"},
+		{"does nothing here and does not stop later steps", "flows.trigger_schedule"},
+		{"answers only when", "flows.response_reachability"},
+		{"so the compute step fails every time", "compute.write_time_parse"},
+		// ghaFlowSQLWarnings (validators_app_sql_advice.go).
+		{"declared `type: bool`", "flows.sql_boolean_params"},
+		{"write steps and no transaction", "flows.transaction"},
+		{"between two writes of a `transaction: true` flow", "flows.transaction"},
 	}},
+	"cron": {At: "cron.contract"},
+	// validators_app_sql_advice.go: a request flow whose SQL reaches rows the
+	// API limits and that names the caller nowhere.
+	"flow_sql":     {At: "flows.gotchas_sql_steps"},
 	"edge_status":  {At: "flows.edge_error_status"},
 	"step_outputs": {At: "flows.step_output_refs"},
 	"journey":      {At: "qa.contract"},
+	"agent_guide":  {At: "harness.app_instructions"},
 	"routes":       {At: "flows.route_collisions"},
 	"schema": {At: "schema.field_types", When: []docsWhen{
 		{"framework-protected field name", "scoping.how"},
+		{"its name marks it as a secret", "scoping.hidden_columns"},
+		{"`where:` is not supported", "schema.attributes"},
+		{"has no @@map", "schema.attributes"},
 	}},
 	"security": {At: "access.gotchas", When: []docsWhen{
 		{"opens a WebSocket to", "csp.websockets"},
+		// validators_auth_setup.go
+		{"no page serves", "auth.step_pages"},
+		{"nothing sends a verification mail", "auth.unverified_signup"},
+		{"membership is keyed by email", "scoping.email_keyed_grants"},
+		{"turns passkeys off", "auth.passkeys"},
+		{"auth.identifier is phone", "auth.app_yaml_flags"},
+		{"answers with sign_in_code", "flows.sign_in_code"},
+		{"the inline script starting", "csp.strict_scripts"},
 		{"auth.require_mfa_for_roles", "mfa.config"},
 		{"in unmask roles", "encryption.owner_alias"},
 		{"join WebSocket rooms", "websocket.room_authorization"},
@@ -433,6 +501,10 @@ var checkSourceDocs = map[string]docsRule{
 		{"holds the tenant role", "scoping.tenant_roles"},
 		{"app.yaml: roles:", "rbac.gotchas"},
 		{"on a table with user_id and no tenant key", "access.role_mode_rows"},
+		{"covers creates only", "access.operations"},
+		{"public_read_when is not applied", "scoping.how"},
+		{"roles: and access: disagree", "rbac.gotchas"},
+		{"groups.active_field is", "scoping.live_membership"},
 	}},
 	"mcp_connector": {At: "connector.command_encryption_key", When: []docsWhen{
 		{"revision ledger row missing", "connector.revision_trigger_order"},
@@ -445,13 +517,17 @@ var checkSourceDocs = map[string]docsRule{
 	// (hipaa apps), and a flow answering with a whole row of a table with
 	// encrypted fields (any app).
 	"compliance": {At: "audit.flow_writes"},
+	"audit":      {At: "audit.flow_writes"},
 	"encryption": {At: "encryption.flow_results"},
 	"named_join": {At: "encryption.authored_page_queries", When: []docsWhen{
 		{"hooks.yaml", "connector.connector_hooks_effects"},
 	}},
-	"retention":          {At: "retention.keys"},
-	"pwa":                {At: "mobile.pwa"},
-	"workflows":          {At: "workflows.role_lists"},
+	"retention":  {At: "retention.keys"},
+	"migrations": {At: "sync-status.instance_migrations"},
+	"pwa":        {At: "mobile.pwa"},
+	"workflows": {At: "workflows.role_lists", When: []docsWhen{
+		{"the state column of workflow", "workflows.transition_writes"},
+	}},
 	"workflow_states":    {At: "workflows.state_removal"},
 	"schema_not_applied": {At: "schema.unapplied_changes"},
 	"app_load":           {At: "recovery.rejected_reload"},
@@ -459,11 +535,17 @@ var checkSourceDocs = map[string]docsRule{
 	"environment": {At: "errors.sentry", When: []docsWhen{
 		{"monitor", "errors.cron_monitors"},
 		{"ERROR_SLACK_WEBHOOK", "errors.slack"},
+		{"ERROR_EMAIL", "errors.email"},
 		{"SENTRY_MIN_LEVEL", "errors.minimum_level"},
 	}},
 	"drift":   {At: "schema.schema_drift"},
 	"bundle":  {At: "frontend.compile_errors"},
 	"include": {At: "frontend.partials"},
+	// validators_static_pages.go
+	"pages": {At: "frontend.how_routing_works", When: []docsWhen{
+		{"/sitemap.xml is empty", "frontend.seo_files"},
+		{"starter sign-up form", "auth.self_service_controls"},
+	}},
 	// `benmore upgrade check` is the operator's pre-upgrade report on a host,
 	// not a finding an app builder acts on.
 	"upgrade": {Exempt: "operator report (benmore upgrade check), not a finding an app builder acts on"},
@@ -502,26 +584,28 @@ func findingDocsLine(f CheckFinding) string {
 // Names of runtime refusals whose `error` is a sentence, not a code. A
 // refusal with a stable code is keyed by that code.
 const (
-	refusalAuthRequired   = "authentication_required" // 401 {"error":"authentication required"} on auto-CRUD
-	refusalCSRF           = "csrf"                    // 403 {"error":"Invalid CSRF token"}
-	refusalScopeDenied    = "scope_denied"            // 403 {"error":"scope denied: ..."}
-	refusalRecordLocked   = "record_locked"           // 409 {"error":"record is locked by another user"}
-	refusalBodyTooLarge   = "request_body_too_large"  // 413
-	refusalUploadTooLarge = "upload_body_too_large"   // 413 on a multipart create
-	refusalValidatorRule  = "validator_rule"          // 422 from a validators.yaml rule
-	refusalForeignKey     = "foreign_key_target"      // 422, a parent the caller cannot read
-	refusalTenantRequired = "tenant_required"         // 422, a create with no tenant
-	refusalFlowInput      = "flow_input"              // 422, a declared flow input
-	refusalFlowRateLimit  = "flow_rate_limit"         // 429 from on.request.rate_limit
-	refusalRateLimit      = "rate_limit"              // 429 from the app-wide limiter
-	refusalIngestLimit    = "ingest_rate_limit"       // 429 on /api/<table>/ingest
-	refusalLockRateLimit  = "lock_rate_limit"         // 429 on a lock acquire
-	refusalNoFields       = "no_fields_to_update"     // 400, every submitted field stripped
-	refusalWorkflowRole   = "workflow_role"           // 403 forbidden on a transition
-	refusalPromoteUpgrade = "upgrade_required"        // promote on a plan without publishing
-	refusalPlanChangeUse  = "plan_change_use"         // 409, a plan the account's use does not fit
-	refusalConnectorError = "connector_error"         // a failed connector tool call; narrowed by its error_code
-	refusalActAsReason    = "act_as_reason"           // acting as an app user of a hipaa app with no reason
+	refusalAuthRequired    = "authentication_required" // 401 {"error":"authentication required"} on auto-CRUD
+	refusalCSRF            = "csrf"                    // 403 {"error":"Invalid CSRF token"}
+	refusalScopeDenied     = "scope_denied"            // 403 {"error":"scope denied: ..."}
+	refusalRecordLocked    = "record_locked"           // 409 {"error":"record is locked by another user"}
+	refusalBodyTooLarge    = "request_body_too_large"  // 413
+	refusalUploadTooLarge  = "upload_body_too_large"   // 413 on a multipart create
+	refusalValidatorRule   = "validator_rule"          // 422 from a validators.yaml rule
+	refusalForeignKey      = "foreign_key_target"      // 422, a parent the caller cannot read
+	refusalTenantRequired  = "tenant_required"         // 422, a create with no tenant
+	refusalFlowInput       = "flow_input"              // 422, a declared flow input
+	refusalFlowRateLimit   = "flow_rate_limit"         // 429 from on.request.rate_limit
+	refusalRateLimit       = "rate_limit"              // 429 from the app-wide limiter
+	refusalIngestLimit     = "ingest_rate_limit"       // 429 on /api/<table>/ingest
+	refusalLockRateLimit   = "lock_rate_limit"         // 429 on a lock acquire
+	refusalSignInRateLimit = "sign_in_rate_limit"      // 429 on POST /api/_auth/token
+	refusalNoFields        = "no_fields_to_update"     // 400, every submitted field stripped
+	refusalWorkflowRole    = "workflow_role"           // 403 forbidden on a transition
+	refusalPromoteUpgrade  = "upgrade_required"        // promote on a plan without publishing
+	refusalPlanChangeUse   = "plan_change_use"         // 409, a plan the account's use does not fit
+	refusalConnectorError  = "connector_error"         // a failed connector tool call; narrowed by its error_code
+	refusalUnknownParams   = "unknown_parameters"      // 400, a ?_strict=1 list with a parameter it does not apply
+	refusalActAsReason     = "act_as_reason"           // acting as an app user of a hipaa app with no reason
 )
 
 // refusalDocs is the address of a runtime refusal: by the stable code its
@@ -531,6 +615,7 @@ var refusalDocs = map[string]docsRule{
 	refusalAuthRequired:      {At: "access.gotchas"},
 	"forbidden":              {At: "access.operations", When: []docsWhen{{"belong to a tenant", "scoping.missing_group"}}},
 	"not_found":              {At: "errors.common_envelopes"},
+	"method_not_allowed":     {At: "errors.common_envelopes"},
 	refusalCSRF:              {At: "csrf.how_to_send"},
 	refusalScopeDenied:       {At: "rbac.gotchas"},
 	"conflict":               {At: "concurrency.timestamp_contract"},
@@ -543,6 +628,7 @@ var refusalDocs = map[string]docsRule{
 	refusalValidatorRule:     {At: "schema.cross_field_validators"},
 	refusalForeignKey:        {At: "scoping.foreign_keys"},
 	refusalTenantRequired:    {At: "scoping.tenant_bootstrap"},
+	refusalUnknownParams:     {At: "scoping.list_filters"},
 	refusalNoFields:          {At: "scoping.how", When: []docsWhen{{"changes only through a transition", "workflows.transition_writes"}, {"the admin panel never writes", "auth.admin_panel_accounts"}}},
 	"field_owned_by_command": {At: "scoping.command_owned_fields"},
 	uploadsDisabledCode:      {At: "uploads.feature_gate"},
@@ -552,12 +638,14 @@ var refusalDocs = map[string]docsRule{
 	mediaAllowanceCode:       {At: "uploads.storage_allowance"},
 	refusalWorkflowRole:      {At: "workflows.transition_roles"},
 	// Rate limits.
-	refusalFlowRateLimit: {At: "flows.gotchas_request_input"},
-	refusalRateLimit:     {At: "errors.text_answers"},
-	refusalIngestLimit:   {At: "ingest.rate_limit"},
-	refusalLockRateLimit: {At: "locks.rate_limit"},
+	refusalFlowRateLimit:   {At: "flows.rate_limit"},
+	refusalRateLimit:       {At: "environments.request_budgets"},
+	refusalIngestLimit:     {At: "ingest.rate_limit"},
+	refusalLockRateLimit:   {At: "locks.rate_limit"},
+	refusalSignInRateLimit: {At: "errors.text_answers"},
 	// Flows.
 	refusalFlowInput:      {At: "flows.inputs_block"},
+	"invalid_json":        {At: "flows.request_body"},
 	"template_unresolved": {At: "errors.common_envelopes"},
 	"flow_no_response":    {At: "flows.step_failures"},
 	"flow_timeout":        {At: "flows.time_limits"},
@@ -567,7 +655,15 @@ var refusalDocs = map[string]docsRule{
 	"mfa_required":                {At: "mfa.login_steps"},
 	emailVerificationRequiredCode: {At: "auth.account_state_signin"},
 	"email_unverified":            {At: "scoping.email_keyed_grants"},
+	accountExistsCode:             {At: "auth.admin_create_account"},
 	"api_token_limit":             {At: "auth.credential_limits"},
+	// A flow that asks its caller to prove again who they are.
+	"recent_sign_in_required":   {At: "flows.step_up"},
+	"confirm_password_required": {At: "flows.step_up"},
+	"confirm_password_refused":  {At: "flows.step_up"},
+	"confirm_password_locked":   {At: "flows.step_up"},
+	// A write built for another tenant than the session is in.
+	"tenant_changed": {At: "scoping.tenant_header"},
 	// A scoped credential on a page that requires sign-in, or on its PDF.
 	scopedCredentialPageCode: {At: "auth.credential_limits"},
 	// The admin panel's write routes on a table it only shows.

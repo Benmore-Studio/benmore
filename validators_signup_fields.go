@@ -13,6 +13,18 @@ import (
 	"strings"
 )
 
+// signupRequiredProblem refuses an auth.signup_required entry the runtime
+// would drop: a sign-up that must fill a field it does not accept.
+func signupRequiredProblem(accepted, required string, group *GroupConfig) string {
+	known := signupFieldList(accepted, group)
+	for _, field := range strings.Split(required, ",") {
+		if field = strings.TrimSpace(field); field != "" && !signupFieldRequirable(field, known) {
+			return fmt.Sprintf("app.yaml: auth.signup_required lists %q, which a sign-up does not accept. List it in auth.signup_fields too (first_name and last_name need no listing).", field)
+		}
+	}
+	return ""
+}
+
 // validateSignupFields returns an error string when app.yaml lists a
 // signup field that a public signup may not set.
 func validateSignupFields(content string) string {
@@ -25,11 +37,7 @@ func validateSignupFields(content string) string {
 		return ""
 	}
 	// auth values are scalars (parseAppConfigDocument refuses anything else).
-	raw, ok := auth["signup_fields"].(string)
-	if !ok {
-		return ""
-	}
-	fields := strings.Split(raw, ",")
+	raw, _ := auth["signup_fields"].(string)
 	var group *GroupConfig
 	if g, ok := doc["groups"].(map[string]any); ok {
 		group = &GroupConfig{}
@@ -38,7 +46,7 @@ func validateSignupFields(content string) string {
 		group.ActiveField, _ = g["active_field"].(string)
 	}
 	var refused []string
-	for _, field := range fields {
+	for _, field := range strings.Split(raw, ",") {
 		field = strings.TrimSpace(field)
 		if field == "" || signupBuiltinFields[strings.ToLower(field)] {
 			continue
@@ -48,7 +56,7 @@ func validateSignupFields(content string) string {
 		}
 	}
 	if len(refused) == 0 {
-		return ""
+		return signupRequiredProblem(raw, anyToString(auth["signup_required"]), group)
 	}
 	sort.Strings(refused)
 	return "security [signup-fields-protected] in app.yaml: auth.signup_fields lets anyone who signs up set these _benmore_users columns, so it may only list plain profile columns. Refused: " +

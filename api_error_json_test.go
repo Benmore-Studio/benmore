@@ -400,7 +400,9 @@ func TestTokenAuthRefusalsAreJSON(t *testing.T) {
 	tokenAuthIPLimiter = NewRateLimiter(1, time.Minute)
 	t.Cleanup(func() { tokenAuthIPLimiter = saved })
 	post(`{}`)
-	wantJSONRefusal(t, "over the per-address limit", post(`{}`), http.StatusTooManyRequests, "rate limited")
+	refused := post(`{}`)
+	wantJSONRefusal(t, "over the per-address limit", refused, http.StatusTooManyRequests, "rate limited")
+	wantRateLimitDetail(t, refused, "sign_in", "sign-in attempts")
 
 	app.Design = &DesignConfig{Auth: map[string]string{"oauth_only": "true"}}
 	wantJSONRefusal(t, "a social-sign-in-only app", post(`{"email":"a@example.com","password":"x"}`),
@@ -421,7 +423,25 @@ func TestLockRateLimitAnswersJSON(t *testing.T) {
 			t.Fatalf("lock request %d within the limit: %d %s", i+1, w.Code, w.Body.String())
 		}
 	}
-	wantJSONRefusal(t, "the 31st lock request", bearerCall(mux, "POST", "/api/notes/1/lock", "", sid), http.StatusTooManyRequests, "rate limit exceeded")
+	refused := bearerCall(mux, "POST", "/api/notes/1/lock", "", sid)
+	wantJSONRefusal(t, "the 31st lock request", refused, http.StatusTooManyRequests, "rate limit exceeded")
+	wantRateLimitDetail(t, refused, "locks", "record lock requests")
+}
+
+// wantRateLimitDetail checks that a 429 names the limiter it ran into and the
+// same wait in its Retry-After header, its retry_after and its message.
+func wantRateLimitDetail(t *testing.T, w *httptest.ResponseRecorder, limit, what string) {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	wait := w.Header().Get("Retry-After")
+	message, _ := body["message"].(string)
+	if body["limit"] != limit || wait == "" || fmt.Sprint(body["retry_after"]) != wait ||
+		!strings.Contains(message, what) || !strings.Contains(message, " "+wait+" second") {
+		t.Errorf("429 body %s with Retry-After %q; want limit %q and the wait", w.Body.String(), wait, limit)
+	}
 }
 
 // GET /api/<table>/<id> with an id that is not the row's canonical spelling

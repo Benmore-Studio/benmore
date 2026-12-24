@@ -164,7 +164,16 @@ func CrossFileWarnings(appDir, writtenPath string) []string {
 	// not trigger false warnings.
 	if refs := scanHooksRefs(appDir); len(refs) > 0 {
 		for _, ref := range refs {
-			if !tables[ref.table] && !frameworkTables[ref.table] {
+			switch {
+			case identIs(ref.table, "_benmore_users"):
+				if ref.section == "before_insert" {
+					warnings = append(warnings, "hooks.yaml: before_insert._benmore_users does not run for a sign-up: not for /signup, a social sign-in or a sign_in_code flow. It runs only when an admin adds an account in the admin panel, so it cannot refuse a sign-up. To check something before an account exists, set auth.signup: false and create accounts in a flow of your own.")
+				}
+			case frameworkOwnedTableName(ref.table):
+				warnings = append(warnings, fmt.Sprintf(
+					"hooks.yaml: %s.%s never runs: it is a framework table, and hooks fire for the app's own tables and for _benmore_users only.",
+					ref.section, ref.table))
+			case !tables[ref.table]:
 				warnings = append(warnings, fmt.Sprintf(
 					"hooks.yaml: %s.%s references table %q which doesn't exist in schema.prisma (known tables: %s, plus framework tables: %s)",
 					ref.section, ref.table, ref.table, crossFileSortedKeys(tables), frameworkTableList()))
@@ -324,6 +333,14 @@ func flowReferenceWarnings(dir, writtenPath string, tables map[string]bool) []st
 	known := make(map[string]bool, len(tables))
 	for name := range tables {
 		known[strings.ToLower(name)] = true
+	}
+	// A flow may read the search index of a @@fulltext model directly.
+	if models, err := ParsePrismaSchema(string(readAppFileOrNil(dir, "schema.prisma"))); err == nil {
+		for _, m := range models {
+			if len(m.FullText) > 0 {
+				known[strings.ToLower(m.Table)+"_fts"] = true
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for i := range flows {

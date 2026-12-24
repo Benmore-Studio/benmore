@@ -367,12 +367,7 @@ func validateAppMCPDeployableSources(dir string) error {
 			if err != nil {
 				return fmt.Errorf("cannot inspect MCP source %s: %w", path, err)
 			}
-			for _, segment := range strings.Split(filepath.ToSlash(path), "/") {
-				if sourceManifestExcluded(segment, true) || sourceManifestExcluded(segment, false) {
-					return fmt.Errorf("MCP execution source %s is excluded from deployment; remove or rename it outside static/ and flows/ before review", path)
-				}
-			}
-			if sourceManifestExcluded(filepath.ToSlash(path), entry.IsDir()) {
+			if sourcePathExcluded(path, entry.IsDir()) {
 				return fmt.Errorf("MCP execution source %s is excluded from deployment; remove or rename it outside static/ and flows/ before review", path)
 			}
 			if entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && !info.Mode().IsRegular()) {
@@ -435,7 +430,7 @@ func inspectAppMCPSourceStaged(dir string, config *runtimeConfig) (report *appMC
 	}
 	sort.Strings(names)
 	canonicalizeWorkflowTableNames(config.workflows, names)
-	app := &App{Dir: dir, Pages: pages, Paths: DiscoverAuthPaths(pages), Design: config.design, Flows: config.flows, Workflows: config.workflows, Hooks: config.hooks, MCP: config.mcp, sourceFiles: config.sourceFiles, Group: config.group, Access: config.access, routeEnv: map[string]string{}}
+	app := &App{Dir: dir, Pages: pages, Paths: appAuthPaths(pages, config.design), Design: config.design, Flows: config.flows, Workflows: config.workflows, Hooks: config.hooks, MCP: config.mcp, sourceFiles: config.sourceFiles, Group: config.group, Access: config.access, routeEnv: map[string]string{}}
 	defer func() {
 		if recover() != nil {
 			report = nil

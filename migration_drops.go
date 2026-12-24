@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -75,6 +76,42 @@ func migrationDataDrops(db *sql.DB, content string) ([]string, error) {
 		}
 	}
 	return drops, nil
+}
+
+// migrationFileChangesRows reports whether the UP section of a migration file
+// inserts, updates or deletes rows of a table db holds, or drops such a table
+// or one of its columns. Filling a table the file itself creates (a rebuild's
+// copy included) changes nothing that was there.
+func migrationFileChangesRows(db *sql.DB, content string) bool {
+	up, _ := extractMigrationSection(content)
+	exists := func(name string) bool {
+		live, err := migrationLiveTable(db, name)
+		return err != nil || live != ""
+	}
+	statements := migrationSchemaStatements(up)
+	lineage := followMigrationTables(statements, exists)
+	for _, ev := range lineage.events {
+		if ev.table.origin != "" && !lineage.refilled(ev.table) {
+			return true
+		}
+	}
+	created := map[string]bool{}
+	for _, st := range statements {
+		if st.kind == migrationStmtCreateTable && !(st.ifNotExists && exists(st.table)) {
+			created[strings.ToLower(st.table)] = true
+		}
+	}
+	// Split as the runner splits them: a trigger's body is not run by the file.
+	for _, stmt := range splitStatements(up) {
+		if toks := sqlTokenize(stmt); sqlWordIs(toks, 0, "CREATE") && (sqlWordIs(toks, 1, "TRIGGER") || sqlWordIs(toks, 2, "TRIGGER")) {
+			continue
+		}
+		writes, _ := sqlWriteTargets(stmt)
+		if slices.ContainsFunc(writes, func(w sqlWrite) bool { return !created[strings.ToLower(w.Table)] }) {
+			return true
+		}
+	}
+	return false
 }
 
 // migrationTableLineage follows one table through a migration's UP section.

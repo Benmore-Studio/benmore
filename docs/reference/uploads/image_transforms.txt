@@ -1,0 +1,12 @@
+GET /api/_images/transform returns a smaller or converted copy of an uploaded image:
+
+    <img src="/api/_images/transform?src=/uploads/photo.jpg&w=400" alt="...">
+
+- `src` (required): a reference an upload of this app returned, URL-encoded: a path that starts with `/uploads/`, or the file's media CDN address. Any other value is refused.
+- `w`, `h`: the largest width and height in pixels, up to 2000. The image keeps its proportions, fits inside both, and is never enlarged. Give one or both; with neither the size stays.
+- `fmt`: `jpg`, `png` or `gif`. The default is the format in the source's file name. `webp` is accepted and answers JPEG. Any other value is refused with 400.
+- `q`: JPEG quality from 1 to 100, default 82.
+
+It reads JPEG, PNG and GIF (the first frame of an animation). Another type, or an image over 40 megapixels, is refused with 415. A missing file answers 404. A private file on local disk needs the query parameters of a signed URL for it, else 403 (api(at:"signed-urls")). A private file on the media CDN needs `record_table` and `record_id` naming a row the caller may read that references it, the same decision as GET /api/_signed_url.
+
+HEIC photos and video are not converted. A page can convert an iPhone photo before the upload by drawing it to a canvas (Safari decodes HEIC) and sending `canvas.toBlob(..., 'image/jpeg')`.

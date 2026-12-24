@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,8 +43,9 @@ import (
 // serveStaticHTML attempts to serve a request from the app's static/
 // directory with clean-URL routing. Returns true if a response was
 // written (success OR a fatal traversal block); false if no matching
-// file was found and the caller should fall through to its own 404.
-func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App) bool {
+// file was found and the caller should fall through to its own 404. dev is the
+// mode the routes were built with, as for /static/.
+func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App, dev bool) bool {
 	if app == nil || app.Dir == "" {
 		return false
 	}
@@ -89,7 +91,7 @@ func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App) bool {
 	// document cannot fall through to a successful HTML response.
 	if r.URL.Path == "/.well-known/apple-app-site-association" {
 		w.Header().Set("Content-Type", "application/json")
-		serveStaticAsset(w, r, app, app.DevMode, rel)
+		serveStaticAsset(w, r, app, dev, rel)
 		return true
 	}
 
@@ -149,6 +151,9 @@ func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App) bool {
 			}
 			return serveHTMLBytes(w, r, app, data)
 		}
+		// The same headers /static/<rel> carries: without them a CDN
+		// applies its own lifetime to a file served at the root.
+		setStaticCacheHeaders(w, r, dev, staticRoot, rel, file)
 		file.serveHTTP(w, r)
 		return true
 	}
@@ -181,6 +186,11 @@ func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App) bool {
 	if !acceptsHTML(r) {
 		return false
 	}
+	if app.staticFallbackIs404() {
+		// static_fallback: "404" - without static/404.html the caller's
+		// ordinary not-found answer.
+		return tryServeHTMLFileStatus(w, r, app, filepath.Join(staticRoot, "404.html"), http.StatusNotFound)
+	}
 	return tryServeHTMLFile(w, r, app, filepath.Join(staticRoot, "index.html"))
 }
 
@@ -190,6 +200,10 @@ func serveStaticHTML(w http.ResponseWriter, r *http.Request, app *App) bool {
 // the read failed (in which case the caller falls through to 404 - no
 // response has been written yet).
 func tryServeHTMLFile(w http.ResponseWriter, r *http.Request, app *App, path string) bool {
+	return tryServeHTMLFileStatus(w, r, app, path, http.StatusOK)
+}
+
+func tryServeHTMLFileStatus(w http.ResponseWriter, r *http.Request, app *App, path string, status int) bool {
 	var data []byte
 	var err error
 	if app != nil && appMCPManifestSnapshot(app) != nil {
@@ -211,10 +225,14 @@ func tryServeHTMLFile(w http.ResponseWriter, r *http.Request, app *App, path str
 	if err != nil {
 		return false
 	}
-	return serveHTMLBytes(w, r, app, data)
+	return serveHTMLBytesStatus(w, r, app, data, status)
 }
 
 func serveHTMLBytes(w http.ResponseWriter, r *http.Request, app *App, data []byte) bool {
+	return serveHTMLBytesStatus(w, r, app, data, http.StatusOK)
+}
+
+func serveHTMLBytesStatus(w http.ResponseWriter, r *http.Request, app *App, data []byte, status int) bool {
 	// Defensive: a static file may start with a YAML frontmatter block
 	// (`engine: raw`). The frontmatter would otherwise render as literal
 	// text in the browser. Strip anything between leading `---\n` ...
@@ -273,13 +291,17 @@ func serveHTMLBytes(w http.ResponseWriter, r *http.Request, app *App, data []byt
 	// rewrite an existing map). Without this, any page that loads ES modules
 	// but lacks the map throws "Failed to resolve module specifier bm" and the
 	// whole module dies.
-	injected = injectBmImportmap(injected)
+	injected = injectEarlyErrors(injectBmImportmap(injected))
 	injected = versionBmInternal(injected)
 	injected = injectSDUIImport(injected)
+	injected = injectBmModulePreload(injected)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Don't long-cache HTML - the CSRF token rotates per request, and
 	// stale HTML with a stale token would CSRF-fail on first mutation.
 	w.Header().Set("Cache-Control", "no-store")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
 	w.Write(injected)
 	return true
 }
@@ -507,7 +529,7 @@ func versionStaticAssets(html []byte, app *App) []byte {
 			return capturedStaticVersion(manifest, sources, strings.TrimPrefix(urlPath, "/static/"))
 		}
 	}
-	html = staticAssetRefRe.ReplaceAllFunc(html, func(match []byte) []byte {
+	html = replaceOutsideFontPreloads(html, staticAssetRefRe, func(match []byte) []byte {
 		groups := staticAssetRefRe.FindSubmatch(match)
 		if len(groups) < 6 {
 			return match
@@ -566,6 +588,43 @@ func versionStaticAssets(html []byte, app *App) []byte {
 	})
 }
 
+var (
+	linkTagRe     = regexp.MustCompile(`(?is)<link\s(?:"[^"]*"|'[^']*'|[^'">])*>`)
+	linkPreloadRe = regexp.MustCompile(`(?i)\srel\s*=\s*["']?preload\b`)
+	linkAsFontRe  = regexp.MustCompile(`(?i)\sas\s*=\s*["']?font\b`)
+)
+
+// fontPreloadSpans locates the `<link rel="preload" as="font">` tags of html.
+func fontPreloadSpans(html []byte) [][]int {
+	var spans [][]int
+	for _, span := range linkTagRe.FindAllIndex(html, -1) {
+		tag := html[span[0]:span[1]]
+		if linkPreloadRe.Match(tag) && linkAsFontRe.Match(tag) {
+			spans = append(spans, span)
+		}
+	}
+	return spans
+}
+
+// replaceOutsideFontPreloads is re.ReplaceAllFunc over html without its
+// `<link rel="preload" as="font">` tags. A font is requested by a stylesheet's
+// url(), which carries no version; a versioned preload names another URL and
+// the browser downloads the font twice.
+func replaceOutsideFontPreloads(html []byte, re *regexp.Regexp, replace func([]byte) []byte) []byte {
+	spans := fontPreloadSpans(html)
+	if len(spans) == 0 {
+		return re.ReplaceAllFunc(html, replace)
+	}
+	out := make([]byte, 0, len(html)+64)
+	from := 0
+	for _, span := range spans {
+		out = append(out, re.ReplaceAllFunc(html[from:span[0]], replace)...)
+		out = append(out, html[span[0]:span[1]]...)
+		from = span[1]
+	}
+	return append(out, re.ReplaceAllFunc(html[from:], replace)...)
+}
+
 // versionBmInternal rewrites every "/_internal/bm.js" reference in the
 // served HTML (whether in a <script src=> attribute or inside an
 // importmap JSON body) to include a `?v=<bm-content-hash>` query
@@ -622,6 +681,32 @@ func versionBmInternal(html []byte) []byte {
 	return out
 }
 
+// earlyErrorScript keeps what fails before bm.js runs: script errors,
+// unhandled rejections, and scripts of the app's own origin that do not load.
+// bm.js takes the list over when it runs. On a page where it has not run five
+// seconds after the load, the list itself is what is broken, so the script
+// posts the first three entries. A fixed text: strict_scripts admits it by its
+// hash (csp_strict_scripts.go).
+const earlyErrorScript = `<script>(function(){var q=window.__bmEarly=[];` +
+	`function add(kind,message,err,source,line,col){if(window.__bmEarly===q&&q.length<10)q.push({kind:kind,level:'error',message:String(message).slice(0,2000),name:String(err&&err.name||''),stack:String(err&&err.stack||'').slice(0,8000),source:source||'',line:line||0,col:col||0})}` +
+	`addEventListener('error',function(e){var t=e.target,o=location.origin;if(t&&t.tagName==='SCRIPT'){if(String(t.src).indexOf(o+'/')===0)add('load','script did not load: '+t.src.slice(o.length).split(/[?#]/)[0])}else if(e.message)add('error',e.message,e.error,e.filename,e.lineno,e.colno)},true);` +
+	`addEventListener('unhandledrejection',function(e){var r=e.reason;add('unhandledrejection',r&&r.message||(typeof r==='string'?r:'Unknown error'),r)});` +
+	`addEventListener('load',function(){setTimeout(function(){if(window.__bmEarly!==q)return;window.__bmEarly=null;` +
+	`q.filter(function(b){return b.name!=='AbortError'&&!/^ResizeObserver loop/.test(b.message)&&!/-extension:\/\//.test(b.stack+b.source)}).slice(0,3).forEach(function(b){b.kind='load';b.url=location.pathname;` +
+	`fetch('/api/_errors',{method:'POST',headers:{'Content-Type':'application/json','X-Benmore-Background':'1'},body:JSON.stringify(b),keepalive:true,credentials:'same-origin'}).catch(function(){})})},5000)})})()</script>`
+
+// injectEarlyErrors puts earlyErrorScript in front of the page's import map, so
+// it runs before the modules the map serves.
+func injectEarlyErrors(html []byte) []byte {
+	at := importMapTag.FindIndex(html)
+	if at == nil || !bytes.Contains(html, []byte("/_internal/bm.js")) || bytes.Contains(html, []byte("__bmEarly")) {
+		return html
+	}
+	return slices.Concat(html[:at[0]], []byte(earlyErrorScript+"\n"), html[at[0]:])
+}
+
+var importMapTag = regexp.MustCompile(`(?i)<script[^>]*\stype=["']importmap["']`)
+
 const bmDefaultImportMap = `{"imports":{"bm":"/_internal/bm.js"}}`
 
 // injectBmImportmap guarantees the bm import map is present on any served HTML
@@ -638,21 +723,20 @@ const bmDefaultImportMap = `{"imports":{"bm":"/_internal/bm.js"}}`
 // author wrote.
 //
 // An import map MUST appear before the first module script that uses it, so we
-// insert it immediately before the first <script type="module">. Runs before
+// insert it immediately before the first module script or modulepreload link.
+// Runs before
 // versionBmInternal + injectSDUIImport so they version the bm.js URL and add
 // the sdui entry to the freshly-injected map. No-op when the page declares no
 // module scripts or already has an import map.
 func injectBmImportmap(html []byte) []byte {
-	lower := bytes.ToLower(html)
-	if bytes.Contains(lower, []byte(`type="importmap"`)) || bytes.Contains(lower, []byte(`type='importmap'`)) {
-		return html // author/scaffold already provided one
+	tags := scanModuleTags(html)
+	if tags.importMapEnd >= 0 || tags.firstModule < 0 {
+		// The author/scaffold provided one, or no ES module needs one.
+		return html
 	}
-	idx := bytes.Index(lower, []byte(`<script type="module"`))
-	if i := bytes.Index(lower, []byte(`<script type='module'`)); i >= 0 && (idx < 0 || i < idx) {
-		idx = i
-	}
-	if idx < 0 {
-		return html // no ES modules on this page - nothing to resolve
+	idx := tags.firstModule
+	if tags.firstPreload >= 0 && tags.firstPreload < idx {
+		idx = tags.firstPreload // a map after a module preload is refused
 	}
 	tag := []byte(`<script type="importmap">` + bmDefaultImportMap + `</script>` + "\n")
 	out := make([]byte, 0, len(html)+len(tag))
@@ -776,6 +860,9 @@ func staticAssetCacheHeaders(r *http.Request, staticRoot, rel string, file *serv
 	if own, ok := staticFileContentVersion(staticRoot, rel, file); ok {
 		etag = `"` + own + `"`
 	}
+	if contentHashedName(rel) {
+		return immutableCacheControl, etag
+	}
 	if want, ok := strings.CutPrefix(r.URL.RawQuery, "v="); ok && want != "" {
 		// A .js reference carries the version of the whole tree it may
 		// bundle; anything else its own content hash. The tree version is
@@ -789,10 +876,37 @@ func staticAssetCacheHeaders(r *http.Request, staticRoot, rel string, file *serv
 			}
 		}
 		if ver, ok := staticAssetVersionFor(staticRoot, rel, file); ok && want == ver {
-			cacheControl = "public, max-age=31536000, immutable"
+			cacheControl = immutableCacheControl
 		}
 	}
 	return cacheControl, etag
+}
+
+const immutableCacheControl = "public, max-age=31536000, immutable"
+
+// contentHashedNameRe matches a file name that ends in a long hex digest
+// before its extension (entry-<32 hex>.js, Icons.<32 hex>.ttf), as a build
+// tool names its output. A shorter run is not enough: a hand-edited file could
+// look the same.
+var contentHashedNameRe = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])[0-9a-f]{20,}\.[0-9a-z]+$`)
+
+// contentHashedName reports whether the name of static/<rel> is a digest of
+// its content, so the bytes at that URL never change.
+func contentHashedName(rel string) bool {
+	return contentHashedNameRe.MatchString(filepath.Base(rel))
+}
+
+// setStaticCacheHeaders sets the caching headers of static/<rel>, at
+// /static/<rel> and at /<rel> alike. Development mode sends none.
+func setStaticCacheHeaders(w http.ResponseWriter, r *http.Request, dev bool, staticRoot, rel string, file *servableFile) {
+	if dev {
+		return
+	}
+	cacheControl, etag := staticAssetCacheHeaders(r, staticRoot, rel, file)
+	w.Header().Set("Cache-Control", cacheControl)
+	if etag != "" {
+		w.Header().Set("ETag", etag)
+	}
 }
 
 // versionedStaticURL adds the framework's ?v= to an app-relative /static/
@@ -887,6 +1001,17 @@ func staticSourceTreeVersion(staticRoot string) (string, bool) {
 	v := hex.EncodeToString(h.Sum(nil))[:12]
 	storeAssetVer(stable, probe, v)
 	return v, true
+}
+
+// servedStaticVersion is the ?v= the app's pages carry for their scripts now:
+// the reviewed generation's version while one is served, else the static/
+// tree's. "" when the app has no script.
+func servedStaticVersion(app *App) string {
+	if manifest, _ := capturedStaticSnapshot(app); manifest != nil {
+		return manifest.sourceVersion
+	}
+	ver, _ := cachedStaticTreeVersion(filepath.Join(app.Dir, "static"))
+	return ver
 }
 
 // staticTreeVersionTTL bounds how often a page view re-walks static/ to

@@ -639,7 +639,7 @@ func RegisterBlindIndexRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		var body struct {

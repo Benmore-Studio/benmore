@@ -18,6 +18,7 @@
     "fulltext",
     "computed_aggregates",
     "secret_durability",
+    "key_mismatch",
     "tenant_keys",
     "summary",
     "yaml_shape",

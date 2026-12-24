@@ -158,7 +158,7 @@ func TestGeneratedTypesMatchRuntimeShapes(t *testing.T) {
 	if !strings.Contains(out, "export type Role = 'admin' | 'editor' | 'user';") {
 		t.Errorf("plain app Role union changed:\n%s", roleLine(out))
 	}
-	if strings.Contains(out, "group_id: string | null") {
+	if strings.Contains(out, "\n  group_id") {
 		t.Error("a single-tenant app's User declares group_id")
 	}
 }

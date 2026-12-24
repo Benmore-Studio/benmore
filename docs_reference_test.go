@@ -338,6 +338,12 @@ func TestDocsTaskSearch(t *testing.T) {
 		"sync conflicts":              "sync-status.exit_codes",
 		"private uploads":             "uploads.public_vs_private",
 		"prevent duplicate requests":  "idempotency.summary",
+		"call an AI model":            "sign.model_provider",
+		"restrict signup domain":      "auth.signup_gate",
+		"openapi missing route":       "access.route_discovery",
+		"memory limit":                "environments.instance_limits",
+		"CORS origin":                 "environments.cors",
+		"resize image":                "uploads.image_transforms",
 	} {
 		answer := docsAnswerForTest(t, "--search", query)
 		hits, _ := answer["hits"].([]any)

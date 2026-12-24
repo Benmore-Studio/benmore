@@ -1,6 +1,7 @@
 {
   "keys": [
     "cli",
+    "request_log",
     "monitor_identity",
     "surfaces",
     "health_counts",
@@ -12,12 +13,14 @@
     "minimum_level",
     "error_page",
     "client_capture",
+    "client_report_body",
     "sentry",
     "review_fixes",
     "export_privacy",
     "audit_delivery",
     "reporting_environment",
     "slack",
+    "email",
     "symbolication",
     "summary",
     "update_constraints",

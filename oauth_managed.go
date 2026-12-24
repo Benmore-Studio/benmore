@@ -280,6 +280,7 @@ func registerManagedOAuthRoutes(mux appRouteRegistrar, app *App, byoConfigured m
 			nonce := generateToken(16)
 			secure := protoOf(r) == "https"
 			setManagedNonceCookie(w, secure, managedNonceAppend(readManagedNonceCookie(r), nonce))
+			rememberOAuthNext(w, r, managedNonceHash(nonce), secure)
 			q := url.Values{
 				"provider":    {n},
 				"app":         {appName},
@@ -341,18 +342,19 @@ func registerManagedOAuthRoutes(mux appRouteRegistrar, app *App, byoConfigured m
 			http.Error(w, "sign-in token already used - try again", http.StatusBadRequest)
 			return
 		}
+		adoptOAuthNext(w, r, a.N)
 		// Same gates as BYO OAuth: one plain mailbox, then the
 		// domain/allowlist policy. (The broker already refused
 		// provider-unverified emails.)
 		a.Email = strings.TrimSpace(a.Email)
 		if !validAuthEmail(a.Email) {
 			log.Printf("managed OAuth login rejected: the provider returned a value that is not a single plain email address")
-			authRedirect(w, r, app.Paths.Login, "Your sign-in provider returned an email address this app can't use. Sign in another way.")
+			authRedirect(w, r, app.Paths.Login, authCodeProviderEmail, "Your sign-in provider returned an email address this app can't use. Sign in another way.")
 			return
 		}
 		if ok, reason := emailAllowedForApp(app, a.Email); !ok {
 			log.Printf("managed OAuth login rejected for %s: %s", logAddressRef(a.Email), reason)
-			authRedirect(w, r, app.Paths.Login, reason)
+			authRedirect(w, r, app.Paths.Login, authCodeEmailNotAllowed, reason)
 			return
 		}
 		userID, err := oauthFindOrCreateUser(app, a.Email, a.Name, true) // the broker admits provider-verified emails only
@@ -378,13 +380,7 @@ func registerManagedOAuthRoutes(mux appRouteRegistrar, app *App, byoConfigured m
 		AttachSessionContext(app.DB, sessionID, r)
 		http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
-		redirectTo := "/"
-		if app.Design != nil {
-			if rd := app.Design.Auth["redirect"]; rd != "" {
-				redirectTo = rd
-			}
-		}
-		http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+		redirectSignedIn(w, r, app, userID, signInDestination(app, r.FormValue("next")))
 	})
 	return registered
 }

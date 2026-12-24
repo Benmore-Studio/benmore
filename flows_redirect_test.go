@@ -19,6 +19,7 @@ func TestFlowRedirectRefusesOpenRedirect(t *testing.T) {
 	type tc struct {
 		to       string
 		allow    []string
+		schemes  []string
 		next     string
 		location string // "" = must be refused
 	}
@@ -36,16 +37,24 @@ func TestFlowRedirectRefusesOpenRedirect(t *testing.T) {
 		"userinfo trick":                {to: "{{next}}", next: "https://app.example.test@evil.example/"},
 		"javascript from request":       {to: "{{next}}", next: "javascript:alert(1)"},
 		"templated host suffix":         {to: "https://checkout.example.com{{next}}", next: ".evil.example/"},
-		"templated path on fixed host":  {to: "https://checkout.example.com/pay/{{next}}", next: "abc"},
+		"templated path on fixed host":  {to: "https://checkout.example.com/pay/{{next}}", next: "abc", location: "https://checkout.example.com/pay/abc"},
+		"templated query on fixed host": {to: "https://api.example.com/qr?data={{next}}", next: "https://evil.example/@x", location: "https://api.example.com/qr?data=https://evil.example/@x"},
+		"fixed host with no slash":      {to: "https://checkout.example.com?x={{next}}", next: "abc"},
+		"fixed userinfo":                {to: "https://user@{{next}}/", next: "evil.example"},
 		"allow_hosts permits host":      {to: "https://checkout.example.com/pay/{{next}}", allow: []string{"checkout.example.com"}, next: "abc", location: "https://checkout.example.com/pay/abc"},
 		"allow_hosts is exact":          {to: "{{next}}", allow: []string{"checkout.example.com"}, next: "https://checkout.example.com.evil.example/"},
 		"literal off-origin still ok":   {to: "https://partner.example/welcome", next: "ignored", location: "https://partner.example/welcome"},
 		"literal javascript refused":    {to: "javascript:alert(1)", next: "x"},
-		"colon param makes it template": {to: "https://partner.example/:next", next: "x"},
+		"app link":                      {to: "myapp://order/{{next}}", schemes: []string{"myapp"}, next: "7", location: "myapp://order/7"},
+		"app link not allowed":          {to: "myapp://order/{{next}}", next: "7"},
+		"other app link":                {to: "myapp://order/{{next}}", schemes: []string{"other"}, next: "7"},
+		"scheme from request":           {to: "{{next}}", schemes: []string{"myapp"}, next: "myapp://order/7"},
+		"literal app link":              {to: "myapp://home", next: "x", location: "myapp://home"},
+		"colon param makes it template": {to: "https://partner.example/:next", next: "x", location: "https://partner.example/x"},
 	}
 	for name, c := range cases {
 		flow := Flow{Name: "go", Trigger: FlowTrigger{Type: "http", Method: "GET", Path: "/api/go"}, Steps: []FlowStep{
-			{Name: "r", Type: "redirect", Redirect: c.to, RedirectAllowHosts: c.allow},
+			{Name: "r", Type: "redirect", Redirect: c.to, RedirectAllowHosts: c.allow, RedirectAllowSchemes: c.schemes},
 		}}
 		req := httptest.NewRequest("GET", "/api/go", nil)
 		req.Host = "app.example.test"

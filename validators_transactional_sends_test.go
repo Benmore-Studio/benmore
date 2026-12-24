@@ -58,7 +58,7 @@ func TestTransactionalSendProblems(t *testing.T) {
 			if err := decodeConfigYAML([]byte(c.src), &file); err != nil {
 				t.Fatalf("decode: %v\n%s", err, c.src)
 			}
-			sends := flowTransactionalSendProblems(file)
+			_, sends := flowStepValueFindings(file, "")
 			named := false
 			for _, p := range sends {
 				if strings.Contains(p, "sends at once and is not undone by a rollback") {

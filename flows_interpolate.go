@@ -66,6 +66,11 @@ func resolveJSONValue(v any, ctx *FlowContext) any {
 					return keepRequestTextString(val, requestText)
 				}
 			}
+			// A `a || b` chain that picks a list or an object sends it as
+			// one, like the bare ref; a scalar it picks stays text.
+			if ctxVal, ok := fallbackChainContainer(key, flatDataForCtx(ctx)); ok {
+				return ctxVal
+			}
 			// A ref whose last pipe yields a whole number (`| length`,
 			// `| count`, `| cents`) is a JSON number, like a bare numeric
 			// ref: every pipe returns text, so `n: ${{ rows | length }}`
@@ -105,6 +110,38 @@ func resolveJSONValue(v any, ctx *FlowContext) any {
 	default:
 		return v
 	}
+}
+
+// fallbackChainContainer returns the list or object that `a || b || []` picks
+// from flat, chosen as resolveBindRef chooses it. ok is false when expr has no
+// `||` or picks anything else (text included, so a string the caller sent is
+// never decoded here). `[]` and `{}` written as the last operand are the empty
+// list and object.
+func fallbackChainContainer(expr string, flat map[string]any) (value any, ok bool) {
+	operands := splitOutsideQuotes(expr, "||")
+	if len(operands) < 2 {
+		return nil, false
+	}
+	last := len(operands) - 1
+	for i, operand := range operands {
+		operand = strings.TrimSpace(operand)
+		if i == last && operand == "[]" {
+			return []any{}, true
+		}
+		if i == last && operand == "{}" {
+			return map[string]any{}, true
+		}
+		v, found := resolveBindRef(operand, flat)
+		if !found || i < last && isEmptyish(v) {
+			continue
+		}
+		switch v.(type) {
+		case []any, []map[string]any, map[string]any:
+			return v, true
+		}
+		return nil, false
+	}
+	return nil, false
 }
 
 // wholeValuePipeYieldsInteger reports whether the text of a whole-value

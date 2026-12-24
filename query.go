@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -33,7 +34,33 @@ type querySpec struct {
 	Aggregates []queryAgg             `json:"aggregates" yaml:"aggregates"`
 	OrderBy    []queryOrder           `json:"order_by" yaml:"order_by"`
 	Limit      int                    `json:"limit" yaml:"limit"`
+	// Offset skips rows for paging. Sending it, 0 included, also gives the
+	// rows one fixed order. A report source has no pages.
+	Offset *int `json:"offset" yaml:"-"`
 }
+
+// querySpecKeys are the keys a request's spec is read from.
+var querySpecKeys = []string{"table", "select", "where", "group_by", "aggregates", "order_by", "limit", "offset"}
+
+// queryIgnoredKeys names the top-level keys of a spec that nothing reads, for
+// the answer's ignored list and X-Ignored-Params. Keys match as encoding/json
+// matches fields; one that starts with _ is the caller's own note.
+func queryIgnoredKeys(body []byte) []string {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	ignored := []string{}
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if key == "" || len(key) > 64 || strings.HasPrefix(key, "_") ||
+			slices.ContainsFunc(querySpecKeys, func(known string) bool { return strings.EqualFold(known, key) }) {
+			continue
+		}
+		if ignored = append(ignored, key); len(ignored) == 20 {
+			break
+		}
+	}
+	return ignored
+}
+
 type queryAgg struct {
 	Fn  string `json:"fn" yaml:"fn"`   // count | sum | avg | min | max
 	Col string `json:"col" yaml:"col"` // empty for count(*)
@@ -323,13 +350,22 @@ func reportTenantColumn(app *App, cols map[string]bool) error {
 func registerQueryAPI(mux appRouteRegistrar, app *App) {
 	mux.HandleFunc("POST /api/_query", func(w http.ResponseWriter, r *http.Request) {
 		var spec querySpec
-		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+		var body json.RawMessage
+		err := json.NewDecoder(r.Body).Decode(&body)
+		if err == nil {
+			err = json.Unmarshal(body, &spec)
+		}
+		if err != nil {
 			var unknownKeys *errQueryAggUnknownKeys
 			if errors.As(err, &unknownKeys) {
 				httpJSON(w, http.StatusBadRequest, map[string]any{"error": unknownKeys.Error()})
 				return
 			}
 			httpJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+			return
+		}
+		ignored := queryIgnoredKeys(body)
+		if answerIgnoredParams(w, r, ignored) {
 			return
 		}
 		rows, ok := executeAuthorizedQuery(w, r, app, spec, false)
@@ -339,7 +375,11 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 		if rows == nil {
 			rows = []map[string]any{}
 		}
-		httpJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
+		answer := map[string]any{"rows": rows, "count": len(rows)}
+		if len(ignored) > 0 {
+			answer["ignored"] = ignored
+		}
+		httpJSON(w, http.StatusOK, answer)
 	})
 
 	// Saved views - persisted query specs, scoped per user.
@@ -379,7 +419,7 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		var body struct {
@@ -414,7 +454,7 @@ func registerQueryAPI(mux appRouteRegistrar, app *App) {
 		}
 		// CSRF check (skip for Bearer-only requests; a session cookie keeps it).
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 		if scopedCredential(session) {
@@ -706,8 +746,8 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 	}
 
 	// ORDER BY - column must be a real column or a declared aggregate alias.
+	var obs []string
 	if len(spec.OrderBy) > 0 {
-		var obs []string
 		for _, o := range spec.OrderBy {
 			if !cols[o.Col] && !aliases[o.Col] {
 				return "", nil, fmt.Errorf("unknown order_by column: %s", o.Col)
@@ -735,6 +775,22 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 			}
 			obs = append(obs, ref+" "+dir)
 		}
+	}
+	if spec.Offset != nil {
+		if *spec.Offset < 0 || *spec.Offset > maxAPIOffsetRows {
+			return "", nil, fmt.Errorf("offset must be between 0 and %d", maxAPIOffsetRows)
+		}
+		// Pages need one order for every row, or a row whose sort values are
+		// equal to another's shows on two pages or on none.
+		if len(spec.GroupBy) > 0 {
+			for _, g := range spec.GroupBy {
+				obs = append(obs, qcol(g))
+			}
+		} else if len(spec.Aggregates) == 0 && cols["id"] {
+			obs = append(obs, qcol("id"))
+		}
+	}
+	if len(obs) > 0 {
 		sqlText += " ORDER BY " + strings.Join(obs, ", ")
 	}
 
@@ -743,6 +799,9 @@ func buildQueryWithPolicy(app *App, spec *querySpec, cols map[string]bool, sessi
 		limit++
 	}
 	sqlText += fmt.Sprintf(" LIMIT %d", limit)
+	if spec.Offset != nil {
+		sqlText += fmt.Sprintf(" OFFSET %d", *spec.Offset)
+	}
 	return sqlText, args, nil
 }
 

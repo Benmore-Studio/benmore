@@ -299,14 +299,41 @@ func mainAuthorityTable(table string) (from, name string, ok bool) {
 // account's next request resolves the tenant (resolveRequestSession). A
 // caller that would act on "no group" as a decision uses
 // resolveGroupIDByEmail and its error.
+//
+// A sign-in opens where the person last chose to be: the tenant their last
+// POST /api/_switch_group named, while their membership in it is live, else
+// the oldest live membership. Only a sign-in asks here. A credential that
+// resolves its tenant on every request (an API token, a scheduled run, a
+// session whose membership ended) keeps taking the oldest: it must not move
+// because its owner switched in a browser.
 func ResolveGroupID(db *sql.DB, group *GroupConfig, email string) string {
+	var last sql.NullString
+	if group != nil && email != "" {
+		_ = db.QueryRow("SELECT "+lastSwitchedGroupColumn+" FROM _benmore_users WHERE email = ?", email).Scan(&last)
+	}
+	if last.String != "" {
+		if gid, err := resolveTenantByEmail(db, group, email, last.String); err == nil && gid != "" {
+			return gid
+		}
+	}
 	gid, _ := resolveGroupIDByEmail(db, group, email)
 	return gid
 }
 
+// lastSwitchedGroupColumn holds the tenant an account last switched into, NULL
+// until it first switches. It is a preference only: it admits nobody to a
+// tenant (ResolveGroupID checks the membership again).
+const lastSwitchedGroupColumn = "last_switched_group"
+
 // resolveGroupIDByEmail is ResolveGroupID with the reads' outcome: the error
 // is a read that could not decide (see groupMembershipLive).
 func resolveGroupIDByEmail(db rowQuerier, group *GroupConfig, email string) (string, error) {
+	return resolveTenantByEmail(db, group, email, "")
+}
+
+// resolveTenantByEmail is resolveGroupIDByEmail limited to the tenant only, when
+// one is named.
+func resolveTenantByEmail(db rowQuerier, group *GroupConfig, email, only string) (string, error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" {
 		return "", nil
 	}
@@ -319,7 +346,7 @@ func resolveGroupIDByEmail(db rowQuerier, group *GroupConfig, email string) (str
 		var id int64
 		switch err := db.QueryRow("SELECT id FROM _benmore_users WHERE email = ?", email).Scan(&id); {
 		case err == nil:
-			gid, err := resolveGroupIDChecked(db, group, id, email)
+			gid, err := resolveTenantOf(db, group, id, email, only)
 			if err != nil {
 				return "", err
 			}
@@ -335,7 +362,7 @@ func resolveGroupIDByEmail(db rowQuerier, group *GroupConfig, email string) (str
 	if !membershipAddressMatch(group, email) {
 		return "", nil
 	}
-	return resolveGroupIDChecked(db, group, email, email)
+	return resolveTenantOf(db, group, email, email, only)
 }
 
 // membershipAddressMatch reports whether the membership column may be
@@ -361,6 +388,12 @@ func resolveGroupIDFor(db *sql.DB, group *GroupConfig, member any, email string)
 // nil) means the reads completed and no live row places the member in a
 // tenant; an error means they could not decide.
 func resolveGroupIDChecked(db rowQuerier, group *GroupConfig, member any, email string) (string, error) {
+	return resolveTenantOf(db, group, member, email, "")
+}
+
+// resolveTenantOf is resolveGroupIDChecked limited to the tenant only, when one
+// is named.
+func resolveTenantOf(db rowQuerier, group *GroupConfig, member any, email, only string) (string, error) {
 	if group == nil || group.Table == "" || group.Key == "" || group.UserField == "" {
 		return "", nil
 	}
@@ -383,6 +416,10 @@ func resolveGroupIDChecked(db rowQuerier, group *GroupConfig, member any, email 
 		// whatever the column holding the address is called.
 		query += " AND " + verifiedAccountEmailSQL
 		args = append(args, email)
+	}
+	if only != "" {
+		query += " AND " + key + " = ?"
+		args = append(args, only)
 	}
 	// ORDER BY rowid: a user with several live memberships always lands
 	// in the same (oldest) tenant, not whichever row the planner meets first.
@@ -540,6 +577,12 @@ func createSignInSessionTx(tx *sql.Tx, userID int64, email, groupID string, dura
 // impersonation, act-as or scoped. Older sign-ins, Bearer-presented tokens,
 // API tokens and sessions minted outside a sign-in are false.
 func recentDirectSignIn(app *App, r *http.Request, sess *Session) bool {
+	return directSignInWithin(app, r, sess, recentSignInWindow)
+}
+
+// directSignInWithin is recentDirectSignIn for another window; a negative one
+// takes a direct sign-in of any age.
+func directSignInWithin(app *App, r *http.Request, sess *Session, window time.Duration) bool {
 	if app == nil || app.DB == nil || r == nil || sess == nil || sess.UserID <= 0 || !directLoginSession(app, sess) {
 		return false
 	}
@@ -558,7 +601,7 @@ func recentDirectSignIn(app *App, r *http.Request, sess *Session) bool {
 		return false
 	}
 	now := time.Now().Unix()
-	return loginAt <= now+60 && now-loginAt <= int64(recentSignInWindow/time.Second)
+	return loginAt <= now+60 && (window < 0 || now-loginAt <= int64(window/time.Second))
 }
 
 // createDelegatedSession mints a session for developer tooling acting as an
@@ -916,14 +959,17 @@ func getSession(app *App, r *http.Request) *Session {
 	}
 	// A credential held for MFA enrollment authenticates nothing here; the
 	// enrollment endpoints reach it through mfaEnrollmentSession.
-	if s := requestCredentialSession(app, r); s != nil && !s.mfaEnrollmentPending {
+	// A session in another tenant than the request names acts for nobody
+	// (tenant_expectation.go).
+	if s := requestCredentialSession(app, r); s != nil && !s.mfaEnrollmentPending && !s.tenantMoved {
 		return s
 	}
 	return nil
 }
 
 // requestCredentialSession is the session the request's credential resolves
-// to, including one held for MFA enrollment (Session.mfaEnrollmentPending).
+// to, including one held for MFA enrollment (Session.mfaEnrollmentPending) and
+// one in another tenant than the request names (Session.tenantMoved).
 func requestCredentialSession(app *App, r *http.Request) *Session {
 	// Answer repeat lookups within one request from its cache
 	// (auth_session_cache.go); never shared across requests.
@@ -1032,6 +1078,12 @@ func resolveRequestSession(app *App, r *http.Request) *Session {
 		if resolved != "" {
 			session.GroupID = resolved
 		}
+	}
+	// Before the row is written: a request refused for its tenant leaves the
+	// session where it was.
+	if requestTenantMoved(app, r, session) {
+		session.tenantMoved = true
+		return session
 	}
 	if session.GroupID != stored {
 		// The row is written once, with the outcome of reads that all
@@ -1271,6 +1323,11 @@ func applySessionRoleScopesWith(app *App, db rowQuerier, session *Session, schem
 		} else {
 			// No role defined in config matched - deny everything.
 			session.Scopes = "_none_:read"
+			for _, name := range held {
+				if _, declared := roles.Roles[name]; !declared {
+					session.undeclaredRoles = append(session.undeclaredRoles, name)
+				}
+			}
 		}
 	}
 	// Permissions is the flattened scope tokens - used by the

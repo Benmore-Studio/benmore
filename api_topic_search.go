@@ -43,8 +43,33 @@ type apiSearchUnit struct {
 	topicNames string // the topic's name and the aliases that answer with it
 	key        string // the key path
 	text       string // every string and nested key name in the value
-	about      string
+	value      any
 	bytes      int
+}
+
+// describe is the unit's one-line description for a search. A list's is the
+// item that holds most of the searched words, since the first item is often
+// about something else.
+func (unit *apiSearchUnit) describe(words []string) string {
+	rv := reflect.ValueOf(unit.value)
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return apiTopicAbout(unit.value)
+	}
+	best, most := 0, 0
+	for i := range rv.Len() {
+		var text strings.Builder
+		apiSearchText(&text, rv.Index(i))
+		held, matched := strings.ToLower(text.String()), 0
+		for _, word := range words {
+			if strings.Contains(held, word) {
+				matched++
+			}
+		}
+		if matched > most {
+			best, most = i, matched
+		}
+	}
+	return apiTopicListAbout(rv, best)
 }
 
 // apiSearchStopWords are dropped from a query unless it has no other word.
@@ -108,7 +133,7 @@ func apiSearchAddUnits(units []apiSearchUnit, topic, topicNames, path string, va
 		topicNames: topicNames,
 		key:        strings.ToLower(path),
 		text:       strings.ToLower(text.String()),
-		about:      apiTopicAbout(value),
+		value:      value,
 		bytes:      size,
 	})
 }
@@ -215,7 +240,7 @@ func apiSearchRank(units []apiSearchUnit, words []string, limit int) []apiSearch
 	})
 	hits := make([]apiSearchHit, 0, min(len(found), limit))
 	for _, f := range found[:min(len(found), limit)] {
-		hits = append(hits, apiSearchHit{At: f.unit.at, About: f.unit.about, Bytes: f.unit.bytes})
+		hits = append(hits, apiSearchHit{At: f.unit.at, About: f.unit.describe(words), Bytes: f.unit.bytes})
 	}
 	return hits
 }

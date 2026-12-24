@@ -66,6 +66,8 @@ type realtimePrincipal struct {
 	// a reload can turn features.ws_anonymous off, or add auth, under an
 	// open stream. nil never re-checks (in-process callers).
 	anonAdmitted func(*App) bool
+	// resolvedAt is when admit began reading session.
+	resolvedAt time.Time
 	// cache holds the last revalidation. nil re-checks on every call (the
 	// shape tests and in-process callers construct directly).
 	cache *realtimePrincipalCache
@@ -73,9 +75,12 @@ type realtimePrincipal struct {
 
 type realtimePrincipalCache struct {
 	mu      sync.Mutex
-	checked time.Time
+	checked time.Time // when the last check began: a later write is not in it
 	session *Session
 	valid   bool
+	// reported is the session standing this stream was last told of
+	// (sessionMoved, session_changed_event.go).
+	reported string
 }
 
 // admit checks the credential and anonymous gate against one publication.
@@ -93,6 +98,7 @@ func (p *realtimePrincipal) admit(w http.ResponseWriter) *App {
 		ctx := context.WithValue(p.request.Context(), requestSessionCacheKey{}, (*requestSessionHolder)(nil))
 		p.request = p.request.WithContext(ctx)
 	}
+	p.resolvedAt = time.Now()
 	if view.DB != nil {
 		p.session = getSession(view, p.request)
 	}
@@ -108,8 +114,18 @@ func (p *realtimePrincipal) admit(w http.ResponseWriter) *App {
 // withCache returns p with a revalidation cache seeded from the session the
 // handler just resolved, so a fresh connection costs no extra lookup.
 func (p realtimePrincipal) withCache() realtimePrincipal {
-	p.cache = &realtimePrincipalCache{checked: time.Now(), session: p.session, valid: true}
+	checked := p.resolvedAt
+	if checked.IsZero() {
+		checked = time.Now()
+	}
+	p.cache = &realtimePrincipalCache{checked: checked, session: p.session, valid: true, reported: sessionStanding(p.session)}
 	return p
+}
+
+// recheck reads the credential again. The caller holds c.mu.
+func (c *realtimePrincipalCache) recheck(p realtimePrincipal) {
+	c.checked = time.Now()
+	c.session, c.valid = p.revalidate()
 }
 
 // current returns the principal's live session, re-checking the credential at
@@ -124,8 +140,7 @@ func (p realtimePrincipal) current() (*Session, bool) {
 	if time.Since(c.checked) < realtimePrincipalTTL {
 		return c.session, c.valid
 	}
-	c.session, c.valid = p.revalidate()
-	c.checked = time.Now()
+	c.recheck(p)
 	return c.session, c.valid
 }
 
@@ -138,8 +153,7 @@ func (p realtimePrincipal) refresh() (*Session, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.session, c.valid = p.revalidate()
-	c.checked = time.Now()
+	c.recheck(p)
 	return c.session, c.valid
 }
 

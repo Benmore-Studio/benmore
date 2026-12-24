@@ -10,7 +10,20 @@
       "prefix (e.g. 'sha256='; when declared the header must start with it)"
     ],
     "yaml": "on:\n  request:\n    method: POST\n    path: /api/webhooks/github\n    verify:\n      recipe: hmac_sha256_body\n      header: X-Hub-Signature-256\n      prefix: \"sha256=\"\n      secret: \"{{ env.GITHUB_WEBHOOK_SECRET }}\"",
-    "note": "expected = hex(hmac_sha256(secret, body)). Caller's signature is compared after prefix stripping, in constant time. A declared prefix is required: a header without it fails (401) and is not compared as bare hex."
+    "note": "expected = hex(hmac_sha256(secret, body)). Caller's signature is compared after prefix stripping, in constant time. A declared prefix is required: a header without it fails (401) and is not compared as bare hex. The string form `verify: X-Some-Header` checks the same HMAC-SHA256 and nothing else; a sender whose signature starts with `sha1=` needs `hmac_sha1_body`, and the app log says so when it refuses one."
+  },
+  {
+    "name": "hmac_sha512_body",
+    "use_for": "A provider that signs the raw body with HMAC-SHA512 in hex. Paystack sends it in `x-paystack-signature`, signed with your secret key.",
+    "required": [
+      "header",
+      "secret (env reference)"
+    ],
+    "optional": [
+      "prefix (when declared the header must start with it)"
+    ],
+    "yaml": "on:\n  request:\n    method: POST\n    path: /api/webhooks/paystack\n    auth: none\n    verify:\n      recipe: hmac_sha512_body\n      header: x-paystack-signature\n      secret: \"${{ env.PAYSTACK_SECRET_KEY }}\"",
+    "note": "expected = hex(hmac_sha512(secret, exact raw body)), lower-case, compared in constant time."
   },
   {
     "name": "hmac_timestamp_dot_body",
@@ -39,7 +52,7 @@
       "previous_secret (env reference)"
     ],
     "yaml": "on:\n  request:\n    method: POST\n    path: /api/webhooks/partner\n    auth: none\n    verify:\n      recipe: hmac_sha1_body\n      header: X-Partner-Signature\n      prefix: \"sha1hash=\"\n      secret: \"${{ env.PARTNER_WEBHOOK_SECRET }}\"\n      previous_secret: \"${{ env.PARTNER_WEBHOOK_SECRET_PREVIOUS }}\"",
-    "note": "expected = hex(hmac_sha1(secret, exact raw body)). The current and optional previous secret are both checked in constant time. Omit previous_secret after the provider's rotation overlap ends; if configured, it must resolve to a non-empty env value."
+    "note": "expected = hex(hmac_sha1(secret, exact raw body)). The current and optional previous secret are both checked in constant time. Omit previous_secret after the provider's rotation overlap ends; if configured, it must resolve to a non-empty env value: while it is empty every delivery answers 401, and `benmore check`, a push and the app log at start name the variable."
   },
   {
     "name": "hmac_sha256_path_bearer",

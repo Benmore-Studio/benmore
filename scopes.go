@@ -31,7 +31,9 @@ func scopeDeniedBody(err error) map[string]any {
 // token, and when those scopes leave the permission out the token is the
 // reason. Otherwise the account's roles are: role scopes narrow every
 // session of an app with a roles: block, a cookie sign-in included, and such
-// a sign-in is called a "session" in the refusal, never a "token".
+// a sign-in is called a "session" in the refusal, never a "token". An account
+// whose roles are not declared at all is told so: the grant is not missing
+// from its role, the role is.
 func scopeDenied(session *Session, table, action string) error {
 	cred := ""
 	token := false
@@ -46,7 +48,11 @@ func scopeDenied(session *Session, table, action string) error {
 	if token {
 		noun = "token"
 	}
-	return fmt.Errorf("scope denied: %s does not have %s:%s permission: no role the account holds grants it under roles: in app.yaml", noun, table, action)
+	undeclared := ""
+	if session != nil && len(session.undeclaredRoles) > 0 {
+		undeclared = fmt.Sprintf(" (not declared there: %s)", strings.Join(session.undeclaredRoles, ", "))
+	}
+	return fmt.Errorf("scope denied: %s does not have %s:%s permission: no role the account holds grants it under roles: in app.yaml%s", noun, table, action, undeclared)
 }
 
 // hasScope checks if the session is allowed to perform the given action on the given table.

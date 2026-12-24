@@ -1,1 +1,15 @@
 Chrome, Edge, Firefox and other Chromium browsers on desktop and Android: works in a tab and in an installed PWA. Safari on macOS 13 and later: works. iPhone and iPad (iOS/iPadOS 16.4 and later): only after the person adds the app to the Home Screen and opens it from there; in a Safari tab `bm.push.supported()` is false, so show an "Add to Home Screen" hint. A native wrapper made with `benmore mobile` (Capacitor) has no web push inside its web view on either platform, so `bm.push.supported()` is false there too: native apps need Apple's and Google's own push services, which web push does not use. Notifications still arrive in the in-app inbox on every platform.
+
+Phone notifications are sent by the app. `POST /api/_devices` {token, platform, app_version} only stores the phone's token in `_benmore_devices` (`user_id`, `token`, `platform`); the platform never sends to it. A flow of yours sends to the push service that issued the token. With Expo tokens that is one POST of at most 100 messages:
+
+      - id: phones
+        run: sql
+        with: { query: "SELECT token AS \"to\", :title AS title, :body AS body FROM _benmore_devices WHERE user_id = :recipient AND token LIKE 'ExponentPushToken[%' LIMIT 100" }
+      - if: ${{ steps.phones.outputs.rows }}
+        run: api
+        with:
+          url: https://exp.host/--/api/v2/push/send
+          method: POST
+          json: "${{ steps.phones.outputs.rows }}"
+
+The answer's `data` lists one ticket per message, in order. For a ticket whose `details.error` is `DeviceNotRegistered`, delete that token: the phone no longer accepts messages for it.

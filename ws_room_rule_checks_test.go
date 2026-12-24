@@ -297,6 +297,16 @@ model BoardMember {
   team_members:
     write: self
 `, map[string]bool{"team_members": true}},
+		{"a table that names itself through its id", `access:
+  boards:
+    read: member-of:boards(id, team_id)
+    write: everyone
+`, map[string]bool{"boards": false}},
+		{"a table that names itself through a shared parent", `access:
+  boards:
+    read: member-of:boards(team_id, user_id)
+    write: everyone
+`, map[string]bool{"boards": true}},
 	} {
 		appYAML := []byte(groups + tc.access)
 		access, err := parseAccessConfig(appYAML)

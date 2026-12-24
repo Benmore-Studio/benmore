@@ -287,7 +287,7 @@ func adminHiddenRowsClause(app *App, table string, cols []Column) (string, []any
 // answer its pages get, and a read-only table the 403 that names its writer.
 func adminRefuseTableWrite(w http.ResponseWriter, r *http.Request, app *App, table string) bool {
 	if adminTableHidden(app, table) {
-		notFoundHandler(app)(w, r)
+		notFoundHandler(app, app.DevMode)(w, r)
 		return true
 	}
 	kind := adminPanelReadOnlyKind(app, table)

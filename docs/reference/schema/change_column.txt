@@ -1,0 +1,16 @@
+How to change the type, nullability or default of a column that holds rows, which schema.prisma alone does not do (unapplied_changes). A migrations/ file adds a column of the new shape, copies the values, and gives it the old name. For `dueOn` made optional on `tasks`, `migrations/0007_tasks_due_on_optional.sql`:
+
+DROP INDEX IF EXISTS idx_tasks_due_on;
+ALTER TABLE tasks ADD COLUMN due_on_new DATETIME;
+UPDATE tasks SET due_on_new = due_on;
+ALTER TABLE tasks DROP COLUMN due_on;
+ALTER TABLE tasks RENAME COLUMN due_on_new TO due_on;
+CREATE INDEX IF NOT EXISTS idx_tasks_due_on ON tasks (due_on);
+
+Push it with the schema.prisma that declares the new shape. The file runs once, in one transaction: a statement that fails leaves the table as it was. Rows, ids, the other columns, their indexes and the references other tables hold to this one stay.
+- Indexes: SQLite refuses to drop a column an index names. Drop every index on the column first and create it again at the end, under the name it had. `SELECT name, sql FROM sqlite_master WHERE tbl_name = 'tasks'` lists them.
+- New type: convert in the UPDATE, `SET total_new = CAST(total AS INTEGER)`. Look for values that do not convert first: `CAST('n/a' AS INTEGER)` is 0.
+- Required: an added NOT NULL column needs a default, `ADD COLUMN code_new TEXT NOT NULL DEFAULT ''`, and the UPDATE must not copy a NULL: `SET code_new = coalesce(code, '')`.
+- New default: `ADD COLUMN state_new TEXT NOT NULL DEFAULT 'draft'`.
+- A column that is UNIQUE from the table's creation, a primary key, a foreign key, an encrypted column and a column a trigger names cannot be dropped this way: keep it and add a field under a new name.
+- The file drops a column that holds data, so promote asks for force before it runs on prod (removed_models).

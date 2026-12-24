@@ -1,0 +1,33 @@
+# The signed-in person takes the invitation sent to their own verified address.
+on:
+  request:
+    method: POST
+    path: /api/invites/accept
+    auth: required
+    transaction: true
+    inputs:
+      token: { type: text, required: true }
+jobs:
+  accept:
+    steps:
+      - id: link
+        run: compute
+        with: { module: invite-token, function: hash, args: { token: "${{ params.token }}" } }
+      - id: taken
+        run: sql
+        with:
+          query: |
+            UPDATE invites SET accepted_at = datetime('now')
+            WHERE token_hash = :hash AND accepted_at IS NULL AND expires_at > datetime('now')
+              AND email = (SELECT lower(email) FROM _benmore_users WHERE id = :user_id AND verified = 1)
+            RETURNING org_id, role
+          params: { hash: "${{ steps.link.outputs.hash }}" }
+      - if: ${{ !steps.taken.outputs.rows }}
+        run: respond
+        with: { status: 404, json: { error: invitation_not_valid } }
+      - run: sql
+        with:
+          query: "INSERT INTO org_members (org_id, user_id, member_role) VALUES (:org, :user_id, :role) ON CONFLICT (org_id, user_id) DO NOTHING"
+          params: { org: "${{ steps.taken.outputs.org_id }}", role: "${{ steps.taken.outputs.role }}" }
+      - run: respond
+        with: { status: 200, json: { org_id: "${{ steps.taken.outputs.org_id }}" } }

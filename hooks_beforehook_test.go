@@ -17,17 +17,35 @@ func TestTranslateRaiseAbort(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{
 			`SELECT CASE WHEN amount > 10000 THEN RAISE(ABORT, 'over limit') END`,
-			`SELECT 'over limit' AS error WHERE amount > 10000`,
+			`SELECT CASE WHEN amount > 10000 THEN 'over limit' END AS error`,
 		},
 		{
-			// nested subquery in the condition + delete-pin example from docs
+			// nested subquery in the condition
 			`SELECT CASE WHEN (SELECT pinned FROM notes WHERE id = {{id}}) = 1 THEN RAISE(ABORT, 'cannot delete pinned') END`,
-			`SELECT 'cannot delete pinned' AS error WHERE (SELECT pinned FROM notes WHERE id = {{id}}) = 1`,
+			`SELECT CASE WHEN (SELECT pinned FROM notes WHERE id = {{id}}) = 1 THEN 'cannot delete pinned' END AS error`,
 		},
 		{
 			// FAIL/ROLLBACK + ELSE clause + trailing semicolon, case-insensitive
-			`select case when role != 'admin' then raise(FAIL, 'forbidden') else null end;`,
-			`SELECT 'forbidden' AS error WHERE role != 'admin'`,
+			`select case when role != 'admin' then raise(FAIL, 'forbidden') else 1 end;`,
+			`SELECT case when role != 'admin' then 'forbidden' else NULL end AS error`,
+		},
+		{
+			// every branch, a nested CASE, a field named like a keyword
+			`SELECT CASE WHEN (CASE WHEN {{end}} > 1 THEN 1 END) = 1 THEN RAISE(ABORT, 'it''s a') WHEN b THEN RAISE(ABORT, '') ELSE RAISE(ABORT, 'c') END`,
+			`SELECT CASE WHEN (CASE WHEN {{end}} > 1 THEN 1 END) = 1 THEN 'it''s a' WHEN b THEN ` + hookEmptyAbortMessage + ` ELSE 'c' END AS error`,
+		},
+		{
+			`SELECT CASE WHEN a THEN RAISE(ABORT, 'a') END, CASE WHEN b THEN RAISE(ABORT, 'b') END`,
+			`SELECT COALESCE(CASE WHEN a THEN 'a' END, CASE WHEN b THEN 'b' END) AS error`,
+		},
+		{
+			// its own FROM and WHERE, a column name, a comment at the end
+			"SELECT CASE WHEN n > 3 THEN RAISE(ABORT, 'full') END AS result FROM t WHERE id = {{id}} -- seats\n;",
+			"SELECT error FROM (SELECT CASE WHEN n > 3 THEN 'full' END AS error FROM t WHERE id = {{id}} -- seats\n\n) WHERE error IS NOT NULL LIMIT 1",
+		},
+		{
+			`SELECT RAISE(ABORT, 'closed') WHERE EXISTS (SELECT 1 FROM days WHERE closed = 1)`,
+			`SELECT 'closed' AS error WHERE EXISTS (SELECT 1 FROM days WHERE closed = 1)`,
 		},
 	}
 	for _, c := range cases {
@@ -36,10 +54,39 @@ func TestTranslateRaiseAbort(t *testing.T) {
 		}
 	}
 
-	// Non-matching SQL passes through untouched.
-	passthrough := `SELECT 'x' AS error WHERE 1=1`
-	if got := translateRaiseAbort(passthrough); got != passthrough {
-		t.Errorf("passthrough mutated: %q", got)
+	// Other SQL passes through untouched; what still says RAISE fails to run,
+	// so the write is refused.
+	for _, passthrough := range []string{
+		`SELECT 'x' AS error WHERE 1=1`,
+		`SELECT CASE WHEN a THEN RAISE(ABORT, 'a') END UNION ALL SELECT 1`,
+		`SELECT CASE WHEN a THEN RAISE(ABORT, 'a') END FROM t WHERE CASE WHEN b THEN RAISE(ABORT, 'b') END`,
+		`SELECT CASE WHEN a THEN (CASE WHEN b THEN RAISE(ABORT, 'b') END) END`,
+		`SELECT CASE WHEN a THEN 1 END`,
+	} {
+		if got := translateRaiseAbort(passthrough); got != passthrough {
+			t.Errorf("passthrough mutated: %q", got)
+		}
+	}
+}
+
+// A rule over the rows of another table refuses when any of them does, as the
+// trigger it is written like would, and not only when the first one does.
+func TestRaiseOverRowsRefusesForAnyRow(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE seats(day TEXT, n INTEGER); INSERT INTO seats VALUES ('mon', 1), ('mon', 9), ('tue', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[string]string{"mon": "full", "tue": ""} {
+		var got string
+		err := db.QueryRow(translateRaiseAbort(`SELECT CASE WHEN n > 3 THEN RAISE(ABORT, 'full') END FROM seats WHERE day = '` + day + `'`)).Scan(&got)
+		if (err != nil && err != sql.ErrNoRows) || got != want {
+			t.Errorf("%s: %q %v, want %q", day, got, err, want)
+		}
 	}
 }
 
@@ -133,5 +180,51 @@ func TestCoerceNumericBind(t *testing.T) {
 	// Non-strings pass through untouched.
 	if got := coerceNumericBind(float64(9)); got != float64(9) {
 		t.Errorf("float64 passthrough broke: %v", got)
+	}
+}
+
+// Every rule of a before-hook is enforced: each branch of one CASE, and each
+// statement of a hook that has several.
+func TestFireBeforeHooks_EveryRuleRefuses(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for name, hook := range map[string]string{
+		"branches":   `SELECT CASE WHEN length({{title}}) < 3 THEN RAISE(ABORT, 'too short') WHEN {{amount}} > 100 THEN RAISE(ABORT, 'too much') END`,
+		"statements": `SELECT 'too short' AS error WHERE length({{title}}) < 3; SELECT 'too much' AS error WHERE {{amount}} > 100; -- done`,
+		"reversed":   `SELECT CASE WHEN {{amount}} > 100 THEN RAISE(ABORT, 'too much') END; SELECT CASE WHEN length({{title}}) < 3 THEN RAISE(ABORT, 'too short') END;`,
+	} {
+		app := &App{DB: db, Dir: t.TempDir(), Hooks: &HookConfig{BeforeInsert: map[string][]Hook{"orders": {{SQL: hook}}}}}
+		for _, c := range []struct {
+			title  string
+			amount int
+			want   string
+		}{{"ab", 5, "too short"}, {"a; long title", 500, "too much"}, {"long title", 5, ""}} {
+			got := ""
+			if err := FireBeforeHooks(app, "insert", "orders", map[string]any{"title": c.title, "amount": c.amount}); err != nil {
+				got = err.Error()
+			}
+			if got != c.want {
+				t.Errorf("%s: title %q amount %d: got %q, want %q", name, c.title, c.amount, got, c.want)
+			}
+		}
+	}
+}
+
+func TestHookSQLViolation(t *testing.T) {
+	for _, c := range []struct{ section, sql, want string }{
+		{"before_insert", "SELECT CASE WHEN a THEN RAISE(ABORT, 'x') WHEN b THEN RAISE(ABORT, 'y') END", ""},
+		{"before_insert", "SELECT CASE WHEN a THEN RAISE(ABORT, 'x') END UNION ALL SELECT 1", "every such write to orders would be refused"},
+		{"before_update", "SELECT 'say RAISE(ABORT)' AS error WHERE 1 = 0", ""},
+		{"on_update", "SELECT RAISE(ABORT, 'x') WHERE a", "Move the rule to before_update"},
+		{"on_insert", "INSERT INTO totals (id) SELECT id FROM src ON CONFLICT (id) DO NOTHING", "WHERE true"},
+		{"on_insert", "INSERT INTO totals (id) SELECT id FROM src WHERE id > 1 ON CONFLICT (id) DO NOTHING", ""},
+	} {
+		msg := ValidateOnWrite("hooks.yaml", c.section+":\n  orders:\n    - sql: \""+c.sql+"\"\n")
+		if (c.want == "" && msg != "") || !strings.Contains(msg, c.want) {
+			t.Errorf("%s %q: got %q, want %q", c.section, c.sql, msg, c.want)
+		}
 	}
 }

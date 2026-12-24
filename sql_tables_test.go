@@ -47,6 +47,15 @@ func TestExtractTableRefs_CTE_ExcludesCTEName(t *testing.T) {
 	}
 }
 
+func TestExtractTableRefs_CTEWithColumnList(t *testing.T) {
+	t.Parallel()
+	got := extractAndSort(`WITH RECURSIVE pieces(i, piece) AS (SELECT 1, 'a' UNION ALL SELECT i + 1, piece FROM pieces WHERE i < 9),
+	  named(n) AS (SELECT name FROM notes) SELECT * FROM pieces, users JOIN named`)
+	if strings.Join(got, ",") != "notes" {
+		t.Errorf("got %v, want notes: neither CTE is a table", got)
+	}
+}
+
 func TestExtractTableRefs_RecursiveCTE(t *testing.T) {
 	t.Parallel()
 	sql := `WITH RECURSIVE tree AS (

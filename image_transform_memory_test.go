@@ -9,8 +9,10 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,5 +110,92 @@ func TestImageTransformMemoryBudgetQueues(t *testing.T) {
 	close(done)
 	if acquireImageTransformMemory(done, imageTransformMemoryBudget+1) {
 		t.Fatal("over-budget reservation accepted")
+	}
+}
+
+// On the hosted platform the source of a transform is an object on the media
+// CDN. A public one needs no more than its address; a private one needs a
+// record the caller may read that holds it and vouches for the uploader, is
+// never cached, and its signed URL stays in the process. The source is asked
+// for before the cache is read.
+func TestImageTransformOfMediaCDNSources(t *testing.T) {
+	t.Setenv("BENMORE_BIND_LOOPBACK", "")
+	t.Setenv("BENMORE_PRESIGN_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	app, mux, cleanup := signedURLApp(t)
+	defer cleanup()
+	mustExec(t, app.DB, `DELETE FROM docs`)
+	alice := createCrudScopeSession(t, app, "alice@example.com", "user", "", "")
+	bob := createCrudScopeSession(t, app, "bob@example.com", "user", "", "")
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 80, 40))); err != nil {
+		t.Fatal(err)
+	}
+	const file = "/uploads/files/photo.png"
+	privateFile := "/uploads/private/photo.png"
+	publicCDN := startFakeMediaCDN(t, "public/"+appMediaPrefix(app)+file, photo.Bytes())
+	privateCDN := startFakeMediaCDN(t, "private/"+appMediaPrefix(app)+privateFile, photo.Bytes())
+	cfg := testMediaConfig(t)
+	withPlatformMedia(t, cfg)
+	get := func(token, src, more string) *httptest.ResponseRecorder {
+		return crudScopeRequest(t, mux, http.MethodGet, "/api/_images/transform?w=20&fmt=png&src="+url.QueryEscape(src)+more, token, nil)
+	}
+	width := func(rec *httptest.ResponseRecorder) int {
+		got, err := png.DecodeConfig(rec.Body)
+		if err != nil {
+			t.Fatalf("answer is no image: %d %v", rec.Code, err)
+		}
+		return got.Width
+	}
+
+	cfg.CDNDomain = strings.TrimPrefix(publicCDN.srv.URL, "https://")
+	origin := publicCDN.srv.URL + "/public/"
+	for i, src := range []string{origin + appMediaPrefix(app) + file, file, file} {
+		if rec := get("", src, ""); rec.Code != http.StatusOK || width(rec) != 20 {
+			t.Fatalf("public source %s: %d", src, rec.Code)
+		}
+		if asked := len(publicCDN.requests()); asked != i+1 {
+			t.Errorf("the source was asked for %d times after %d transforms", asked, i+1)
+		}
+	}
+	if rec := get("", origin+"other-x9y8z7"+file, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("another app's object: %d", rec.Code)
+	}
+	if rec := get("", "https://example.com"+file, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("another host: %d", rec.Code)
+	}
+	if rec := get("", "/uploads/files/gone.png", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("a missing object: %d", rec.Code)
+	}
+
+	cfg.CDNDomain = strings.TrimPrefix(privateCDN.srv.URL, "https://")
+	src := privateCDN.srv.URL + "/private/" + appMediaPrefix(app) + privateFile
+	mustExec(t, app.DB, `INSERT INTO _benmore_upload_owners (path, user_id) VALUES ('private/photo.png', 1)`)
+	mine, copied := createDocAs(t, mux, alice, src), createDocAs(t, mux, bob, src)
+	record := func(id string) string { return "&record_table=docs&record_id=" + id }
+	for name, c := range map[string]struct {
+		token, more string
+		want        int
+	}{
+		"no session":               {"", record(mine), http.StatusUnauthorized},
+		"no record":                {alice, "", http.StatusForbidden},
+		"another user's record":    {bob, record(mine), http.StatusForbidden},
+		"a copy in an own record":  {bob, record(copied), http.StatusForbidden},
+		"the uploader, own record": {alice, record(mine), http.StatusOK},
+	} {
+		before := len(privateCDN.requests())
+		rec := get(c.token, src, c.more)
+		if rec.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", name, rec.Code, rec.Body.String(), c.want)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control %q", name, cc)
+		}
+		if asked := len(privateCDN.requests()) - before; (asked == 1) != (c.want == http.StatusOK) {
+			t.Errorf("%s: the object was asked for %d times", name, asked)
+		}
+	}
+	cached, err := os.ReadDir(filepath.Join(app.Dir, ".benmore", "image-transforms"))
+	if err != nil || len(cached) != 2 {
+		t.Errorf("cache holds %d entries (%v), want the two public spellings only", len(cached), err)
 	}
 }

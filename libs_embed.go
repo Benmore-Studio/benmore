@@ -116,7 +116,7 @@ var markdownJS []byte
 //	/_internal/libavoid.js  - Libavoid for graph routing
 //	/_internal/libavoid.wasm - Libavoid WASM module
 //	/_internal/bm.js        - Benmore frontend SDK (special handling)
-func RegisterLibRoutes(mux appRouteRegistrar) {
+func RegisterLibRoutes(mux appRouteRegistrar, app *App) {
 	serve := func(path string, data []byte) {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/javascript")
@@ -142,7 +142,7 @@ func RegisterLibRoutes(mux appRouteRegistrar) {
 	// POST /_internal/markdown renders the robust CommonMark+GFM+mermaid/
 	// media set; bm.markdown() fetches it. Also serves the theme CSS +
 	// client hydration. markdown.js above stays as the offline fallback.
-	registerMarkdownRoutes(mux)
+	registerMarkdownRoutes(mux, app)
 	// rrweb session-replay player.
 	serve("/_internal/rrweb-player.js", rrwebPlayerJS)
 	mux.HandleFunc("GET /_internal/rrweb-player.css", func(w http.ResponseWriter, r *http.Request) {

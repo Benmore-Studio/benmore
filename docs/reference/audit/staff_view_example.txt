@@ -1,0 +1,17 @@
+# flows/order-history.yaml
+on:
+  request: { method: GET, path: /api/order-history/:id, auth: required, role: manager }
+jobs:
+  history:
+    steps:
+      - id: rows
+        run: sql
+        with:
+          query: >
+            SELECT a.action, a.row_id, a.user_email, a.created_at
+            FROM _benmore_audit_log a
+            JOIN orders o ON a.table_name = 'orders' AND a.row_id = CAST(o.id AS TEXT)
+            WHERE o.id = :id AND o.org_id = ${{ user.group_id || 0 }}
+            ORDER BY a.id DESC LIMIT 100
+      - run: respond
+        with: { json: { events: "${{ steps.rows.outputs.rows }}" } }

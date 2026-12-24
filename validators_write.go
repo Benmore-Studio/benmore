@@ -56,6 +56,7 @@ package main
 //                       on as ciphertext (validators_encrypted_compute.go)
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"html/template"
@@ -84,26 +85,22 @@ func ValidateOnWrite(path, content string) string {
 // AutoFixOnWrite applies deterministic, single-canonical-fix transforms
 // to the content BEFORE validation runs. The point: for violations
 // where there's only one sensible correction (a password form missing
-// method=POST, an UPSERT missing WHERE true), don't reject the write -
-// silently apply the fix and let the agent ship.
+// method=POST), don't reject the write - silently apply the fix and let the
+// agent ship. Nothing here rewrites SQL: a file's text is not the SQL (YAML
+// quoting and escapes sit between them), so an upsert that needs a WHERE is
+// refused with the line to add (validateStepSQLPatterns, hookSQLViolation).
 //
 // Returns (fixedContent, fixesApplied). The caller writes fixedContent
 // and logs/surfaces fixesApplied so the agent knows what happened.
 // When no fixes apply, fixedContent == content (same string identity)
 // and fixesApplied is nil. The transforms are intentionally conservative:
 // only run when the violation pattern matches AND the fix is unambiguous.
-func AutoFixOnWrite(path, content string) (string, []string) {
+func AutoFixOnWrite(content string) (string, []string) {
 	out := content
 	var applied []string
 	if n, fixed := autoFixPasswordForms(out); n > 0 {
 		out = fixed
 		applied = append(applied, fmt.Sprintf("inserted method=\"POST\" on %d password form(s)", n))
-	}
-	if strings.HasSuffix(strings.ToLower(filepath.Base(path)), ".yaml") {
-		if n, fixed := autoFixMissingWhereTrue(out); n > 0 {
-			out = fixed
-			applied = append(applied, fmt.Sprintf("inserted `WHERE true` before %d ON CONFLICT clause(s)", n))
-		}
 	}
 	return out, applied
 }
@@ -115,7 +112,7 @@ func AutoFixOnWrite(path, content string) (string, []string) {
 // There it returns a non-empty refusal showing the lines the author must
 // change locally and re-review; other apps get AutoFixOnWrite unchanged.
 func autoFixOrRefuse(root *os.Root, path, content string) (string, []string, string) {
-	fixed, applied := AutoFixOnWrite(path, content)
+	fixed, applied := AutoFixOnWrite(content)
 	if len(applied) == 0 || fixed == content {
 		return fixed, applied, ""
 	}
@@ -176,30 +173,6 @@ func autoFixPasswordForms(content string) (int, string) {
 			return block
 		}
 		return block[:idx+5] + ` method="POST"` + block[idx+5:]
-	})
-	return count, out
-}
-
-// autoFixMissingWhereTrue inserts `WHERE true` between FROM…<SELECT…>
-// and ON CONFLICT for SQLite UPSERTs that otherwise fail with
-// `near "DO": syntax error`. Conservative: only operates on
-// `INSERT INTO … SELECT … FROM … ON CONFLICT …` shapes.
-func autoFixMissingWhereTrue(content string) (int, string) {
-	// Match a SELECT-clause INSERT followed by FROM … ON CONFLICT
-	// where no WHERE clause appears between FROM and ON CONFLICT.
-	re := regexp.MustCompile(`(?is)(INSERT\s+INTO\s+\w+[^;]*?SELECT\b[^;]*?FROM\s+[^;]*?)(\s+ON\s+CONFLICT\b)`)
-	count := 0
-	out := re.ReplaceAllStringFunc(content, func(m string) string {
-		parts := re.FindStringSubmatch(m)
-		if len(parts) < 3 {
-			return m
-		}
-		head, tail := parts[1], parts[2]
-		if !upsertSelectNeedsWhere(m) {
-			return m
-		}
-		count++
-		return head + "\nWHERE true" + tail
 	})
 	return count, out
 }
@@ -377,6 +350,11 @@ func writeGateVerdict(appDir, path, content string, gate, deferred bool, pending
 			add(gateSchemaPrisma, msg)
 		}
 		if appDir != "" {
+			if gate {
+				if msg := prismaNewPartialIndexRefusal(string(readAppFileOrNil(appDir, "schema.prisma")), content); msg != "" {
+					add(gateSchemaPrisma, msg)
+				}
+			}
 			if msg := validateFulltextEncryptedConflict(content, LoadEncryptedFieldsConfig(appDir), nil); msg != "" {
 				add(gateFulltextEnc, msg)
 			}
@@ -463,6 +441,8 @@ func writeGateVerdict(appDir, path, content string, gate, deferred bool, pending
 			// Write gate and `benmore check` only: the loader never
 			// refuses a file over a `when:` (warnWhenConditions logs).
 			add(gateWhen, msg)
+		} else if msg := hookSQLViolation(content); msg != "" {
+			add(gateHooks, msg)
 		} else if msg := hooksFrameworkDDLViolation(content); msg != "" {
 			// Write gate and `benmore check` only: the runtime refuses the
 			// statement when the hook runs (app_sql_guard.go).
@@ -526,6 +506,9 @@ func writeGateVerdict(appDir, path, content string, gate, deferred bool, pending
 		// (config_framework_tables.go). The load ignores such an entry.
 		if msg := frameworkTableConfigViolation("app.yaml", content); msg != "" {
 			add(gateFrameworkTable, msg)
+		}
+		if msg := auditMaskViolation(appDir, content); msg != "" { // audit_mask.go
+			add(gateAuditMask, msg)
 		}
 		if msg := hipaaReadAuditTablesProblem(appDir, content); msg != "" {
 			add(gateHIPAAReadAudit, msg)
@@ -867,7 +850,10 @@ func validateForbiddenPath(path string) string {
 	case "webpack.config.js", "vite.config.js", "vite.config.ts", "rollup.config.js", "esbuild.config.js":
 		return "forbidden path: " + path + " - Benmore runs esbuild internally with the right config for /static/<entry>.<hash>.js bundles. No custom build config is needed; don't try to override it."
 	}
-	if clean == "node_modules" || strings.HasPrefix(clean, "node_modules/") || strings.Contains(clean, "/node_modules/") {
+	if (clean == "node_modules" || strings.HasPrefix(clean, "node_modules/") || strings.Contains(clean, "/node_modules/")) && !exportedAssetPath(clean) {
+		if inStaticModules(clean) {
+			return "forbidden path: " + path + " - of a node_modules directory under static/, an app holds only the images and fonts a web export put there. The framework serves 'bm' and 'sdui' as bare imports (the import map); copy any other library's ES module files to a directory of your own under static/ and import them relatively."
+		}
 		return "forbidden path: " + path + " - Benmore has no node_modules. The framework serves 'bm' and 'sdui' as bare imports (the import map); copy any other library's ES module files under static/ and import them relatively, or map a bare name to such a file with a tsconfig.json `paths` entry."
 	}
 	if strings.HasPrefix(clean, "dist/") || strings.HasPrefix(clean, "build/") {
@@ -1154,7 +1140,7 @@ func validateFlowsYAML(content string) string {
 	if err := yamlUnmarshal([]byte(content), &ghaFile); err != nil {
 		return fmt.Sprintf("flows.yaml: invalid typed declaration: %v", err)
 	}
-	if ghaFile.Jobs != nil && (ghaFile.On.Request != nil || ghaFile.On.Schedule != nil || ghaFile.On.Event != nil) {
+	if ghaFile.Jobs != nil && ghaFile.On.declared() {
 		// First, catch the worst silent failure: GHA envelope with
 		// legacy step shorthand (`- sql: ...`, `- respond: ...`). The
 		// struct unmarshal accepts these by dropping the unknown keys,
@@ -1166,9 +1152,9 @@ func validateFlowsYAML(content string) string {
 			if msg := detectReservedPath(ghaFile.On.Request.Path); msg != "" {
 				return msg
 			}
-			if msg := validateFlowInputs(ghaFile.On.Request.Inputs); msg != "" {
-				return msg
-			}
+		}
+		if msg := validateFlowInputs(ghaFile.On.inputs()); msg != "" {
+			return msg
 		}
 		// Write gate and `benmore check` only (the loader keeps loading
 		// these files and logs them): triggers it reads leniently, keys it
@@ -1506,6 +1492,12 @@ func validateGHAFlowsContents(file FlowFileGHA) string {
 	if msg := validateRevokeUserSessionsOutsideFlows(file); msg != "" {
 		return msg
 	}
+	if msg := validateEndSessionsContract(file); msg != "" {
+		return msg
+	}
+	if msg := validateOAuthTokenContract(file); msg != "" {
+		return msg
+	}
 	// Derive from flowRunTypes (flows_gha.go) - the SINGLE SOURCE the parser
 	// switch also uses, so this validator can never drift behind a new step
 	// type. Empty `run:` is allowed (query:/if:/for_each: shorthand).
@@ -1534,7 +1526,7 @@ func validateGHAFlowsContents(file FlowFileGHA) string {
 	if file.On.Request != nil && strings.TrimSpace(file.On.Request.RateLimit) != "" {
 		if parseRateLimit(file.On.Request.RateLimit) == nil {
 			return fmt.Sprintf(
-				"flows.yaml: rate_limit %q is malformed. Use `<count>/<window> [per <scope>]` - e.g. `5/hour per ip`, `100/min per user`, `10/h`. Windows: s/sec, m/min, h/hour, d/day (or a Go duration like 30s). Scopes: ip (default), user, email, group.",
+				"flows.yaml: rate_limit %q is malformed. Use `<count>/<window> [per <scope>]` - e.g. `5/hour per ip`, `100/min per user`, `10/h`. Windows: s/sec, m/min, h/hour, d/day (or a Go duration like 30s). Scopes: ip (default), user, email, group. To set it per environment, name a variable with a written fallback: `${{ env.SIGNUP_LIMIT || '5/hour per ip' }}`.",
 				file.On.Request.RateLimit)
 		}
 	}
@@ -1622,9 +1614,6 @@ func ghaHandledStatusesViolation(jobName, parent string, steps []FlowStepGHA) st
 			if _, present := s.With["handled_statuses"]; present {
 				if _, err := parseHandledStatuses(s.With["handled_statuses"]); err != nil {
 					return fmt.Sprintf("flows.yaml: job %q %s with.handled_statuses %s", jobName, label, err)
-				}
-				if _, paginated := s.With["paginate"]; paginated {
-					return fmt.Sprintf("flows.yaml: job %q %s cannot combine with.handled_statuses with with.paginate", jobName, label)
 				}
 			}
 		}
@@ -1746,6 +1735,9 @@ func ghaDeadConditionViolation(file FlowFileGHA) string {
 				if why := flowConditionNeverHolds(ghaIfToFlowCondition(s.If)); why != "" {
 					return fmt.Sprintf("%s: `if: %s` can never be true (%s), so the branch never runs.%s", where, truncate(s.If, 200), why, grammar)
 				}
+				if why := flowConditionAlwaysHolds(ghaIfToFlowCondition(s.If)); why != "" {
+					return fmt.Sprintf("%s: `if: %s` is always true (%s), so the branch always runs.%s", where, truncate(s.If, 200), why, grammar)
+				}
 			}
 			if v, ok := s.With["success_when"].(string); ok && strings.EqualFold(strings.TrimSpace(s.Run), "api") {
 				if why := flowConditionNeverHolds(normalizeGHARefs(v)); why != "" {
@@ -1853,7 +1845,7 @@ func validateRevokeUserSessionsOutsideFlows(file FlowFileGHA) string {
 	if !found {
 		return ""
 	}
-	return "flows.yaml: run: revoke_user_sessions is available only in the apply phase of an approved MCP command (flows/<name>.yaml with a `command:` block). Ordinary flows end a user's sessions through their own credential change or the admin console."
+	return "flows.yaml: run: revoke_user_sessions is available only in the apply phase of an approved MCP command (flows/<name>.yaml with a `command:` block). An ordinary flow with a `role:` gate uses `run: end_sessions`."
 }
 
 func validatePurgeCurrentUserContract(file FlowFileGHA) string {
@@ -1933,6 +1925,20 @@ func validatePurgeCurrentUserContract(file FlowFileGHA) string {
 	return ""
 }
 
+// ghaPurgeDefaultConfirmWarnings flags a purge_current_user flow whose confirm
+// input has a default: the runtime fills it in for a request that sent none,
+// so the account is erased without the person having typed the word.
+func ghaPurgeDefaultConfirmWarnings(content string) []string {
+	if !strings.Contains(content, "purge_current_user") {
+		return nil
+	}
+	var file FlowFileGHA
+	if err := yamlUnmarshal([]byte(content), &file); err != nil || file.On.Request == nil || file.On.Request.Inputs["confirm"].Default == nil {
+		return nil
+	}
+	return []string{"the confirm input of this purge_current_user flow has a `default:`, so a request that sends no confirmation still erases the account. Remove the default, and have the page send {\"confirm\": \"DELETE\"} after the person types it."}
+}
+
 // readAppFileOrNil returns an app file's bytes, or nil when it is absent.
 func readAppFileOrNil(appDir, name string) []byte {
 	data, err := os.ReadFile(filepath.Join(appDir, name))
@@ -2006,13 +2012,15 @@ func ghaRedirectWarnings(content string) []string {
 		for _, s := range steps {
 			if strings.EqualFold(strings.TrimSpace(s.Run), "redirect") {
 				to, _ := s.With["to"].(string)
-				if flowRedirectTemplateUnpinned(to) && len(flowRedirectAllowHosts(s.With["allow_hosts"])) == 0 {
-					label := s.ID
-					if label == "" {
-						label = "redirect"
+				label := cmp.Or(s.ID, "redirect")
+				schemes, _ := flowRedirectAllowSchemes(s.With["allow_schemes"])
+				if scheme := flowRedirectSchemeWritten(to); flowRedirectTemplateUnpinned(to) && scheme != "" && scheme != "http" && scheme != "https" {
+					if !slices.Contains(schemes, scheme) {
+						out = append(out, fmt.Sprintf("job %q step %q redirects to a templated app link `to: %s`, which is refused at run time: %s.", job, label, to, flowRedirectAppLinkHelp(scheme)))
 					}
+				} else if flowRedirectTemplateUnpinned(to) && len(flowRedirectAllowHosts(s.With["allow_hosts"])) == 0 {
 					out = append(out, fmt.Sprintf(
-						"job %q step %q redirects to a templated `to: %s`. A templated target may only stay on this app's origin: it is refused at run time if it renders another host (open-redirect guard). Pin it to a path (`to: /orders/${{ steps.o.outputs.id }}`) or list the external hosts it may reach: `with: { to: ..., allow_hosts: [checkout.example.com] }`.",
+						"job %q step %q redirects to a templated `to: %s`. A templated target may only stay on this app's origin: it is refused at run time if it renders another host (open-redirect guard). Pin it to a path (`to: /orders/${{ steps.o.outputs.id }}`), write the host out up to its slash (`to: https://checkout.example.com/pay/${{ ... }}`) or list the external hosts it may reach: `with: { to: ..., allow_hosts: [checkout.example.com] }`.",
 						job, label, to))
 				}
 			}
@@ -2034,24 +2042,15 @@ func ghaRedirectWarnings(content string) []string {
 
 // flowRedirectTemplateUnpinned reports whether a redirect `to:` can render
 // an off-origin target from substituted input: it contains a `{{ }}` /
-// `${{ }}` reference or a `:param` token, and its literal prefix is not a
-// same-origin path ("/x..." where the second byte is neither '/' nor '\'
+// `${{ }}` reference or a `:param` token, and its literal prefix is neither
+// an http(s) origin up to its slash nor a same-origin path ("/x..." where the second byte is neither '/' nor '\'
 // nor the start of a template).
 func flowRedirectTemplateUnpinned(to string) bool {
 	to = strings.TrimSpace(to)
-	templated := strings.Contains(to, "{{")
-	for i := 0; !templated && i+1 < len(to); i++ {
-		if to[i] == ':' && isSQLIdentStart(to[i+1]) && (i == 0 || (to[i-1] != ':' && !isSQLIdentChar(to[i-1]))) {
-			templated = true
-		}
-	}
-	if !templated {
+	if flowRedirectWritten(to) == to || flowRedirectHostWritten(to) {
 		return false
 	}
-	if len(to) >= 2 && to[0] == '/' && !strings.ContainsRune(`/\{$`, rune(to[1])) {
-		return false
-	}
-	return true
+	return len(to) < 2 || to[0] != '/' || strings.ContainsRune(`/\{$`, rune(to[1]))
 }
 
 // ghaWhenViolation recursively finds a `when:` key on any flow step, including
@@ -2470,10 +2469,10 @@ func validateHooksYAML(content string) string {
 	if err := decodeConfigYAML([]byte(content), &typed); err != nil {
 		return fmt.Sprintf("hooks.yaml: %s", err)
 	}
-	for section, tables := range shaped {
-		for table, entries := range tables {
-			for i, e := range entries {
-				for k := range e {
+	for _, section := range slices.Sorted(maps.Keys(shaped)) {
+		for _, table := range slices.Sorted(maps.Keys(shaped[section])) {
+			for i, e := range shaped[section][table] {
+				for _, k := range slices.Sorted(maps.Keys(e)) {
 					if hookEntryKeys[k] {
 						continue
 					}

@@ -1,0 +1,17 @@
+To count sign-ups by source, store the source on the account. Declare the column in app.yaml:
+
+    auth:
+      signup_fields: "utm_source"
+
+Send it with the sign-up from the page the visitor landed on:
+
+    const source = new URLSearchParams(location.search).get('utm_source') || '';
+    await bm.auth.signUp({ email, password, utm_source: source });
+
+Then count:
+
+    SELECT utm_source, COUNT(*) AS signups FROM _benmore_users GROUP BY utm_source ORDER BY signups DESC
+
+The value is text the visitor's browser sends and the account can change later, so use it for reporting only. Keep it in sessionStorage when the sign-up form is on another page than the landing page. Accounts created through OAuth do not send it.
+
+For visitors who accepted the cookie banner, page views can also be joined to accounts: `_benmore_visitors.user_id` is the account that was signed in at a page view (0 when none was), and `_benmore_analytics` holds that visitor's page views with `utm_source`, `utm_medium`, `utm_campaign` and `referrer_domain` under the same `visitor_id`. Old rows are pruned (api(at:"analytics.limits")), so this is not a complete record.

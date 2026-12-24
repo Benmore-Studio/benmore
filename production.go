@@ -38,7 +38,43 @@ func writeUnmatchedAPINotFound(w http.ResponseWriter) {
 // `docs` is where the rule is documented (refusal_docs.go).
 var unmatchedAPINotFoundBody = `{"error":"not_found","message":"no API route matches this path, or the app's access rules do not let you use it","docs":"` + refusalDocsAt("not_found", "") + `"}`
 
-func notFoundHandler(app *App) http.HandlerFunc {
+// flowMethodsAt lists the methods of the app's flows that serve path. A flow
+// behind a role or a permission is left out: its path stays an unmatched one,
+// so the answer tells nobody that the route exists.
+func flowMethodsAt(app *App, path string) []string {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	var methods []string
+	for i := range app.Flows {
+		f := &app.Flows[i]
+		if f.Trigger.Type == "http" && f.Role == "" && len(f.Permissions) == 0 && flowPathMatches(f.Trigger.Path, path) {
+			methods = append(methods, strings.ToUpper(f.Trigger.Method))
+		}
+	}
+	slices.Sort(methods)
+	return slices.Compact(methods)
+}
+
+// flowPathMatches reports whether path is an address of a flow declared at
+// pattern, whose `:param` segments take any one non-empty segment.
+func flowPathMatches(pattern, path string) bool {
+	want, got := strings.Split(pattern, "/"), strings.Split(path, "/")
+	return slices.EqualFunc(want, got, func(w, g string) bool {
+		return w == g || strings.HasPrefix(w, ":") && g != ""
+	})
+}
+
+// writeMethodNotAllowed answers a request whose path is a flow's but whose
+// method is none the path takes.
+func writeMethodNotAllowed(w http.ResponseWriter, methods []string) {
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	httpJSON(w, http.StatusMethodNotAllowed, withRefusalDocs(map[string]any{
+		"error":   "method_not_allowed",
+		"message": "this route takes " + strings.Join(methods, " or "),
+	}, "method_not_allowed"))
+}
+
+func notFoundHandler(app *App, dev bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// An unmatched /api/* path must NEVER return HTML - not the SPA
 		// index.html (GET) nor the HTML 404 page (other methods). Both make
@@ -47,6 +83,10 @@ func notFoundHandler(app *App) http.HandlerFunc {
 		// shadow the flow once it IS deployed. Emit a real JSON 404 with
 		// `no-store` so a CDN won't cache it.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if methods := flowMethodsAt(app, r.URL.Path); len(methods) > 0 {
+				writeMethodNotAllowed(w, methods)
+				return
+			}
 			writeUnmatchedAPINotFound(w)
 			return
 		}
@@ -74,7 +114,7 @@ func notFoundHandler(app *App) http.HandlerFunc {
 		// always 404 because they want explicit registration (CRUD
 		// endpoints, flows, auth handlers all register their own
 		// methods).
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && serveStaticHTML(w, r, app) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && serveStaticHTML(w, r, app, dev) {
 			return
 		}
 
@@ -98,7 +138,7 @@ func notFoundHandler(app *App) http.HandlerFunc {
 
 // corsExposedHeaders are the response headers an allowed cross-origin page may
 // read beyond the CORS-safelisted ones.
-const corsExposedHeaders = "X-Limit-Capped, " + ignoredParamsHeader + ", " + ignoredFieldsHeader + ", X-Stripped-Fields"
+const corsExposedHeaders = "X-Limit-Capped, " + ignoredParamsHeader + ", " + ignoredFieldsHeader + ", X-Stripped-Fields, " + unsetTenantHeader
 
 func corsMiddleware(next http.Handler, app *App) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +174,7 @@ func corsMiddleware(next http.Handler, app *App) http.Handler {
 		if allowed {
 			w.Header().Set("Access-Control-Allow-Origin", requestOrigin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, HX-Request, X-Benmore-Background")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, HX-Request, X-Benmore-Background, X-Benmore-Tenant")
 			// The CRUD answers say in these headers that a list was capped or
 			// that a field or parameter was not applied; without this a
 			// cross-origin page could not read them.
@@ -324,6 +364,15 @@ func healthHandler(app *App) http.HandlerFunc {
 			// not (a retention.yaml keyed by table name runs none).
 			if retention, ok := retentionHealth(app); ok {
 				checks["retention"] = retention
+			}
+			// 10. Encryption key: whether the running key opens the stored
+			// values (encryption_key_check.go). Degrades this answer only: a
+			// restart waits on the plain one, and must not fail for a key.
+			if columns := encryptionKeyMismatches(ctx, app.DB, app.encryptedConfig()); len(columns) > 0 {
+				checks["encryption_key"] = map[string]any{"status": "mismatch", "columns": columns}
+				if status == "healthy" {
+					resp["status"] = "degraded"
+				}
 			}
 			if counts, err := errorHealthCounts(r.Context(), app); err == nil {
 				checks["errors"] = counts
@@ -747,6 +796,9 @@ func applyAPIFiltersWithApp(baseSQL string, r *http.Request, table string, app *
 			// indexable sort.
 			query += " ORDER BY " + instantOrderBy(col, dir)
 		} else {
+			if ls.nocase {
+				col += " COLLATE NOCASE"
+			}
 			query += fmt.Sprintf(" ORDER BY %s %s", col, dir)
 		}
 	} else if allowed["id"] {
@@ -771,8 +823,14 @@ func applyAPIFiltersWithApp(baseSQL string, r *http.Request, table string, app *
 type apiListSort struct {
 	column  string   // "" = the default order
 	desc    bool     // direction for column
-	ignored []string // query keys not applied: sort, orderBy, order, order_by
+	nocase  bool     // compare A-Z and a-z as equal
+	ignored []string // query keys not applied: sort, orderBy, order, order_by, collate
 }
+
+// listCollateParam is the list parameter that sorts a text column without
+// regard to ASCII case (`collate=nocase`). On a table with a column of that
+// name the key stays that column's filter.
+const listCollateParam = "collate"
 
 // resolveAPIListSort reads ?sort=col&order=asc|desc, or ?orderBy=col[:dir]
 // when sort is absent (a direction there overrides order), against the
@@ -830,15 +888,31 @@ func resolveAPIListSort(r *http.Request, table string, app *App, session *Sessio
 	if out.column == "" && sortOrder != "" && orderKey == "order" {
 		ignore("order")
 	}
+	if collate := q.Get(listCollateParam); collate != "" && !allowed[listCollateParam] {
+		if out.nocase = strings.EqualFold(collate, "nocase") && sortsAsText(r, app, table, out.column); !out.nocase {
+			ignore(listCollateParam)
+		}
+	}
 	return out
+}
+
+// sortsAsText reports a sort column the table stores as text.
+func sortsAsText(r *http.Request, app *App, table, col string) bool {
+	if app == nil || col == "" {
+		return false
+	}
+	cols, err := crudTableColumns(r, app, table)
+	return err == nil && slices.ContainsFunc(cols, func(c Column) bool {
+		return identIs(c.Name, col) && textAffinityType(c.Type)
+	})
 }
 
 // listSortParamsPresent names the sort parameters a request carries, for a
 // read that applies no sort (a cursor page is always ordered by id).
-func listSortParamsPresent(r *http.Request) []string {
+func listSortParamsPresent(r *http.Request, allowed map[string]bool) []string {
 	var out []string
-	for _, key := range []string{"order", "orderBy", "order_by", "sort"} {
-		if r.URL.Query().Get(key) != "" {
+	for _, key := range []string{listCollateParam, "order", "orderBy", "order_by", "sort"} {
+		if r.URL.Query().Get(key) != "" && !(key == listCollateParam && allowed[key]) {
 			out = append(out, key)
 		}
 	}

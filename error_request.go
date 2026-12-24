@@ -22,26 +22,44 @@ func normalizeRoutePath(path string) string {
 	return strings.Join(parts, "/")
 }
 
+// noteFlowFailure names the flow run behind r's failure for its error group.
+// handled reports that the flow's own on_error handler answered: the status is
+// then the author's, so a 503 or 507 is still a failure (reportRequestFailure)
+// unless the database was busy or full.
+func noteFlowFailure(r *http.Request, flow, step string, failure error, handled bool) {
+	if slot := requestLogSlotFor(r); slot != nil {
+		slot.mu.Lock()
+		defer slot.mu.Unlock()
+		slot.culprit = flowCulprit(flow, step)
+		slot.flowAnswered = handled && !isDatabaseBusyError(failure) && !isStorageFullError(failure)
+	}
+}
+
 func reportRequestFailure(app *App, r *http.Request, slot *requestLogSlot, status int) {
-	if slot == nil || status < 500 || status == 503 || status == 507 {
+	if slot == nil || status < 500 {
 		return
 	}
 	id := requestErrorID(r)
+	capacity := status == http.StatusServiceUnavailable || status == http.StatusInsufficientStorage
 	slot.mu.Lock()
-	if slot.reported {
+	if slot.reported || slot.ended && !slot.panicked || capacity && !slot.flowAnswered {
 		slot.mu.Unlock()
 		return
 	}
 	slot.reported = true
 	ev := errorEvent{Source: "server", Level: "error", Kind: "server", Type: slot.where, Message: slot.exportError,
-		Method: r.Method, RequestID: id, Mechanism: "generic", Handled: true, pcs: slot.pcs, UserAgent: errorUserAgent(r.UserAgent())}
+		Method: r.Method, RequestID: id, Mechanism: "generic", Handled: true, pcs: slot.pcs, Culprit: slot.culprit, UserAgent: errorUserAgent(r.UserAgent())}
 	if slot.panicked {
 		ev.Level, ev.Mechanism, ev.Handled = "fatal", "panic", false
 		ev.Type = "panic"
 		ev.Message = slot.panicValue
 	}
 	slot.mu.Unlock()
-	ev.Route = r.Pattern
+	// A pattern carries its method ("GET /api/x/{id}"), which ev.Method has.
+	_, ev.Route, _ = strings.Cut(r.Pattern, " ")
+	if ev.Route == "" {
+		ev.Route = r.Pattern
+	}
 	if ev.Route == "" {
 		ev.Route = normalizeRoutePath(r.URL.Path)
 	}

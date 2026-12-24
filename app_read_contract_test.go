@@ -3,8 +3,11 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"database/sql"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,6 +93,7 @@ var appReadAudience = map[string]string{
 	"GET /_internal/latest-snapshot":         "admin",
 	"GET /_internal/recording/":              "admin",
 	"GET /_internal/recordings":              "admin",
+	"GET /api/_admin/export":                 "admin",
 	"GET /api/_analytics/summary":            "admin",
 	"GET /api/_approvals":                    "owner admin ownerToken adminToken",
 	"GET /api/_audit":                        "admin",
@@ -224,7 +228,23 @@ func (f *appReadFixture) get(pattern, caller string) (int, string) {
 	}
 	w := httptest.NewRecorder()
 	requestSessionCacheMiddleware(f.mux.ServeMux).ServeHTTP(w, r)
-	return w.Code, w.Body.String()
+	return w.Code, readableAnswer(w.Body.Bytes())
+}
+
+// readableAnswer is an answer's text; a zip's is the text of its files.
+func readableAnswer(body []byte) string {
+	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return string(body)
+	}
+	var text strings.Builder
+	for _, file := range archive.File {
+		if r, err := file.Open(); err == nil {
+			_, _ = io.Copy(&text, r)
+			r.Close()
+		}
+	}
+	return text.String()
 }
 
 // Each read shows an account's data to its audience and to nobody else.
@@ -365,6 +385,8 @@ func fillTables(t *testing.T, db *sql.DB, owner int, skip func(table string) boo
 				value = owner
 			case strings.HasSuffix(name, "_at") || strings.Contains(kind, "DATE"):
 				value = time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05")
+			case strings.HasPrefix(name, "unproven_"):
+				value = 0 // a part of another column's 7, or a second pause
 			case strings.Contains(kind, "INT") || strings.Contains(kind, "REAL") || strings.Contains(kind, "BOOL") || strings.Contains(kind, "NUM"):
 				value = 7
 			}

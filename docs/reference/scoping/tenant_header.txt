@@ -1,0 +1,14 @@
+A session has one current tenant, and every tab of the browser shares it. After POST /api/_switch_group in one tab, or after an admin removes the person from a tenant, a page that is still open would write into the tenant the session is in now. A write can name the tenant its page was loaded for:
+
+    X-Benmore-Tenant: <the group_id of GET /api/_auth/profile, percent-encoded>
+
+When the session is in another tenant, or in none, every route refuses the write before it reads the body and before anything is stored, sent or uploaded: 409 `{"error": "...", "code": "tenant_changed", "group_id": <current tenant or null>, "docs": ...}`. The refused request does not move the session to another tenant. A write without the header is made in the session's current tenant. GET, HEAD and OPTIONS requests ignore the header, and so does an app without `groups:`. An admin who stepped into a tenant (act-as) is in that tenant.
+
+The bm SDK sends the header by itself on every write (bm.api, bm.table, bm.flows, bm.upload and the queries' mutations) once the page has read `bm.auth.me()`. The sign-in, sign-out, /api/_auth/* and tenant-switch calls carry none. On the first refusal the SDK clears its queries and fires a window event:
+
+    window.addEventListener('bm:tenant-changed', (e) => {
+      // e.detail.group_id is the tenant the session is in now, or null
+      if (confirm('Your organization changed in another tab. Reload?')) location.reload();
+    });
+
+The write itself rejects with `err.code === 'tenant_changed'`. Every later write of that page is refused too, so that pressing Save again does not store the text in the other tenant, until the page reloads or calls `await bm.auth.refreshMe()`. After the page itself calls /api/_switch_group or /api/_groups/create, with the SDK or with plain `fetch`, its writes go to the new tenant. A page that switches the tenant through a flow of its own calls `await bm.auth.refreshMe()` after it. A page that uses plain `fetch` sends the header itself or keeps working without the check.

@@ -11,6 +11,7 @@
     "imports",
     "types",
     "package",
+    "testing",
     "see_also"
   ]
 }

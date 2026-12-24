@@ -42,5 +42,22 @@ func TestGitShowTreatsInputOnlyAsRevision(t *testing.T) {
 		if out, err := gitShow(dir, rev); err == nil {
 			t.Fatalf("gitShow(%q) must be refused as a non-revision, got output:\n%s", rev, out)
 		}
+		if commits, err := gitLogFiltered(dir, 5, rev, ""); err == nil {
+			t.Fatalf("gitLogFiltered must refuse %q as a non-revision, got %v", rev, commits)
+		}
+	}
+
+	// A page of the log continues after the commit it names.
+	if older, err := gitLogFiltered(dir, 5, commits[0].SHA, ""); err != nil || len(older) != 0 {
+		t.Fatalf("before the first commit: %v, %v", older, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: shown\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := gitAutoCommit(dir, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if older, err := gitLogFiltered(dir, 5, "HEAD", ""); err != nil || len(older) != 1 || older[0].SHA != commits[0].SHA {
+		t.Fatalf("before HEAD: %v, %v", older, err)
 	}
 }

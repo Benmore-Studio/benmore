@@ -4,7 +4,7 @@ let failures = 0, version = 1, hold = null;
 const counts = new Map(), connections = [], sent = [];
 const ok = (value, message) => { if (!value) { failures++; console.error('FAIL:', message); } };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const response = data => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(data) });
+const response = data => ({ ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => JSON.stringify(data) });
 globalThis.document = { querySelector: () => ({ content: 'synthetic-csrf' }) };
 globalThis.EventSource = class {
   constructor() { this.handlers = {}; connections.push(this); }

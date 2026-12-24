@@ -47,7 +47,7 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 
@@ -130,6 +130,7 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 
 	var ids []any
 	var created []map[string]any
+	var dropped droppedFields
 	for _, item := range items {
 		// member-of: every batch item must land in a parent the caller is
 		// a member of - same gate as single-row create. All-or-
@@ -144,6 +145,8 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 			return
 		}
 
+		stripped, ignored := bulkCreateDropped(app, table, session, plan, item)
+		dropped.add("", stripped, ignored)
 		data := prepareJSONCreateData(item, plan.schemaCols)
 		id, err := txInsertWithPlan(tx, app, table, data, session, plan)
 		if errors.Is(err, errNoValidFields) {
@@ -177,6 +180,7 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 			serverError(w, r, app, table+" batch create", err, "Batch insert failed: audit write failed")
 			return
 		}
+		nameUnsetTenant(w, app, table, session, rows[0])
 		ids = append(ids, id)
 		created = append(created, rows[0])
 	}
@@ -184,7 +188,9 @@ func handleBatchCreate(w http.ResponseWriter, r *http.Request, app *App, table s
 	if ids == nil {
 		ids = []any{}
 	}
-	body, err := json.Marshal(map[string]any{"ids": ids, "count": len(ids), "status": "created"})
+	answer := map[string]any{"ids": ids, "count": len(ids), "status": "created"}
+	dropped.answer(w, answer)
+	body, err := json.Marshal(answer)
 	if err != nil {
 		serverError(w, r, app, table+" batch create", err, "response encoding failed")
 		return
@@ -257,7 +263,7 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 
@@ -301,6 +307,8 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 	// canonical pipeline would otherwise skip every row as not found).
 	cols, _ := GetTableColumns(app.DB, table)
 	protected := protectedFields(protectedUpdateFields(app, table))
+	stripped := updateStrippedFields(app, table, "", session, body.Fields, cols)
+	unknown := unknownFields(mapKeys(body.Fields), cols)
 	writable := false
 	for _, c := range cols {
 		if _, ok := body.Fields[c.Name]; ok && !protected.has(c.Name) {
@@ -309,7 +317,7 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 		}
 	}
 	if !writable {
-		httpError(w, "No valid fields", http.StatusBadRequest)
+		httpJSON(w, http.StatusBadRequest, noFieldsBody(app, table, "{id}", session, cols, "No valid fields", stripped, unknown))
 		return
 	}
 
@@ -328,7 +336,8 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 	type updated struct{ before, after map[string]any }
 	var done []updated
 	var refreshTables []string
-	var ignored []string
+	var dropped droppedFields
+	dropped.add("", stripped, unknown)
 	schemaCols := prismaWriteColumns(app, table)
 	for _, rawID := range body.IDs {
 		values := make(map[string]any, len(body.Fields))
@@ -350,7 +359,7 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 			if errors.As(err, &requestErr) && (requestErr.noopEcho || errors.Is(err, errUpdateTarget)) {
 				// Rows the caller may not edit (or that don't exist) are
 				// skipped, as a scoped UPDATE skips them.
-				ignored = append(ignored, requestErr.ignored...)
+				dropped.add("", nil, requestErr.ignored)
 				continue
 			}
 			if respondOwnedField(w, err) {
@@ -376,7 +385,7 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 		}
 		done = append(done, updated{before: before, after: after})
 		refreshTables = append(refreshTables, refresh...)
-		ignored = append(ignored, maskedEchoFields(tx, app, session, table, before, values)...)
+		dropped.add("", nil, maskedEchoFields(tx, app, session, table, before, values))
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -405,9 +414,10 @@ func handleBatchUpdate(w http.ResponseWriter, r *http.Request, app *App, table s
 	broadcastHookRefreshes(app, session, refreshTables, []transactionResult{{Table: table, Action: "update"}})
 	appendHXTrigger(w, "benmore:changed")
 
-	addIgnoredFields(w, ignored)
+	answer := map[string]any{"updated": int64(len(done)), "status": "updated"}
+	dropped.answer(w, answer)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"updated": int64(len(done)), "status": "updated"})
+	json.NewEncoder(w).Encode(answer)
 }
 
 func handleBatchDelete(w http.ResponseWriter, r *http.Request, app *App, table string) {
@@ -416,7 +426,7 @@ func handleBatchDelete(w http.ResponseWriter, r *http.Request, app *App, table s
 		return
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpError(w, "Invalid CSRF token", http.StatusForbidden)
+		writeCSRFRefused(w, "Invalid CSRF token")
 		return
 	}
 

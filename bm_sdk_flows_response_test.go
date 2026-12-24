@@ -50,13 +50,18 @@ Headers.prototype.get = function (k) { var v = this.m[k.toLowerCase()]; return v
 Headers.prototype.forEach = function (fn) { for (var k in this.m) fn(this.m[k], k); };
 var document = { querySelector: function () { return { content: 'csrf-token' }; } };
 function observeSessionResponse() {}
+function observeTenantRefusal() {}
+function setTenantHeader() {}
 function captureRequest() {}
 function makeJob(id, url) { return { job: id, url: url }; }
-function respond(status, type, body) {
+var warned = [];
+var console = { warn: function (m) { warned.push(String(m)); } };
+function respond(status, type, body, extra) {
   var read = false;
   function once() { if (read) throw new TypeError('body used already'); read = true; }
   var h = {};
   if (type) h['content-type'] = type;
+  for (var k in extra || {}) h[k] = extra[k];
   return {
     status: status, ok: status >= 200 && status < 300, redirected: false, url: '',
     headers: new Headers(h),
@@ -74,7 +79,7 @@ async function fetch(url, init) {
   calls.push({ url: url, method: method, body: init.body === undefined ? null : init.body });
   var route = routes[method + ' ' + url.split('?')[0]];
   if (!route) return respond(404, 'application/json', '{"error":"not_found"}');
-  return respond(route[0], route[1], method === 'HEAD' ? '' : route[2]);
+  return respond(route[0], route[1], method === 'HEAD' ? '' : route[2], route[3]);
 }
 routes['GET /_internal/flows.json'] = [200, 'application/json', JSON.stringify({
   img:     { method: 'GET',  path: '/api/img/:id' },
@@ -89,7 +94,7 @@ routes['GET /_internal/flows.json'] = [200, 'application/json', JSON.stringify({
 var out;
 function run(p) {
   out = undefined;
-  p.then(function (v) { out = { value: v }; }, function (e) { out = { error: String(e && e.message), status: e && e.status, code: e && e.code }; });
+  p.then(function (v) { out = { value: v }; }, function (e) { out = { error: String(e && e.message), status: e && e.status, code: e && e.code, retryAfter: e && e.retryAfter }; });
 }
 `
 	vm := goja.New()
@@ -189,6 +194,93 @@ func TestBMFlowsNon2xxStillThrows(t *testing.T) {
 	got, _ = bmRun(t, vm, `routes['GET /api/denied'] = [502, 'image/png', 'not an image'];`, `flows.denied()`)
 	if got["error"] != "not an image" || got["status"] != float64(502) {
 		t.Fatalf("502 with a binary type = %v, want a thrown error", got)
+	}
+}
+
+// bm.onNewVersion tells a page once about each version that is not its own,
+// asks at most every five minutes, and does not repeat itself after a reload
+// that a cache answered with the old page.
+func TestBMOnNewVersion(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("embedded/bm.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(src), "const VERSION_CHECK_MS")
+	code, _, ok2 := strings.Cut(rest, "\nconst bm = {")
+	if !ok || !ok2 {
+		t.Fatal("embedded/bm.js: onNewVersion not found")
+	}
+	vm := goja.New()
+	run := func(js string) {
+		t.Helper()
+		if _, err := vm.RunString(js); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`
+var now = 1e12, live = 'aaa', asked = 0, told = [], tick = null, onShow = null, store = {}, page = 'aaa';
+Date.now = () => now;
+var sessionStorage = { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+var document = { visibilityState: 'visible',
+  querySelector: () => page && { getAttribute: () => '/static/app.js?v=' + page },
+  addEventListener: (n, fn) => { onShow = fn; }, removeEventListener: () => { onShow = null; } };
+var setInterval = (fn) => { tick = fn; return 1; }, clearInterval = () => { tick = null; };
+var fetch = async () => { asked++; return { ok: true, json: async () => ({ version: live }) }; };
+var pass = (ms) => { now += ms; if (tick) tick(); };
+const VERSION_CHECK_MS` + strings.Replace(code, "export function", "function", 1))
+	want := func(step string, asked int64, told string) {
+		t.Helper()
+		gotAsked, gotTold := vm.Get("asked").ToInteger(), vm.Get("told").String()
+		if gotAsked != asked || gotTold != told {
+			t.Fatalf("%s: asked %d told %q, want %d %q", step, gotAsked, gotTold, asked, told)
+		}
+	}
+	run(`var stop = onNewVersion(v => told.push(v))`)
+	want("page load", 1, "")
+	run(`live = 'bbb'; onShow(); pass(60000)`)
+	want("within five minutes", 1, "")
+	run(`document.visibilityState = 'hidden'; pass(300000)`)
+	want("hidden tab", 1, "")
+	run(`document.visibilityState = 'visible'; onShow()`)
+	want("back in view", 2, "bbb")
+	run(`pass(301000)`)
+	want("same new version", 3, "bbb")
+	run(`stop(); stop = onNewVersion(v => told.push(v))`)
+	want("reload answered with the old page", 4, "bbb")
+	run(`live = ''; pass(301000); live = 'ccc'; pass(301000)`)
+	want("next version", 6, "bbb,ccc")
+	run(`stop()`)
+	if !goja.IsNull(vm.Get("tick")) || !goja.IsNull(vm.Get("onShow")) {
+		t.Fatal("still listening after stop()")
+	}
+	run(`page = ''; told = []; live = 'ddd'; stop = onNewVersion(v => told.push(v))`)
+	run(`live = 'eee'; pass(301000)`)
+	want("a page without a versioned script", 8, "eee")
+}
+
+// A 429's Retry-After reaches the caller in seconds on the thrown error; an
+// answer without one, or with a date, has none. A read that left parameters
+// unapplied says so once per path and set of names.
+func TestBMRequestReadsRetryAfterAndIgnoredParams(t *testing.T) {
+	t.Parallel()
+	vm := bmFlowsVM(t)
+	for header, want := range map[string]any{`{'retry-after': '17'}`: float64(17), `{'retry-after': 'Wed, 21 Oct 2015 07:28:00 GMT'}`: nil, `{}`: nil} {
+		got, _ := bmRun(t, vm, `routes['GET /api/denied'] = [429, 'application/json', '{"error":"rate limit exceeded","message":"Too many calls."}', `+header+`];`, `flows.denied()`)
+		if got["status"] != float64(429) || got["error"] != "Too many calls." || got["retryAfter"] != want {
+			t.Errorf("429 with %s = %v, want retryAfter %v", header, got, want)
+		}
+	}
+	setup := `routes['GET /api/notes'] = [200, 'application/json', '[]', {'x-ignored-params': 'titel'}];`
+	for range 2 {
+		bmRun(t, vm, setup, `request('GET', '/api/notes?titel=a')`)
+	}
+	warned, err := vm.RunString(`warned.join('|')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := warned.String(); strings.Count(got, "did not apply: titel") != 1 || !strings.Contains(got, "/api/notes") || strings.Contains(got, "=a") {
+		t.Errorf("console warnings = %q, want one naming the path and the parameter", got)
 	}
 }
 
@@ -312,6 +404,41 @@ func TestGeneratedFlowTypesGETHasNoBody(t *testing.T) {
 	}
 	if !strings.Contains(full, "or a Blob for any other type") || !strings.Contains(full, "GET and HEAD flows take no body") {
 		t.Error("FlowMap does not document the Blob/text answers and the GET query string")
+	}
+}
+
+// A contract's 2xx schemas type the answer. Each type is a TypeScript
+// expression whatever the schema names a property.
+func TestFlowAnswerTS(t *testing.T) {
+	t.Parallel()
+	object := func(extra any, required []any, properties map[string]any) map[string]any {
+		return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": extra}
+	}
+	text, count := map[string]any{"type": "string"}, map[string]any{"type": "integer"}
+	for want, responses := range map[string]map[string]any{
+		"unknown":       nil,
+		"Array<string>": {"200": map[string]any{"type": "array", "items": text}},
+		`{ id: number; "it's": string; note?: string | null }`: {"200": object(false, []any{"id", "it's"}, map[string]any{
+			"id": count, "it's": text, "note": map[string]any{"anyOf": []any{text, map[string]any{"type": "null"}}}}), "404": text},
+		`{ ok: true } | "queued" | "sent" | string`: {
+			"200": object(false, []any{"ok"}, map[string]any{"ok": map[string]any{"type": "boolean", "enum": []any{true}}}),
+			"201": map[string]any{"type": "string", "enum": []any{"queued", "sent"}},
+			"202": map[string]any{"content": map[string]any{"text/plain": text}}},
+		"Record<string, number>":                  {"200": object(count, nil, map[string]any{})},
+		"{ id?: number; [key: string]: unknown }": {"200": object(text, nil, map[string]any{"id": count})},
+	} {
+		var contract map[string]any
+		if responses != nil {
+			contract = map[string]any{"responses": responses}
+		}
+		if got := flowAnswerTS(contract); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	app := getFlowsApp()
+	app.Flows[1].Trigger.Contract = map[string]any{"responses": map[string]any{"200": text}}
+	if out := flowMapSection(GenerateBMTypes(app)); !strings.Contains(out, "=> Promise<string>;") {
+		t.Errorf("the contract's answer is not in FlowMap:\n%s", out)
 	}
 }
 

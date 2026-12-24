@@ -300,3 +300,60 @@ func TestEmailOneClickLegacyUserStory(t *testing.T) {
 		t.Fatalf("single-recipient one-click lost: %v", got.recipients)
 	}
 }
+
+// EMAIL_REDIRECT_TO sends a development instance's mail to one inbox. It has
+// no effect on production or outside a hosted instance, and a bad value stops
+// the send instead of mailing the real recipients.
+func TestEmailRedirectOnDevelopmentOnly(t *testing.T) {
+	opts := EmailOpts{To: "Reader <reader@fixturemail.alt>", CC: "second@fixturemail.alt", BCC: "third@fixturemail.alt", Subject: "Notice", BodyText: "hi"}
+	for _, tc := range []struct {
+		name, instance, value string
+		to                    string
+		copies                bool
+		subject, refused      string
+	}{
+		{"development", "shop-dev", "owner@fixturemail.alt", "owner@fixturemail.alt", false, "[to: reader@fixturemail.alt +2] Notice", ""},
+		{"production ignores it", "shop", "owner@fixturemail.alt", `"Reader" <reader@fixturemail.alt>`, true, "Notice", ""},
+		{"self-hosted ignores it", "", "owner@fixturemail.alt", `"Reader" <reader@fixturemail.alt>`, true, "Notice", ""},
+		{"unset", "shop-dev", "", `"Reader" <reader@fixturemail.alt>`, true, "Notice", ""},
+		{"two addresses", "shop-dev", "a@fixturemail.alt, b@fixturemail.alt", "", false, "", "EMAIL_REDIRECT_TO must be one email address"},
+		{"not an address", "shop-dev", "owner", "", false, "", "EMAIL_REDIRECT_TO must be one email address"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, cleanup := newTestApp(t)
+			defer cleanup()
+			sent := fakeEmailGateway(t)
+			t.Setenv("BENMORE_APP_NAME", tc.instance)
+			SetAppEnv(app.Dir, emailRedirectKey, tc.value)
+			err := SendEmailOpts(app.Dir, opts)
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) || len(sent()) != 0 {
+					t.Fatalf("err=%v, sent=%v", err, sent())
+				}
+				return
+			}
+			got := sent()
+			if err != nil || len(got) != 1 {
+				t.Fatalf("err=%v, sent=%v", err, got)
+			}
+			if to := fmt.Sprint(got[0]["to"]); to != "["+tc.to+"]" {
+				t.Errorf("to = %s", to)
+			}
+			if copies := got[0]["cc"] != nil || got[0]["bcc"] != nil; copies != tc.copies {
+				t.Errorf("copies sent = %v: %v", copies, got[0])
+			}
+			if got[0]["subject"] != tc.subject {
+				t.Errorf("subject = %q", got[0]["subject"])
+			}
+		})
+	}
+	// The original recipients are still checked.
+	app, cleanup := newTestApp(t)
+	defer cleanup()
+	fakeEmailGateway(t)
+	t.Setenv("BENMORE_APP_NAME", "shop-dev")
+	SetAppEnv(app.Dir, emailRedirectKey, "owner@fixturemail.alt")
+	if err := SendEmailOpts(app.Dir, EmailOpts{To: "not an address", Subject: "x", BodyText: "x"}); err == nil {
+		t.Error("a malformed recipient was accepted because of the redirect")
+	}
+}

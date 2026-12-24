@@ -200,16 +200,7 @@ func SendSMS(appDir, to, body string) error {
 	}
 
 	from := GetEnv(appDir, "SMS_FROM")
-	provider := GetEnv(appDir, "SMS_PROVIDER")
-
-	// Auto-detect provider from env vars if not explicitly set
-	if provider == "" {
-		if GetEnv(appDir, "SMS_ACCOUNT_SID") != "" {
-			provider = "twilio"
-		} else if GetEnv(appDir, "SMS_WEBHOOK_URL") != "" {
-			provider = "webhook"
-		}
-	}
+	provider := SMSProviderConfigured(appDir)
 
 	switch provider {
 	case "twilio":
@@ -281,13 +272,13 @@ func sendSMSTwilio(appDir, to, body, from string) error {
 
 	resp, err := smsHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("twilio request failed: %w", err)
+		return messageCallError(fmt.Errorf("twilio request failed: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("twilio error %d: %s", resp.StatusCode, string(respBody))
+		return messageStatusError(resp.StatusCode, fmt.Errorf("twilio error %d: %s", resp.StatusCode, string(respBody)))
 	}
 
 	log.Printf("SMS: sent to %s via Twilio", logAddressRef(to))
@@ -326,13 +317,13 @@ func sendSMSWebhook(appDir, to, body, from string) error {
 
 	resp, err := smsHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("SMS webhook failed: %w", err)
+		return messageCallError(fmt.Errorf("SMS webhook failed: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("SMS webhook error %d: %s", resp.StatusCode, string(respBody))
+		return messageStatusError(resp.StatusCode, fmt.Errorf("SMS webhook error %d: %s", resp.StatusCode, string(respBody)))
 	}
 
 	log.Printf("SMS: sent to %s via webhook", logAddressRef(to))

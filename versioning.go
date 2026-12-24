@@ -287,7 +287,7 @@ func handleRevert(w http.ResponseWriter, r *http.Request, app *App, table string
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 

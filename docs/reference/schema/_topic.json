@@ -1,6 +1,7 @@
 {
   "keys": [
     "unapplied_changes",
+    "change_column",
     "config_references",
     "computed_encrypted",
     "removed_models",

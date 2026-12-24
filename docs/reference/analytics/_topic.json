@@ -2,6 +2,8 @@
   "keys": [
     "cli",
     "summary",
+    "what_is_counted",
+    "signup_sources",
     "endpoints",
     "storage",
     "limits",

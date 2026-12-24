@@ -77,7 +77,7 @@ func (d MigrationDiff) Empty() bool {
 //   - Column renamed (looks like drop+add at the diff level; ambiguous)
 //   - Default value changed (no portable ALTER)
 //   - Nullability changed (NOT NULL on existing rows etc.)
-//   - @unique removed
+//   - @unique, @@unique or @@index removed (the live index stays)
 func DiffSchemas(prev, curr []PrismaModel) MigrationDiff {
 	d := MigrationDiff{
 		ColumnsAdded: map[string][]PrismaField{},
@@ -161,7 +161,7 @@ func DiffSchemas(prev, curr []PrismaModel) MigrationDiff {
 			if currF.IsUnique && !prevF.IsUnique {
 				gainedUnique = append(gainedUnique, col)
 			}
-			if prevF.IsUnique && !currF.IsUnique {
+			if prevF.IsUnique && !currF.IsUnique && len(prismaIndexesMissing([]PrismaIndex{{Columns: []string{col}}}, currModel.Uniques)) > 0 {
 				d.Warnings = append(d.Warnings, fmt.Sprintf(
 					"@unique removed: %s.%s - the live database still refuses duplicate values in it. An index named uniq_%s_%s can be dropped in a migrations/ file (`DROP INDEX uniq_%s_%s;`); a UNIQUE the table was created with needs a table rebuild.",
 					currModel.Table, col, currModel.Table, col, currModel.Table, col))
@@ -171,24 +171,25 @@ func DiffSchemas(prev, curr []PrismaModel) MigrationDiff {
 		for _, col := range gainedUnique {
 			d.UniquesAdded[currModel.Table] = append(d.UniquesAdded[currModel.Table], PrismaIndex{Columns: []string{col}})
 		}
-		// New indexes (by column-list signature).
-		prevIdx := map[string]bool{}
-		for _, i := range prevModel.Indexes {
-			prevIdx[strings.Join(i.Columns, ",")] = true
+		// New and removed indexes, by column list. A removed one stays in the
+		// live database: dropping it is the author's to write, a unique rule
+		// because rows may depend on it.
+		if added := prismaIndexesMissing(currModel.Indexes, prevModel.Indexes); len(added) > 0 {
+			d.IndexesAdded[currModel.Table] = append(d.IndexesAdded[currModel.Table], added...)
 		}
-		for _, i := range currModel.Indexes {
-			if !prevIdx[strings.Join(i.Columns, ",")] {
-				d.IndexesAdded[currModel.Table] = append(d.IndexesAdded[currModel.Table], i)
+		for _, i := range prismaIndexesMissing(prevModel.Indexes, currModel.Indexes) {
+			d.Warnings = append(d.Warnings, unappliedIndexRemoved(currModel.Table, i.Columns))
+		}
+		if added := prismaIndexesMissing(currModel.Uniques, prevModel.Uniques); len(added) > 0 {
+			d.UniquesAdded[currModel.Table] = append(d.UniquesAdded[currModel.Table], added...)
+		}
+		for _, i := range prismaIndexesMissing(prevModel.Uniques, currModel.Uniques) {
+			// @@unique([a]) rewritten as @unique on a is the same rule under
+			// the same index name.
+			if len(i.Columns) == 1 && currCols[i.Columns[0]].IsUnique {
+				continue
 			}
-		}
-		prevUnq := map[string]bool{}
-		for _, i := range prevModel.Uniques {
-			prevUnq[strings.Join(i.Columns, ",")] = true
-		}
-		for _, i := range currModel.Uniques {
-			if !prevUnq[strings.Join(i.Columns, ",")] {
-				d.UniquesAdded[currModel.Table] = append(d.UniquesAdded[currModel.Table], i)
-			}
+			d.Warnings = append(d.Warnings, unappliedUniqueRemoved(currModel.Table, i.Columns))
 		}
 	}
 
@@ -196,6 +197,22 @@ func DiffSchemas(prev, curr []PrismaModel) MigrationDiff {
 	sort.SliceStable(d.TablesAdded, func(i, j int) bool { return d.TablesAdded[i].Name < d.TablesAdded[j].Name })
 	sort.Strings(d.TablesDropped)
 	return d
+}
+
+// prismaIndexesMissing lists the entries of list whose column list no entry of
+// other has.
+func prismaIndexesMissing(list, other []PrismaIndex) []PrismaIndex {
+	have := map[string]bool{}
+	for _, i := range other {
+		have[strings.Join(i.Columns, ",")] = true
+	}
+	var missing []PrismaIndex
+	for _, i := range list {
+		if !have[strings.Join(i.Columns, ",")] {
+			missing = append(missing, i)
+		}
+	}
+	return missing
 }
 
 // migrationUpDownMarker separates the UP and DOWN sections of a
@@ -598,7 +615,8 @@ func describeDiff(d MigrationDiff) string {
 //
 //   - Column type / nullability / default changes - too many ways for
 //     SQLite's affinity rules to mis-coerce. The developer gets the
-//     warning and decides.
+//     warning and decides (recordedModelsAsLive has compared nullability
+//     and default with the live column).
 func reconcileDiffAgainstLive(diff MigrationDiff, db sqlQuerier) MigrationDiff {
 	// Build the live snapshot: which tables exist + which columns each
 	// has + which indexes are named what. If the table list cannot be
@@ -814,7 +832,7 @@ func planPrismaMigration(q mutationQuerier, hash string, currModels []PrismaMode
 	// So the diff is filtered against the live PRAGMA table_info and
 	// already-present columns / indexes are dropped from the
 	// migration.
-	plan.diff = reconcileDiffAgainstLive(DiffSchemas(plan.prevModels, currModels), q)
+	plan.diff = reconcileDiffAgainstLive(DiffSchemas(recordedModelsAsLive(plan.prevModels, currModels, q), currModels), q)
 	plan.diff.RelationsAdded = missingRelations
 	return plan, nil
 }

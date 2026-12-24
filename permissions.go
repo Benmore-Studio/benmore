@@ -215,7 +215,7 @@ func handleShare(w http.ResponseWriter, r *http.Request, app *App, table string)
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeTableRefusal(w, app, table, session, http.StatusForbidden, csrfRefusalBody("invalid CSRF token"))
 		return
 	}
 
@@ -421,7 +421,7 @@ func handleRevokePermission(w http.ResponseWriter, r *http.Request, app *App, ta
 	}
 
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		writeTableRefusal(w, app, table, session, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeTableRefusal(w, app, table, session, http.StatusForbidden, csrfRefusalBody("invalid CSRF token"))
 		return
 	}
 

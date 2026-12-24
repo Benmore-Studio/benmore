@@ -20,7 +20,8 @@ jobs:
           subject: "You have ${{ steps.sub.outputs.open_count }} open tasks"
           template: task-digest                         # emails/task-digest.html
           data: { open_count: "${{ steps.sub.outputs.open_count }}" }
-          unsubscribe_url: "${{ env.APP_URL }}/api/digest/unsubscribe?token=${{ steps.sub.outputs.unsubscribe_token }}"
+          # BENMORE_INSTANCE_ORIGIN is set on every hosted app; self-hosted: set and use APP_URL
+          unsubscribe_url: "${{ env.BENMORE_INSTANCE_ORIGIN }}/api/digest/unsubscribe?token=${{ steps.sub.outputs.unsubscribe_token }}"
           # unsubscribe_one_click: true                 # only when that URL accepts the mail client's POST
       - run: respond
         with: { status: 200, json: { sent: true } }

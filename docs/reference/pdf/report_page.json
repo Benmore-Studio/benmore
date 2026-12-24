@@ -1,0 +1,8 @@
+[
+  "A report a TSX app links to: a server-rendered page at the app root that reads its own rows. Save it as orders-report.html; `<a href=\"/pdf/orders-report?from=2026-01-01\">Download PDF</a>` prints it and /orders-report?from=2026-01-01 shows it.",
+  {
+    "file": "orders-report.html",
+    "content": "---\nengine: gotmpl\nauth: required\ntitle: Orders report\nqueries:\n  orders: \"SELECT number, customer, total FROM orders WHERE user_id = :user_id AND created_at >= :param_from ORDER BY number\"\n---\n<style>\n  @page { size: A4; margin: 18mm 16mm 22mm; @bottom-right { content: counter(page) \" / \" counter(pages); font: 9pt system-ui; } }\n  table { width: 100%; border-collapse: collapse; font: 10pt system-ui; }\n  thead { display: table-header-group; }\n  tr { break-inside: avoid; }\n  th, td { padding: 6px 8px; border-bottom: 1px solid #ddd; text-align: left; }\n</style>\n<h1>Orders since {{.param_from}}</h1>\n<table>\n  <thead><tr><th>Number</th><th>Customer</th><th>Total</th></tr></thead>\n  <tbody>\n    {{range .orders}}<tr><td>{{.number}}</td><td>{{.customer}}</td><td>{{.total}}</td></tr>\n    {{else}}<tr><td colspan=\"3\">No orders</td></tr>{{end}}\n  </tbody>\n</table>"
+  },
+  "`display: table-header-group` repeats the heading row on every sheet and `break-inside: avoid` keeps a row on one. Style with a <style> block: Tailwind classes do not reach a PDF (gotchas)."
+]

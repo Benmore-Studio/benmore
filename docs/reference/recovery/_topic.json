@@ -29,6 +29,7 @@
     "scheduled_local_backups",
     "db_file_watch",
     "health_readiness",
+    "tests_during_deploys",
     "startup_migrations",
     "reset_and_seed",
     "file_tools",

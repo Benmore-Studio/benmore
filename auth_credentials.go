@@ -179,6 +179,21 @@ func validAuthEmail(s string) bool {
 	return true
 }
 
+// undeliverableAddress refuses an address nobody can receive mail at, where a
+// person types a new one (sign-up, email change): the part after @ has no dot.
+// It is not part of validAuthEmail, because accounts that already hold such an
+// address keep signing in. An app whose auth.domain or auth.allow_emails names
+// the address (an internal host name) has said it is wanted.
+func undeliverableAddress(app *App, email string) string {
+	if app != nil && app.Design != nil && strings.TrimSpace(app.Design.Auth["domain"]+app.Design.Auth["allow_emails"]) != "" {
+		return ""
+	}
+	if _, domain, _ := strings.Cut(email, "@"); !strings.Contains(domain, ".") {
+		return "Check the address: the part after @ has no dot."
+	}
+	return ""
+}
+
 // maxPasswordLength is the hard limit on password input length.
 // bcrypt silently truncates at 72 bytes - we reject well before that.
 const maxPasswordLength = 128
@@ -186,14 +201,17 @@ const maxPasswordLength = 128
 // bcrypt rejects longer inputs when generating a replacement password hash.
 const maxBcryptBytes = 72
 
-// validatePasswordComplexity checks password length, uppercase, and special char requirements.
-// Returns an error message string, or "" if valid.
+// validatePasswordComplexity returns one sentence naming every rule the
+// password breaks, or "" when it breaks none. It always starts with
+// "Password". bm.auth.passwordProblem (embedded/bm.js) says the same in the
+// browser; TestPasswordProblemMatchesTheServer runs one list through both.
 func validatePasswordComplexity(password string) string {
 	if len(password) > maxPasswordLength {
 		return fmt.Sprintf("Password must be at most %d characters", maxPasswordLength)
 	}
+	var needs []string
 	if len(password) < 8 {
-		return "Password must be at least 8 characters"
+		needs = append(needs, "at least 8 characters")
 	}
 	hasUpper := false
 	hasSpecial := false
@@ -206,12 +224,18 @@ func validatePasswordComplexity(password string) string {
 		}
 	}
 	if !hasUpper {
-		return "Password must contain at least one uppercase letter"
+		needs = append(needs, "an uppercase letter")
 	}
 	if !hasSpecial {
-		return "Password must contain at least one special character (!@#$%^&*)"
+		needs = append(needs, "a punctuation mark such as !")
 	}
-	return ""
+	switch len(needs) {
+	case 0:
+		return ""
+	case 1:
+		return "Password needs " + needs[0]
+	}
+	return "Password needs " + strings.Join(needs[:len(needs)-1], ", ") + " and " + needs[len(needs)-1]
 }
 
 // generateBcryptHash wraps bcrypt for use by test runner.

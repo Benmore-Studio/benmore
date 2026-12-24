@@ -1,3 +1,5 @@
 [
+  "api({at:\"oauth\"}) - native_sign_in: PKCE sign-in for a native app",
+  "api({at:\"machine-discovery\"}) - openapi: the document to generate native types from",
   "api({at:'webrtc'}) - for streaming apps that also need a native wrapper"
 ]

@@ -667,7 +667,7 @@ func commandVerifiedTriggerFunction(name string) bool {
 // compiled in only with SQLITE_SOUNDEX, which this build does not set, so a
 // command that called it would pass review and could never run.
 var commandAllowedSQLFunctions = []string{
-	"abs", "avg", "char", "coalesce", "concat", "concat_ws", "count", "date", "datetime", "benmore_today",
+	"abs", "avg", "char", "coalesce", "concat", "concat_ws", "count", "date", "datetime", "benmore_today", "benmore_local", "benmore_utc",
 	"glob", "hex", "ifnull", "instr", "length", "like", "lower", "ltrim", "max", "min", "nullif", "printf",
 	"quote", "replace", "round", "rtrim", "sign", "sqlite_version", "substr", "substring", "sum",
 	"time", "total", "trim", "typeof", "unicode", "upper", "zeroblob",
@@ -1000,7 +1000,7 @@ func validateAppMCPCommandRuntimePhase(phase FlowCommandPhase, name string, writ
 func validateAppMCPCommandRuntimeSteps(steps []FlowStep, phase string, writes []string) error {
 	for i := range steps {
 		step := &steps[i]
-		if step.Retry != 0 || step.RetryDelay != 0 || len(step.OnError) != 0 || step.Type == "parallel" || step.Type == "api" || step.Type == "webhook" || step.Type == "ws" || step.Type == "broadcast" || step.Type == "notify" || step.Type == "enqueue" || step.Type == "email" || step.Type == "sms" || step.Type == "redirect" || step.Type == "serve_file" || step.Type == "proxy" || step.Type == "delete_upload" || step.Type == "inspect_private_upload" || step.Type == "extract_text" || step.Type == "convert_to_pdf" || step.Type == "export_docx" || step.Type == "render_pdf_signatures" || step.Type == "parse" || step.Type == "purge_current_user" || step.Type == "transcribe" || step.Type == "sql_dynamic" {
+		if step.Retry != 0 || step.RetryDelay != 0 || step.ContinueOnError || len(step.OnError) != 0 || step.Type == "parallel" || step.Type == "api" || step.Type == "webhook" || step.Type == "ws" || step.Type == "broadcast" || step.Type == "notify" || step.Type == "log" || step.Type == "enqueue" || step.Type == "email" || step.Type == "sms" || step.Type == "redirect" || step.Type == "serve_file" || step.Type == "proxy" || step.Type == "delete_upload" || step.Type == "inspect_private_upload" || step.Type == "extract_text" || step.Type == "convert_to_pdf" || step.Type == "export_docx" || step.Type == "render_pdf_signatures" || step.Type == "parse" || step.Type == "purge_current_user" || step.Type == "transcribe" || step.Type == "sql_dynamic" {
 			return fmt.Errorf("command phase contains an unsupported or external-effect step %q", step.Type)
 		}
 		switch step.Type {
@@ -1182,8 +1182,8 @@ func (exec *appMCPCommandExecution) guardStep(step *FlowStep) error {
 	if err := exec.capability.validateLifetime(); err != nil {
 		return err
 	}
-	if step.Retry != 0 || step.RetryDelay != 0 || len(step.OnError) != 0 {
-		return errors.New("command runtime refuses retries and on_error branches")
+	if step.Retry != 0 || step.RetryDelay != 0 || step.ContinueOnError || len(step.OnError) != 0 {
+		return errors.New("command runtime refuses retries, continue_on_error and on_error branches")
 	}
 	if step.Type == "respond" {
 		_, _, refusal := commandRefusalStep(step)

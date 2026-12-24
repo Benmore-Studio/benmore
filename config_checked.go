@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,7 +115,7 @@ func parseAppConfigDocument(data []byte) (map[string]any, *BackupConfig, error) 
 	}
 	// All these sections are maps in the actual loaders. A list or scalar
 	// otherwise silently discards auth, access, scoping, or worker settings.
-	for _, key := range strings.Fields("colors typography spacing nav seo auth csp pwa recording table database features auto_memberships groups scopes access ws_rooms roles backup retention aggregates encrypted") {
+	for _, key := range strings.Fields("colors typography spacing nav seo auth csp pwa recording request_log table database features auto_memberships groups scopes access ws_rooms roles backup retention aggregates encrypted") {
 		if value := raw[key]; value != nil {
 			if _, ok := value.(map[string]any); !ok {
 				return nil, nil, fmt.Errorf("app.yaml: %s must be a mapping", key)
@@ -467,12 +468,18 @@ func (c *runtimeConfig) reviewRefusal(dir string) error {
 	return appMCPCheckCommandSQLFunctions(func(name string) ([]byte, error) { return c.schemaSource(dir, name) }, c.flows, c.mcp)
 }
 
-// logFlowWarnings writes the flow files' load warnings to the app log, each
-// once, for the load that serves the app.
-func (c *runtimeConfig) logFlowWarnings() {
+// logFlowWarnings writes the flow files' load warnings to the app log: the
+// whole list when it differs from the one logged last (nil at start), else one
+// line with their number. It returns the list for the next load.
+func (c *runtimeConfig) logFlowWarnings(logged []string) []string {
+	if len(c.flowWarnings) > 0 && slices.Equal(c.flowWarnings, logged) {
+		log.Printf("  flows: the same %d %s as at the last load (`benmore check` lists them)", len(logged), pluralWord(len(logged), "warning"))
+		return logged
+	}
 	for _, line := range c.flowWarnings {
 		log.Print(line)
 	}
+	return c.flowWarnings
 }
 
 // appMCPToolProblemsNotice is the load-log and upgrade-check line for the
@@ -569,7 +576,7 @@ func stageRuntimeConfig(dir string, data []byte, withheld bool) (*runtimeConfig,
 	if err != nil {
 		return nil, fmt.Errorf("pages: %w", err)
 	}
-	c.paths = DiscoverAuthPaths(c.pages)
+	c.paths = appAuthPaths(c.pages, c.design)
 	if c.mcp != nil {
 		for path, source := range captured {
 			if !strings.HasPrefix(path, "i18n/") {

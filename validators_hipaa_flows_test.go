@@ -177,7 +177,7 @@ func TestHIPAAUnauditedFlowWrites(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			problems := hipaaUnauditedWriteProblems(decodeHIPAAFlow(t, head+c.steps))
+			problems := hipaaProblemTexts(flowSQLUnits("flows/x.yaml", decodeHIPAAFlow(t, head+c.steps)))
 			if c.tables == "" {
 				if len(problems) != 0 {
 					t.Fatalf("named: %q\n%s", problems, c.steps)
@@ -192,7 +192,7 @@ func TestHIPAAUnauditedFlowWrites(t *testing.T) {
 
 	// Each job is judged by its own steps.
 	two := "on:\n  request: { method: POST, path: /x, auth: required }\njobs:\n  a:\n    steps:\n      - query: UPDATE notes SET body = :b\n  b:\n    steps:\n      - query: UPDATE labs SET n = 1\n" + audit
-	problems := hipaaUnauditedWriteProblems(decodeHIPAAFlow(t, two))
+	problems := hipaaProblemTexts(flowSQLUnits("flows/x.yaml", decodeHIPAAFlow(t, two)))
 	if len(problems) != 1 || !strings.Contains(problems[0], `job "a" writes notes`) {
 		t.Fatalf("got %q, want only job a", problems)
 	}
@@ -334,7 +334,7 @@ func TestAuditFlowWritesExampleIsTheFixtureFlow(t *testing.T) {
 	if string(example) != string(flow) {
 		t.Fatalf("api(at:\"audit.flow_writes_example\") and testdata/hipaa-flow-checks/flows/sign-note.yaml differ:\n%s\n---\n%s", example, flow)
 	}
-	if problems := hipaaUnauditedWriteProblems(decodeHIPAAFlow(t, string(flow))); len(problems) != 0 {
+	if problems := hipaaProblemTexts(flowSQLUnits("flows/x.yaml", decodeHIPAAFlow(t, string(flow)))); len(problems) != 0 {
 		t.Fatalf("the documented example is itself warned about: %q", problems)
 	}
 }

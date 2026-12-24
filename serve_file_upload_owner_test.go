@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -559,6 +560,124 @@ jobs:
 			if w := ghaPrivateUploadRecordWarnings(quiet); len(w) != 0 {
 				t.Errorf("%s: unexpected warnings %q", run, w)
 			}
+		}
+	}
+}
+
+// A column may hold one reference or a JSON array of them. Each element is
+// compared whole, on every path that asks whether a row names a file, and the
+// uploader rule still runs on the file asked for.
+func TestRecordHoldingAListOfReferences(t *testing.T) {
+	app, mux, cleanup := signedURLApp(t)
+	defer cleanup()
+	mustExec(t, app.DB, `DELETE FROM docs`)
+	alice := createCrudScopeSession(t, app, "alice@example.com", "user", "", "")
+	bob := createCrudScopeSession(t, app, "bob@example.com", "user", "", "")
+	upload := func(token string) string {
+		return uploadedPath(t, uploadAs(t, mux, token, "private", "photo.pdf", []byte("%PDF-1.4 photo")))
+	}
+	first, second, bobs := upload(alice), upload(alice), upload(bob)
+	list := func(refs ...any) string {
+		b, err := json.Marshal(refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	tooMany := make([]any, maxStoredFileReferences+1)
+	for i := range tooMany {
+		tooMany[i] = second
+	}
+	for name, c := range map[string]struct {
+		stored, path string
+		want         int
+	}{
+		"listed":                       {list(first, second), second, http.StatusOK},
+		"listed after other values":    {list(7, nil, second), second, http.StatusOK},
+		"not listed":                   {list(first), second, http.StatusForbidden},
+		"another user's file listed":   {list(first, bobs), bobs, http.StatusForbidden},
+		"nested deeper":                {`[["` + second + `"]]`, second, http.StatusForbidden},
+		"inside an object":             {`[{"url":"` + second + `"}]`, second, http.StatusForbidden},
+		"part of a longer element":     {list("see " + second), second, http.StatusForbidden},
+		"comma list":                   {first + "," + second, second, http.StatusForbidden},
+		"not JSON":                     {`["` + second + `"`, second, http.StatusForbidden},
+		"longer than a list may be":    {list(tooMany...), second, http.StatusForbidden},
+		"one reference, as ever since": {second, second, http.StatusOK},
+	} {
+		doc := createDocAs(t, mux, alice, c.stored)
+		q := url.Values{"path": {c.path}, "record_table": {"docs"}, "record_id": {doc}}.Encode()
+		if code, _ := mintSignedURL(t, mux, alice, q); code != c.want {
+			t.Errorf("%s: signed URL %d, want %d", name, code, c.want)
+		}
+		flow := strings.Replace(ownerServeFlowRecord, "path: ${{ steps.doc.outputs.file_url }}", "path: "+c.path, 1)
+		if rec := runOwnerFlow(t, app, flow, http.MethodGet, "/api/docs/"+doc+"/file", doc, alice); rec.Code != c.want {
+			t.Errorf("%s: serve_file %d %s, want %d", name, rec.Code, rec.Body.String(), c.want)
+		}
+		id, err := strconv.ParseInt(doc, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &Session{UserID: 1, Role: "user"}
+		logical := strings.TrimPrefix(c.path, "/")
+		if got := appMCPFileRecordAuthorizedFrom(app.DB, app, session, "docs", strconv.FormatInt(id, 10), logical); got != (c.want == http.StatusOK) {
+			t.Errorf("%s: connector file tool = %v", name, got)
+		}
+	}
+}
+
+// A dev instance may serve production's files (rows copied from production
+// hold their URLs). With `record:` the row must hold that very URL: the same
+// path under the dev instance's own prefix is another file.
+func TestDevInstanceServesAProductionReferenceNamedByTheRecord(t *testing.T) {
+	app, mux, cleanup := signedURLApp(t)
+	defer cleanup()
+	mustExec(t, app.DB, `DELETE FROM docs`)
+	alice := createCrudScopeSession(t, app, "alice@example.com", "user", "", "")
+	cfg := testMediaConfig(t)
+	withPlatformMedia(t, cfg)
+	app.Dir = filepath.Join(app.Dir, "shop-a1b2c3-dev")
+	cdn := "https://" + cfg.CDNDomain + "/private/"
+	const file = "/uploads/private/0123456789abcdef.pdf"
+	production, own := cdn+"shop-a1b2c3"+file, cdn+"shop-a1b2c3-dev"+file
+
+	for name, c := range map[string]struct {
+		stored, path string
+		want         int
+	}{
+		"production URL in the row":           {production, production, http.StatusFound},
+		"production URL in a list in the row": {`["` + production + `"]`, production, http.StatusFound},
+		"row holds the dev instance's file":   {own, production, http.StatusForbidden},
+		"row holds only the short path":       {file, production, http.StatusForbidden},
+		"own URL, short path in the row":      {file, own, http.StatusFound},
+		"own URL, production's in the row":    {production, own, http.StatusForbidden},
+		"another app's URL":                   {cdn + "other-x9y8z7" + file, cdn + "other-x9y8z7" + file, http.StatusNotFound},
+	} {
+		doc := createDocAs(t, mux, alice, c.stored)
+		flow := strings.Replace(ownerServeFlowRecord, "path: ${{ steps.doc.outputs.file_url }}", "path: "+c.path, 1)
+		rec := runOwnerFlow(t, app, flow, http.MethodGet, "/api/docs/"+doc+"/file", doc, alice)
+		if rec.Code != c.want || c.want == http.StatusFound && !strings.HasPrefix(rec.Header().Get("Location"), c.path+"?") {
+			t.Errorf("%s: %d %q %s, want %d", name, rec.Code, rec.Header().Get("Location"), rec.Body.String(), c.want)
+		}
+	}
+	doc := createDocAs(t, mux, alice, production)
+	if rec := runOwnerFlow(t, app, ownerDeleteFlowRecord, http.MethodPost, "/api/docs/"+doc+"/remove", doc, alice); rec.Code < 400 {
+		t.Errorf("a dev instance deleted production's file: %d", rec.Code)
+	}
+}
+
+// A flow on a row's delete event cannot prove whose file it deletes: the
+// warning names that case and the safe way instead of asking for `record:`.
+func TestCheckWarnsAboutDeletingAFileOnARowsDelete(t *testing.T) {
+	flow := func(op, run string) string {
+		return "on:\n  event: { table: photos, op: " + op + " }\njobs:\n  main:\n    steps:\n      - run: " + run + "\n        with: { path: \"${{ image_url }}\" }\n"
+	}
+	for _, tc := range []struct{ op, run, want string }{
+		{"delete", "delete_upload", "deletes a file when a row is deleted"},
+		{"insert", "delete_upload", "has no `record:`"},
+		{"delete", "serve_file", "has no `record:`"},
+	} {
+		if w := ghaPrivateUploadRecordWarnings(flow(tc.op, tc.run)); len(w) != 1 || !strings.Contains(w[0], tc.want) {
+			t.Errorf("%s on %s: %q", tc.run, tc.op, w)
 		}
 	}
 }

@@ -228,7 +228,7 @@ func TestStepsThatCheckedReferencesFirstStillDo(t *testing.T) {
 // The hint an app admin reads names the cause, not the SQL engine or the mail
 // provider's settings.
 func TestUnresolvedReferenceHintSaysNothingHappened(t *testing.T) {
-	err := unresolvedStepRefsError(&FlowStep{Name: "ins", Type: "sql"}, []string{"params.b"})
+	err := (&FlowContext{}).unresolvedStepRefsError(&FlowStep{Name: "ins", Type: "sql"}, []string{"params.b"})
 	for stepType, want := range map[string]string{
 		"sql":     "the statement did not run and nothing was written",
 		"email":   "nothing was sent",

@@ -14,9 +14,8 @@ package main
 // deployed file, which keeps loading and drops what it cannot send (a
 // refused header, a second body) or fails the step when it runs (a status
 // that is not one, an unsubscribe URL that is not https); a parse step with
-// such a source produces no outputs. A send inside a `transaction: true` flow
-// is the exception: existing files may carry it, so it is a warning
-// (flowTransactionalSendProblems). The values the runtime would ignore or
+// such a source produces no outputs. What existing files may carry and still
+// run with is a warning instead (validators_flow_step_advice.go). The values the runtime would ignore or
 // read as something else (a negative `retry`, a `retry_delay` it cannot read,
 // a `paginate` block, a reserved loop variable, a malformed `attachments`)
 // are checked from here too: validators_flow_ignored_values.go.
@@ -35,23 +34,13 @@ import (
 // be sent as written, jobs in name order and steps in file order at every
 // nesting depth. The write gate and `benmore check` refuse each.
 func flowStepValueProblems(file FlowFileGHA) []string {
-	problems, _ := flowStepValueFindings(file)
+	problems, _ := flowStepValueFindings(file, "")
 	return problems
 }
 
-// flowTransactionalSendProblems lists the fire-and-forget sends inside a
-// `transaction: true` flow (transactionalSendProblem), in the same order.
-// For compatibility with existing flow files the write gate and `benmore
-// check` warn (flowTransactionalSendWarnings) and the loader logs each; none
-// is refused.
-func flowTransactionalSendProblems(file FlowFileGHA) []string {
-	_, sends := flowStepValueFindings(file)
-	return sends
-}
-
-// flowTransactionalSendWarnings reports flowTransactionalSendProblems for the
-// flow file just written, or for every flow file on a full check.
-func flowTransactionalSendWarnings(dir, writtenPath string) []CheckFinding {
+// flowStepValueWarnings reports the second list of flowStepValueFindings for
+// the flow file just written, or for every flow file on a full check.
+func flowStepValueWarnings(dir, writtenPath string) []CheckFinding {
 	var findings []CheckFinding
 	for _, rel := range flowFilesFor(dir, writtenPath) {
 		data, err := readFileInRoot(dir, rel)
@@ -63,23 +52,37 @@ func flowTransactionalSendWarnings(dir, writtenPath string) []CheckFinding {
 			continue
 		}
 		name := filepath.ToSlash(rel)
-		for _, problem := range flowTransactionalSendProblems(file) {
+		_, warnings := flowStepValueFindings(file, dir)
+		for _, warning := range warnings {
 			findings = append(findings, CheckFinding{Severity: "warning", Source: "flows", File: name,
-				Message: strings.Replace(problem, "flows.yaml: ", name+": ", 1)})
+				Message: strings.Replace(warning, "flows.yaml: ", name+": ", 1)})
 		}
 	}
 	return findings
 }
 
 // flowStepValueFindings walks a flow file once. problems are refused when the
-// file is written; sends are the transactional sends, which are warned about.
-func flowStepValueFindings(file FlowFileGHA) (problems, sends []string) {
+// file is written; warnings are reported by the check and the loader's log
+// (flowJobAdvice). dir is the app's directory, "" when it is not known: the
+// rules that read a compute module then say nothing.
+func flowStepValueFindings(file FlowFileGHA, dir string) (problems, warnings []string) {
+	warnings = flowIdentityInputProblems(file.On.Request)
+	modules := computeModuleSource(dir)
+	var advice *flowJobAdvice
 	signedIn := flowRequestSignedIn(file.On.Request)
-	inTx := (file.On.Request != nil && file.On.Request.Transaction) || (file.On.Schedule != nil && file.On.Schedule.Transaction)
+	inTx := file.On.transactional()
 	background := flowRunsInBackground(file.On)
 	var dataSteps []string
-	var walk func(job, path string, steps []FlowStepGHA, transactional bool)
-	walk = func(job, path string, steps []FlowStepGHA, transactional bool) {
+	// afterFails: a step of an enclosing block that runs once these have can
+	// still fail the transaction.
+	var walk func(job, path string, steps []FlowStepGHA, afterFails, transactional bool)
+	walk = func(job, path string, steps []FlowStepGHA, afterFails, transactional bool) {
+		lastFailing := -1
+		for i := len(steps) - 1; transactional && lastFailing < 0 && i >= 0; i-- {
+			if flowStepFailsAfterDelete(steps[i]) {
+				lastFailing = i
+			}
+		}
 		for i, s := range steps {
 			here := fmt.Sprintf("%s[%d]", path, i)
 			where := fmt.Sprintf("flows.yaml: job %q step %s", job, here)
@@ -94,15 +97,17 @@ func flowStepValueFindings(file FlowFileGHA) (problems, sends []string) {
 			for _, problem := range flowStepRetryProblems(s) {
 				problems = append(problems, where+": "+problem)
 			}
+			if problem := flowContinueOnErrorProblem(s, transactional); problem != "" {
+				problems = append(problems, where+": "+problem)
+			}
 			if ghaStepRunType(s) == "for_each" {
 				if problem := flowLoopNameProblem(s.As); problem != "" {
 					problems = append(problems, where+": "+problem)
 				}
 			}
-			if transactional {
-				if problem := transactionalSendProblem(ghaStepRunType(s)); problem != "" {
-					sends = append(sends, where+": "+problem)
-				}
+			laterFails := afterFails || i < lastFailing
+			for _, warning := range advice.step(s, transactional, laterFails) {
+				warnings = append(warnings, where+": "+warning)
 			}
 			if file.On.Request != nil && !background && ghaStepRunType(s) == "extract_text" {
 				problems = append(problems, where+": "+syncExtractTextProblem)
@@ -177,18 +182,19 @@ func flowStepValueFindings(file FlowFileGHA) (problems, sends []string) {
 					}
 				}
 			}
-			walk(job, here+".steps", s.Steps, transactional)
-			walk(job, here+".else", s.Else, transactional)
+			walk(job, here+".steps", s.Steps, laterFails, transactional)
+			walk(job, here+".else", s.Else, laterFails, transactional)
 			// The handler runs after the transaction was rolled back
 			// (flows_steps.go), so a send there is outside it.
-			walk(job, here+".on_error", s.OnError, false)
+			walk(job, here+".on_error", s.OnError, false, false)
 		}
 	}
 	for _, job := range slices.Sorted(maps.Keys(file.Jobs)) {
 		dataSteps = nil
-		walk(job, "steps", file.Jobs[job].Steps, inTx)
+		advice = newFlowJobAdvice(file, file.Jobs[job].Steps, modules)
+		walk(job, "steps", file.Jobs[job].Steps, false, inTx)
 	}
-	return problems, sends
+	return problems, warnings
 }
 
 // transactionalSendProblem names a fire-and-forget send inside a
@@ -198,7 +204,7 @@ func flowStepValueFindings(file FlowFileGHA) (problems, sends []string) {
 // alone: later steps read its outputs (a flow that posts to a payment API
 // and stores the result), which `run: enqueue` cannot give them. It is a
 // warning when the file is written and in `benmore check`, and a log line
-// when the file loads (flowTransactionalSendProblems).
+// when the file loads (flowStepValueWarnings).
 func transactionalSendProblem(runType string) string {
 	sent := map[string]string{"email": "email", "sms": "text message", "webhook": "request"}[runType]
 	switch runType {
@@ -215,7 +221,7 @@ func flowRunsInBackground(on FlowTriggerGHA) bool {
 	if on.Request != nil {
 		return strings.EqualFold(strings.TrimSpace(on.Request.Mode), "async")
 	}
-	return on.Schedule != nil || on.Event != nil
+	return on.declared()
 }
 
 // backgroundParseHeadersProblem refuses `run: parse` with `source: headers`
@@ -242,10 +248,22 @@ func flowStepValueProblemsOf(runType string, with map[string]any, signedIn bool)
 	switch runType {
 	case "enqueue":
 		return enqueueValueProblems(with)
+	case "log":
+		if problem := flowLogStepProblem(with); problem != "" {
+			return []string{problem}
+		}
 	case "webhook":
 		return webhookValueProblems(with)
 	case "api":
-		return append(apiBodyValueProblems(with), paginateValueProblems(with)...)
+		problems := append(apiBodyValueProblems(with), paginateValueProblems(with)...)
+		if problem := apiMaxBytesProblem(with); problem != "" {
+			problems = append(problems, problem)
+		}
+		return append(problems, signValueProblems(with)...)
+	case "redirect":
+		if _, problem := flowRedirectAllowSchemes(with["allow_schemes"]); problem != "" {
+			return []string{problem}
+		}
 	case "respond":
 		return respondValueProblems(with, signedIn)
 	case "email":
@@ -348,6 +366,9 @@ func webhookValueProblems(with map[string]any) []string {
 }
 
 func apiBodyValueProblems(with map[string]any) []string {
+	if raw, set := with["body_upload"]; set {
+		return bodyUploadValueProblems(raw, with)
+	}
 	if raw, set := with["json"]; set && !isJSONBodyShape(raw) {
 		text, isText := raw.(string)
 		if _, sole := soleFlowExpr(normalizeGHARefs(text)); !isText || !sole {
@@ -366,6 +387,29 @@ func apiBodyValueProblems(with map[string]any) []string {
 		}
 	}
 	return nil
+}
+
+// bodyUploadValueProblems checks `with.body_upload`, the private file an api
+// step sends as its body.
+func bodyUploadValueProblems(raw any, with map[string]any) []string {
+	const shape = "`with.body_upload` sends a private upload as the body: `body_upload: { path: \"${{ steps.doc.outputs.file }}\", record: { table: documents, id: \"${{ steps.doc.outputs.id }}\" } }`"
+	m, _ := raw.(map[string]any)
+	path, _ := m["path"].(string)
+	if strings.TrimSpace(path) == "" || m["record"] == nil {
+		return []string{shape + ". It needs both `path` and `record`, the row that owns the file."}
+	}
+	var problems []string
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		if key != "path" && key != "record" {
+			problems = append(problems, fmt.Sprintf("`with.body_upload.%s` is not read: %s.", key, shape))
+		}
+	}
+	for _, other := range []string{"json", "form", "body"} {
+		if _, set := with[other]; set {
+			problems = append(problems, fmt.Sprintf("`with.body_upload` and `with.%s` are both set, and the step sends one body. Keep one.", other))
+		}
+	}
+	return append(problems, uploadRecordValueProblems(m)...)
 }
 
 func respondValueProblems(with map[string]any, signedIn bool) []string {

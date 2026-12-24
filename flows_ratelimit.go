@@ -3,8 +3,10 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +26,29 @@ type FlowRateLimit struct {
 	Window time.Duration // the window
 	Scope  string        // "ip" | "user" | "email" | "group"
 	Raw    string        // original string (cache key + diagnostics)
+	// EnvName is the variable of a limit written as
+	// `${{ env.NAME || '5/hour per ip' }}`; the fields above are then the
+	// literal, which counts whenever the variable holds no usable limit.
+	EnvName string
+}
+
+var rateLimitEnvForm = regexp.MustCompile(`^\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\|\|\s*(?:'([^']*)'|"([^"]*)")\s*\}\}$`)
+
+// inApp is the limit a request to this app counts against: the variable's
+// when the limit names one and it holds a limit, else the written one. A
+// value that cannot be read never lifts the limit.
+func (rl *FlowRateLimit) inApp(app *App) *FlowRateLimit {
+	if rl.EnvName == "" {
+		return rl
+	}
+	value := strings.TrimSpace(GetEnv(app.Dir, rl.EnvName))
+	if value == "" {
+		return rl
+	}
+	if limit := parseRateLimit(value); limit != nil && limit.EnvName == "" {
+		return limit
+	}
+	return rl
 }
 
 // parseRateLimit parses forms like "5/hour per ip", "100/min per user",
@@ -34,6 +59,14 @@ func parseRateLimit(s string) *FlowRateLimit {
 	raw := strings.TrimSpace(s)
 	if raw == "" {
 		return nil
+	}
+	if m := rateLimitEnvForm.FindStringSubmatch(raw); m != nil {
+		limit := parseRateLimit(m[2] + m[3])
+		if limit == nil || limit.EnvName != "" {
+			return nil
+		}
+		limit.EnvName = m[1]
+		return limit
 	}
 	body := raw
 	scope := "ip"
@@ -104,8 +137,7 @@ type flowRateLimiterEntry struct {
 	stop chan struct{}
 }
 
-func flowLimiterFor(app *App, flow *Flow) *RateLimiter {
-	rl := flow.RateLimit
+func flowLimiterFor(app *App, flow *Flow, rl *FlowRateLimit) *RateLimiter {
 	key := app.Dir + "\x00" + flow.Name
 	flowRateLimitersMu.Lock()
 	defer flowRateLimitersMu.Unlock()
@@ -119,6 +151,33 @@ func flowLimiterFor(app *App, flow *Flow) *RateLimiter {
 	lim := NewRateLimiterStoppable(rl.Rate, rl.Window, stop)
 	flowRateLimiters[key] = flowRateLimiterEntry{raw: rl.Raw, lim: lim, stop: stop}
 	return lim
+}
+
+// refuseFlowRateLimited answers the 429 of a flow's `rate_limit`. counted_by
+// says that a limit per user, email or group counted this caller by address,
+// because nobody is signed in.
+func refuseFlowRateLimited(w http.ResponseWriter, limit *FlowRateLimit, key string, retry time.Duration) {
+	wait := time.Duration(retryAfterSeconds(retry)) * time.Second
+	body := rateLimitedBody(limitFlow, "rate limit exceeded - retry after "+wait.String(), "calls to this endpoint", retry, refusalFlowRateLimit)
+	if limit.Scope != "ip" && strings.HasPrefix(key, "ip:") {
+		body["counted_by"] = "address"
+	}
+	writeRateLimited(w, retry, body)
+}
+
+// ghaRateLimitWarnings names a limit per user, email or group on a flow that
+// nobody signs in to: every caller is then counted by address.
+func ghaRateLimitWarnings(content string) []string {
+	var file FlowFileGHA
+	if err := yamlUnmarshal([]byte(content), &file); err != nil || file.On.Request == nil || file.On.Request.RateLimit == "" {
+		return nil
+	}
+	req := file.On.Request
+	limit := parseRateLimit(req.RateLimit)
+	if limit == nil || limit.Scope == "ip" || !flowRequestAnonymous(req) || normalizeFlowAuth(req.Auth, "", nil) == "optional" {
+		return nil
+	}
+	return []string{fmt.Sprintf("`rate_limit: %s` counts per %s, but nobody is signed in on this route (`auth: none`), so it counts by address. Write `per ip`, or `auth: required` to count signed-in callers.", req.RateLimit, limit.Scope)}
 }
 
 // rateLimitKey derives the bucket key for a request under the given scope.

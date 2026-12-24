@@ -34,19 +34,22 @@ func TestSSEReEvaluatesNeedsAuthOnHotReload(t *testing.T) {
 	}
 }
 
-func TestCronShouldFireBlocksSameMinuteAt55To59Seconds(t *testing.T) {
+func TestCronDueOncePerMinuteAt55To59Seconds(t *testing.T) {
 	lastFire := time.Date(2026, 7, 15, 9, 0, 0, 0, time.UTC)
-	sameMinuteLate := time.Date(2026, 7, 15, 9, 0, 58, 0, time.UTC)
-	if cronShouldFire("0 9 * * *", sameMinuteLate, lastFire) {
-		t.Fatal("cronShouldFire re-fired inside the same minute at :58 after minute-truncated lastFire")
-	}
-	if cronShouldFire("* * * * *", sameMinuteLate, lastFire) {
-		t.Fatal("cronShouldFire re-fired '* * * * *' inside the same minute at :58")
-	}
-
-	nextMinute := time.Date(2026, 7, 15, 9, 1, 0, 0, time.UTC)
-	if !cronShouldFire("* * * * *", nextMinute, lastFire) {
-		t.Fatal("cronShouldFire blocked '* * * * *' in the following minute")
+	for _, c := range []struct {
+		schedule string
+		now      time.Time
+		want     bool
+	}{
+		{"0 9 * * *", lastFire.Add(58 * time.Second), false},
+		{"* * * * *", lastFire.Add(58 * time.Second), false},
+		{"every 30s", lastFire.Add(58 * time.Second), false},
+		{"* * * * *", lastFire.Add(time.Minute), true},
+		{"every 30s", lastFire.Add(time.Minute), true},
+	} {
+		if _, due := cronDue(CronJob{Schedule: c.schedule, Zone: time.UTC}, lastFire, lastFire.Add(-time.Minute), c.now); due != c.want {
+			t.Errorf("%s at %s after a fire at 09:00:00: due %v, want %v", c.schedule, c.now.Format("15:04:05"), due, c.want)
+		}
 	}
 }
 

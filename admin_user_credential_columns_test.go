@@ -229,6 +229,9 @@ func TestUserTableColumnsAreClassifiedForGenericWrites(t *testing.T) {
 		t.Fatalf("columns: %d %v", len(cols), err)
 	}
 	for _, c := range cols {
+		if !frameworkUserColumn(c.Name) {
+			t.Errorf("_benmore_users.%s is taken for a column of the app: an erasure in the panel would empty it", c.Name)
+		}
 		open := slices.Contains(writable, c.Name)
 		if open == update.has(c.Name) {
 			t.Errorf("_benmore_users.%s: writable-by-design=%v, protected on update=%v", c.Name, open, update.has(c.Name))

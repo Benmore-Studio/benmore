@@ -1,1 +1,5 @@
 Clients send masked, unfragmented UTF-8 text frames; extensions are not negotiated. Invalid flags, unsupported opcodes and oversized control frames close the connection.
+
+A successful join is not answered unless the client asks: `{type:'join', room, ack:true}` answers `{type:'joined', room}` once the connection is in the room (also when it was in it already), so everything sent to the room from then on arrives. Without `ack` a successful join sends nothing back. A refused join answers `{type:'error', room, body}` either way.
+
+The server sends `{type:'session_changed'}` to a connection whose account got another role, membership, tenant or standing: read the profile again (api(at:"scoping.session_changed_event")).

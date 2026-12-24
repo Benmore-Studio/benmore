@@ -108,6 +108,57 @@ func TestRunnerSendsCSRFOnCookieJSONSteps(t *testing.T) {
 	}
 }
 
+// A test signs in the way a person does, step by step: the cookies an answer
+// sets go with the next steps, and the emailed code is read from the table it
+// waits in. A case that runs as an account, or as nobody, keeps its identity
+// whatever a step answers.
+func TestRunnerCarriesCookiesBetweenSteps(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "app.yaml", "auth: {identifier: email, otp: true}\n")
+	app, err := loadApp(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Shutdown)
+
+	password := nextPassword()
+	signUp := func(email string) []AppTestStep {
+		return []AppTestStep{
+			{API: "POST /signup", JSON: map[string]any{"email": email, "password": password}, Expect: AppTestExpect{Status: 200}},
+			{SQL: "SELECT code FROM _benmore_otp WHERE email = '" + email + "'", Save: map[string]string{"code": "code"}, Expect: AppTestExpect{Rows: expectRows(1)}},
+			{API: "POST /verify-otp", JSON: map[string]any{"code": "{{code}}"}, Expect: AppTestExpect{Status: 303}},
+		}
+	}
+	profile := func(status int, contains string) AppTestStep {
+		return AppTestStep{API: "GET /api/_auth/profile", Expect: AppTestExpect{Status: status, Contains: contains}}
+	}
+	file := AppTestFile{Name: "cookies", Tests: map[string]AppTestCase{
+		"a sign-in in two steps": {Steps: append(signUp("one@example.com"), profile(200, "one@example.com"),
+			AppTestStep{SetAuth: "none"}, profile(401, "error"))},
+		"as another account": {AsUser: "owner@example.com", Steps: append(signUp("two@example.com"), profile(200, "owner@example.com"))},
+		// Nobody holds no cookie and sends no token, so a sign-up is refused.
+		"as nobody": {Anon: true, Steps: []AppTestStep{
+			{API: "POST /signup", JSON: map[string]any{"email": "three@example.com", "password": password}, Expect: AppTestExpect{Status: 403, Contains: "csrf_invalid"}},
+			profile(401, "error")}},
+	}}
+	ran := 0
+	for _, r := range RunAllTests(app, []AppTestFile{file}, false) {
+		if r.File == "SUMMARY" {
+			continue
+		}
+		ran++
+		if !r.Pass {
+			t.Errorf("%s: %s %+v", r.Test, r.Message, r.Steps)
+		}
+	}
+	if ran != 3 {
+		t.Fatalf("ran %d tests, want 3", ran)
+	}
+}
+
 func TestServerTestCommandSubprocess(t *testing.T) {
 	if os.Getenv("BENMORE_TEST_SERVER_TEST") != "1" {
 		return

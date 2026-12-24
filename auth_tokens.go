@@ -545,6 +545,7 @@ func handleListAPITokens(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 
+	noStorePrivate(w)
 	httpJSON(w, http.StatusOK, map[string]any{"tokens": rows})
 }
 
@@ -560,7 +561,7 @@ func handleRevokeAPIToken(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 	if !isBearerAuth(r) && !validateCSRF(r) {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 		return
 	}
 

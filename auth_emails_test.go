@@ -69,7 +69,7 @@ func TestAuthEmailsDefaultBrandedShells(t *testing.T) {
 		if subj != "Reset your password · Example Compliance" {
 			t.Fatalf("subject = %q", subj)
 		}
-		for _, want := range []string{"<!DOCTYPE html>", "#0f766e", resetURL, "Reset password", "Example Compliance"} {
+		for _, want := range []string{"<!DOCTYPE html>", "#0f766e", resetURL, "Set password", "Example Compliance"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("reset email body missing %q", want)
 			}

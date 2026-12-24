@@ -147,6 +147,20 @@ func bindFlowInputDefaults(ctx *FlowContext, inputs map[string]FlowInput, provid
 	}
 }
 
+// bindQueueFlowInputs holds a queue flow's job to the declared inputs, as an
+// HTTP flow holds a request, and binds the defaults of the ones it left out.
+// The same payload is no better on a second run, so a refusal is not retried.
+func bindQueueFlowInputs(ctx *FlowContext, flow *Flow, payload map[string]any) error {
+	if flow.Trigger.Type != "queue" {
+		return nil
+	}
+	if err := validateFlowInputValues(flow.Trigger.Inputs, payload); err != nil {
+		return jobNotRetryable{err}
+	}
+	bindFlowInputDefaults(ctx, flow.Trigger.Inputs, payload)
+	return nil
+}
+
 // flowInputDefaultReserved reports names no request value may set.
 func flowInputDefaultReserved(name string) bool {
 	for _, key := range flowIdentityKeys {

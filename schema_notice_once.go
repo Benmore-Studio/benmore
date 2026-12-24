@@ -14,7 +14,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -26,36 +25,6 @@ import (
 )
 
 const schemaNoticesStateName = "schema-notices"
-
-// schemaNoticesToLog drops, from what Migrate retained, the undeclared columns
-// the framework added itself (a blind-index sibling, a custom field): they are
-// never declared in the schema and must not be dropped (frameworkManagedColumn).
-func schemaNoticesToLog(db *sql.DB, retained []string) []string {
-	if len(retained) == 0 {
-		return nil
-	}
-	customFields, err := customFieldColumns(db)
-	if err != nil {
-		customFields = nil
-	}
-	live := map[string]map[string]LiveColumn{}
-	var out []string
-	for _, notice := range retained {
-		if undeclared := parseRetainedUndeclaredColumns([]string{notice}); len(undeclared) == 1 {
-			table, col := undeclared[0].Table, undeclared[0].Column
-			if live[table] == nil {
-				if cols, err := getLiveColumns(db, table); err == nil {
-					live[table] = cols
-				}
-			}
-			if frameworkManagedColumn(table, col, live[table], customFields) {
-				continue
-			}
-		}
-		out = append(out, notice)
-	}
-	return out
-}
 
 // logSchemaNoticesOnce logs notices unless the last load of dir logged the
 // same list. Best effort: when the record cannot be read or written, the

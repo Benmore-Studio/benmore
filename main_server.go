@@ -45,9 +45,10 @@ func runServerTest() {
 		if hasFlag("json") {
 			printTestResults(testSetupFailure(nil, "arguments", err), true)
 		}
-		fmt.Fprintf(os.Stderr, "Usage: benmore test [dir] [--app|--framework] [--json]\n%s\n", err)
+		fmt.Fprintf(os.Stderr, "Usage: benmore test [dir] [--app|--framework] [--json] [--trace]\n%s\n", err)
 		os.Exit(1)
 	}
+	enableFlowTrace()
 	results, setupErr := runServerTestsOnCopy(dir, mode)
 	printTestResults(results, asJSON)
 	if setupErr != nil {
@@ -59,7 +60,7 @@ func runServerTest() {
 }
 
 func parseServerTestArgs() (dir, mode string, asJSON bool, err error) {
-	pos := positionalArgs("app", "framework", "json")
+	pos := cliPositionalArgs()
 	if len(pos) > 1 {
 		return "", "", false, fmt.Errorf("expected at most one app directory, got %d", len(pos))
 	}
@@ -73,6 +74,9 @@ func parseServerTestArgs() (dir, mode string, asJSON bool, err error) {
 		}
 	} else {
 		dir, _ = os.Getwd()
+	}
+	if !hasLocalAppSource(dir) {
+		return "", "", false, errNoLocalAppSource
 	}
 	switch {
 	case hasFlag("app"):
@@ -208,7 +212,15 @@ func runServerServe() {
 	startGoMemoryLimitFromCgroup(hostedTenantProcess())
 	logMallocArenaCap()
 	dir := getAppDir(2)
+	if !hasLocalAppSource(dir) {
+		log.Printf("WARN: %s holds no app.yaml, schema.prisma or schema.sql; it is served as an app with no tables. Pass the app folder: benmore serve <dir>", dir)
+	}
 	port, _ := strconv.Atoi(getFlag("port", "8080"))
+
+	enableFlowTrace()
+	if !hostedTenantProcess() {
+		log.Printf("  edits to flows, schema and config load on `kill -HUP %d` or a restart; files under static/ are served as edited", os.Getpid())
+	}
 
 	mcpLocal := hasFlag("mcp-local") || hasFlag("mcp-writes")
 	if mcpLocal {
@@ -224,6 +236,7 @@ func runServerServe() {
 		log.Fatalf("Error loading app: %s", err)
 	}
 	app.MCPLocal, app.MCPLocalWrites = mcpLocal, hasFlag("mcp-writes")
+	app.CronOff = hasFlag("no-cron")
 	// app.Shutdown() does the WAL checkpoint + DB.Close pair, plus
 	// signals every goroutine listening on app.Stop. A bare
 	// app.DB.Close() here would skip the wal_checkpoint and leave torn

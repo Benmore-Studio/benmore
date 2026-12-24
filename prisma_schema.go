@@ -79,8 +79,12 @@ import (
 // PrismaModel is one `model X { ... }` block, partially resolved into
 // the bits we need to emit SQL.
 type PrismaModel struct {
-	Name       string        // PascalCase from the .prisma file
-	Table      string        // snake-cased, pluralized, or @@map override
+	Name  string // PascalCase from the .prisma file
+	Table string // snake-cased, pluralized, or @@map override
+	// Mapped: Table was written with @@map. Left out of the JSON, which is what
+	// prismaModelsDigest hashes: the digests stored in migration files must not
+	// change.
+	Mapped     bool          `json:"-"`
 	Fields     []PrismaField // scalar + FK-owning fields, in declaration order
 	Indexes    []PrismaIndex // @@index entries
 	Uniques    []PrismaIndex // @@unique entries (same shape, different emit)
@@ -649,7 +653,7 @@ func parsePrismaField(line string) (PrismaField, bool, string, error) {
 func applyBlockAttr(m *PrismaModel, line string) error {
 	switch {
 	case strings.HasPrefix(line, "@@map("):
-		m.Table = parsePrismaStringArg(line)
+		m.Table, m.Mapped = parsePrismaStringArg(line), true
 	case strings.HasPrefix(line, "@@id(["):
 		cols := parsePrismaColumnList(line)
 		// Translate to the column-renamed names - we don't know them

@@ -226,8 +226,10 @@ func pdfChromeArgs(proxyAddr, docURL, pdfPath, profileDir string) []string {
 func pdfPolicy(app *App) (csp string, hosts []string) {
 	d := pageCSPDirectives(app)
 	seen := map[string]bool{}
-	for _, v := range d {
-		for _, tok := range strings.Fields(v) {
+	// Only the directives the document's policy below takes sources from:
+	// csp.media_src, worker_src and frame_src open nothing in a PDF.
+	for _, directive := range []string{"script_src", "style_src", "img_src", "font_src", "connect_src"} {
+		for _, tok := range strings.Fields(d[directive]) {
 			if !strings.HasPrefix(tok, "https://") {
 				continue
 			}

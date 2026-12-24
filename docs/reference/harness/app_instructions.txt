@@ -1,0 +1,1 @@
+An app's own instructions for coding agents live in its AGENTS.md. CLAUDE.md holds the line `@AGENTS.md`, which imports them, so both kinds of agent read one text. `benmore check --local` warns about a CLAUDE.md that still carries older generated text naming commands or tools that do not exist: replace that text with the import line and keep what is yours in AGENTS.md.

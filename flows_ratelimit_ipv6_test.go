@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,5 +57,49 @@ func TestFlowRateLimitCountsIPv6ByPrefix(t *testing.T) {
 	}
 	if code := call("192.0.2.7"); code != http.StatusOK {
 		t.Fatalf("IPv4 client: %d", code)
+	}
+}
+
+// A limit named by an environment variable reads it on each request; a value
+// that is no limit leaves the written one in force. The refusal says when a
+// limit per person counted by address.
+func TestFlowRateLimitFromTheEnvironment(t *testing.T) {
+	app := expectRowsApp(t)
+	source := "on:\n  request:\n    method: POST\n    path: /api/probe\n    auth: none\n    rate_limit: \"${{ env.PROBE_LIMIT || '1/hour per user' }}\"\njobs:\n  j:\n    steps:\n      - run: respond\n        with: { body: { ok: true } }\n"
+	if msg := validateFlowsYAML(source); msg != "" {
+		t.Fatalf("refused: %s", msg)
+	}
+	flow := parseExpectRowsFlow(t, app, source)
+	served := func() (n int, last *httptest.ResponseRecorder) {
+		for n = 0; n < 9; n++ {
+			last = httptest.NewRecorder()
+			executeFlowHTTP(app, &flow, last, httptest.NewRequest("POST", "/api/probe", strings.NewReader("{}")))
+			if last.Code == http.StatusTooManyRequests {
+				return n, last
+			}
+		}
+		return n, last
+	}
+	if n, last := served(); n != 1 || !strings.Contains(last.Body.String(), `"counted_by":"address"`) {
+		t.Errorf("written limit served %d, then %s", n, last.Body.String())
+	}
+	SetAppEnv(app.Dir, "PROBE_LIMIT", "lots")
+	if n, _ := served(); n != 0 {
+		t.Errorf("an unreadable value served %d more", n)
+	}
+	SetAppEnv(app.Dir, "PROBE_LIMIT", "4/hour per ip")
+	if n, last := served(); n != 4 || strings.Contains(last.Body.String(), "counted_by") {
+		t.Errorf("4/hour per ip served %d, then %s", n, last.Body.String())
+	}
+	for _, bad := range []string{"${{ env.PROBE_LIMIT }}", "${{ env.PROBE_LIMIT || 'lots' }}", "${{ params.limit || '1/hour' }}"} {
+		if parseRateLimit(bad) != nil {
+			t.Errorf("%s read as a limit", bad)
+		}
+	}
+	if w := ghaRateLimitWarnings(source); len(w) != 1 || !strings.Contains(w[0], "counts by address") {
+		t.Errorf("warnings %q", w)
+	}
+	if w := ghaRateLimitWarnings(strings.Replace(source, "auth: none", "auth: required", 1)); len(w) != 0 {
+		t.Errorf("signed-in route: %q", w)
 	}
 }

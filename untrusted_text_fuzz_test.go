@@ -128,9 +128,9 @@ func FuzzReadOnlySQL(f *testing.F) {
 		if refused != "" {
 			return
 		}
-		rows, _, _, err := queryReadOnlyAuthoredRows(context.Background(), app, clean, 20)
-		if err == nil && strings.Contains(strings.ToLower(fmt.Sprint(rows)), secret) {
-			t.Errorf("%q read a password hash: %v", query, rows)
+		res, err := queryReadOnlyAuthoredRows(context.Background(), app, clean, 20)
+		if err == nil && strings.Contains(strings.ToLower(fmt.Sprint(res.Rows)), secret) {
+			t.Errorf("%q read a password hash: %v", query, res.Rows)
 		}
 		var n int
 		if err := app.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM sheets) * 100 + (SELECT COUNT(*) FROM sqlite_master WHERE name = 'sheets') * 10 + (SELECT COUNT(*) FROM _benmore_users WHERE password_hash = ?)`, secret).Scan(&n); err != nil || n != 111 {

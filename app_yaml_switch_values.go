@@ -71,6 +71,20 @@ func authIdentifierAppYAMLProblem(doc map[string]any) string {
 		writtenValue(v), didYouMean(nearestKnownKey(text, authIdentifierValues)))
 }
 
+// otpChannelAppYAMLProblem is the write gate's and `benmore check`'s refusal
+// of an auth.otp_channel that is neither email nor sms. A deployed app
+// with such a value sends its codes the default way.
+func otpChannelAppYAMLProblem(doc map[string]any) string {
+	auth, _ := doc["auth"].(map[string]any)
+	v := auth["otp_channel"]
+	if text, _ := v.(string); v == nil || otpChannelValues[canonicalOTPChannel(text)] {
+		return ""
+	}
+	return fmt.Sprintf("app.yaml: auth.otp_channel = %s is not a way to send a sign-in code. Use email, or sms to text it to accounts with a verified phone number.", writtenValue(v))
+}
+
+func canonicalOTPChannel(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
+
 // trustEmailSetting reads a custom provider's trust_email. Every spelling of
 // true gives the trust: `yes`, `on` and `1` count, though YAML hands them
 // over as text and a number. known is false for a value that is no spelling
@@ -104,6 +118,18 @@ func trustEmailAppYAMLProblem(doc map[string]any) string {
 	return ""
 }
 
+// requestLogAppYAMLProblem is the write gate's and `benmore check`'s refusal
+// of a request_log.client_ip that is no switch. The load reads such a value as
+// false: an address the author may have meant to leave out is not stored.
+func requestLogAppYAMLProblem(doc map[string]any) string {
+	section, _ := doc["request_log"].(map[string]any)
+	v, set := section["client_ip"]
+	if _, ok := canonicalAuthFlag(anyToString(v)); !set || v == nil || ok {
+		return ""
+	}
+	return fmt.Sprintf("app.yaml: request_log.client_ip = %s is not a boolean. Use `true` (the default) or `false` (yes/no, on/off and 1/0 are read the same way).", writtenValue(v))
+}
+
 // canonicalSwitchValues rewrites the switches of a loaded section onto
 // "true"/"false". A key left empty is not set and keeps its default.
 func canonicalSwitchValues(section, keys map[string]string) {
@@ -129,6 +155,9 @@ func canonicalSwitchValues(section, keys map[string]string) {
 // exception: it opens a gate, so it needs a value that says so. A mapping is
 // read by its `enabled:` value, so `uploads: {enabled: no}` is off and
 // `ws_anonymous: {enabled: no}` is closed.
+//
+// `testing: dev` is on for a development instance and off everywhere else, so
+// the same app.yaml can be promoted.
 func featureSwitchValue(key string, v any) *bool {
 	said := func(text string) *bool {
 		canon, known := canonicalAuthFlag(text)
@@ -142,6 +171,10 @@ func featureSwitchValue(key string, v any) *bool {
 	case bool:
 		return &value
 	case string:
+		if featureDevOnly(key, value) {
+			on := hostedDevInstance()
+			return &on
+		}
 		return said(value)
 	case int, int64, uint64:
 		if _, known := canonicalAuthFlag(anyToString(value)); known {
@@ -151,6 +184,11 @@ func featureSwitchValue(key string, v any) *bool {
 		return said(anyToString(value["enabled"]))
 	}
 	return nil
+}
+
+// featureDevOnly reports whether value is the third setting `testing` takes.
+func featureDevOnly(key, value string) bool {
+	return key == "testing" && strings.TrimSpace(value) == "dev"
 }
 
 // featureSwitchAppYAMLProblem is the write gate's and `benmore check`'s
@@ -163,6 +201,9 @@ func featureSwitchAppYAMLProblem(key string, v any) string {
 	docs := ""
 	if key == "docs" {
 		docs = "; docs also takes `auth` (sign-in required) or `public`"
+	}
+	if key == "testing" {
+		docs = "; testing also takes `dev` (on for the development instance, off on production)"
 	}
 	const spellings = "Use true or false (yes/no, on/off and 1/0 are read the same way)"
 	isSwitch := func(v any) bool {
@@ -177,7 +218,7 @@ func featureSwitchAppYAMLProblem(key string, v any) string {
 	}
 	switch value := v.(type) {
 	case string:
-		if isSwitch(value) || (key == "docs" && (value == "auth" || value == "public")) {
+		if isSwitch(value) || featureDevOnly(key, value) || (key == "docs" && (value == "auth" || value == "public")) {
 			return ""
 		}
 		return fmt.Sprintf("app.yaml: features.%s = %q is not a switch value. %s%s.", key, value, spellings, docs)

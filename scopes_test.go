@@ -262,6 +262,14 @@ func TestCheckScope_Denied(t *testing.T) {
 	if err := checkScope(cookie, "contacts", "write"); err == nil || err.Error() != "scope denied: session does not have contacts:write permission: no role the account holds grants it under roles: in app.yaml" {
 		t.Errorf("role-narrowed session: %v", err)
 	}
+	// An account none of whose roles is declared under roles: is told which.
+	app := &App{Roles: &RolesConfig{Roles: map[string]RoleDef{"editor": {Scopes: "contacts:write"}}}}
+	for role, suffix := range map[string]string{"user": " (not declared there: user)", "editor": ""} {
+		member := applySessionRoleScopes(app, &Session{ID: "sha256:abc", Role: role, Roles: []string{role}})
+		if err := checkScope(member, "deals", "read"); err == nil || err.Error() != "scope denied: session does not have deals:read permission: no role the account holds grants it under roles: in app.yaml"+suffix {
+			t.Errorf("role %s: %v", role, err)
+		}
+	}
 	// A token whose own scopes allow it but whose account's roles do not.
 	full := &Session{ID: "apitoken:0123456789abcdef", Scopes: "contacts:read", CredentialScopes: "*"}
 	if err := checkScope(full, "contacts", "write"); err == nil || err.Error() != "scope denied: token does not have contacts:write permission: no role the account holds grants it under roles: in app.yaml" {

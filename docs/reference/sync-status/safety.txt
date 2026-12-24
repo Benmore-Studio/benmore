@@ -1,1 +1,15 @@
 `push`, `delete-file`, `deploy`, `pull`, and `sync` use the manifest guard. If the remote changed since `.benmore/remote.json` and the local operation would overwrite or discard code, the command blocks unless `--force` is supplied. `--force` is explicit: it bypasses the guard and refreshes `.benmore/remote.json` after success.
+
+A file whose copy here equals the deployed copy counts as seen, however the two became equal (a `git pull` that brought in a teammate's pushed change, the same edit made in both places): the next sync-status, push or deploy records it in the baseline, and an edit made after that is not a conflict. A file that differs keeps its baseline, so a teammate's newer copy still blocks.
+
+`push` sends the whole file as it is on disk, with whatever unfinished work of another person it holds. To change one part of the deployed copy, use `benmore tool edit_file app=<app> path=<file> old_string=... new_string=...`. `--force` replaces the deployed copy with yours.
+
+When both copies changed: commit yours, run `benmore pull <app> . --force`, bring your change back with `git merge` or by hand, and push. A file this folder never pulled: `benmore pull <app> <new folder>`, make the edit there and push from it. The refusal names the command for its case.
+
+`pull` keeps files only this folder has, removes a file the app no longer has when you did not edit it, and keeps and reports one you edited. A workspace that is reached through a symlink, or that has a symlinked directory in it, is guarded in the same way. A new file is written with mode 0644 and a file you already have keeps its mode, so a pull never makes a file executable; run `chmod +x` once on a script you start directly.
+
+After a pull of an app with a tsconfig.json and no src/bm.d.ts, the CLI names the `benmore types` command that writes it.
+
+`deploy` sends the files that differ from the deployed ones and prints how many were unchanged; `--force` sends all of them. When none differs it sends one file again, so the app reloads. It never deletes: it ends with the number of files under static/ that the app holds and this folder lacks. `benmore sync-status .` lists them and `benmore delete-file <path>` removes one.
+
+A guard that cannot read the deployed file list (a network error, or an HTTP status of 500 and above) found no conflict: the command says so, sends nothing and can be run again.

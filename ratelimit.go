@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -213,11 +215,56 @@ func (rl *RateLimiter) checkShared(key string) (bool, time.Duration, bool) {
 // never below 1, so a client that waits exactly that long lands in a fresh
 // window rather than one more refusal.
 func setRetryAfter(w http.ResponseWriter, d time.Duration) {
-	secs := int(math.Ceil(d.Seconds()))
-	if secs < 1 {
-		secs = 1
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(d)))
+}
+
+// retryAfterSeconds is a wait in whole seconds, never 0.
+func retryAfterSeconds(d time.Duration) int {
+	return max(1, int(math.Ceil(d.Seconds())))
+}
+
+// requestLimit names the limiter behind a 429 in its `limit`, so a client can
+// tell which budget it ran through.
+type requestLimit string
+
+const (
+	limitRequests requestLimit = "requests"
+	limitSignIn   requestLimit = "sign_in"
+	limitFlow     requestLimit = "flow"
+	limitIngest   requestLimit = "ingest"
+	limitLocks    requestLimit = "locks"
+)
+
+// httpRateLimited answers 429 with Retry-After and rateLimitedBody.
+func httpRateLimited(w http.ResponseWriter, limit requestLimit, text, what string, retry time.Duration, name string) {
+	writeRateLimited(w, retry, rateLimitedBody(limit, text, what, retry, name))
+}
+
+// rateLimitedBody is the JSON of every 429: error is the route's own text,
+// message says what ran out and for how long, limit and retry_after say the
+// same to a program. name is the refusal's entry in refusal_docs.go.
+func rateLimitedBody(limit requestLimit, text, what string, retry time.Duration, name string) map[string]any {
+	return withRefusalDocs(map[string]any{
+		"error":       text,
+		"message":     rateLimitSentence(what, retry),
+		"limit":       limit,
+		"retry_after": retryAfterSeconds(retry),
+	}, name)
+}
+
+func writeRateLimited(w http.ResponseWriter, retry time.Duration, body map[string]any) {
+	setRetryAfter(w, retry)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	httpJSON(w, http.StatusTooManyRequests, body)
+}
+
+func rateLimitSentence(what string, retry time.Duration) string {
+	secs := retryAfterSeconds(retry)
+	unit := "seconds"
+	if secs == 1 {
+		unit = "second"
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	return fmt.Sprintf("Too many %s. Try again in %d %s.", what, secs, unit)
 }
 
 // rateLimitedMessage is the refusal text of the request limiters in front of
@@ -230,11 +277,11 @@ const rateLimitedMessage = "Rate limit exceeded. Try again later."
 // it most needs to read. Any other path (a page, a form post) gets the text
 // a browser shows as it is.
 func refuseRateLimited(w http.ResponseWriter, r *http.Request, retry time.Duration) {
-	setRetryAfter(w, retry)
 	if r != nil && r.URL != nil && strings.HasPrefix(r.URL.Path, "/api/") {
-		httpRefusal(w, rateLimitedMessage, http.StatusTooManyRequests, refusalRateLimit)
+		httpRateLimited(w, limitRequests, rateLimitedMessage, "requests", retry, refusalRateLimit)
 		return
 	}
+	setRetryAfter(w, retry)
 	http.Error(w, rateLimitedMessage, http.StatusTooManyRequests)
 }
 
@@ -317,7 +364,12 @@ func appRateLimitMiddleware(app *App, rl, runner *RateLimiter, next http.Handler
 		// the API limit within a few page navigations. isStaticPath covers
 		// /static/, /_internal/, /uploads/ + common asset extensions (the
 		// same filter the request log uses).
-		if isStaticPath(r.URL.Path) {
+		//
+		// A browser error report is not counted either: a page that fails
+		// in a loop would spend the visitor's budget for the app itself.
+		// Its route has a budget of its own, charged before the body is
+		// read (clientErrorBeaconLimiter).
+		if isStaticPath(r.URL.Path) || (r.Method == http.MethodPost && r.URL.Path == "/api/_errors") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -331,8 +383,25 @@ func appRateLimitMiddleware(app *App, rl, runner *RateLimiter, next http.Handler
 			refuseRateLimited(w, r, retry)
 			return
 		}
+		if p := r.URL.Path; p == "/api/_upload" || p == "/api/_files" {
+			r = r.WithContext(context.WithValue(r.Context(), requestBudgetKey{}, func() bool {
+				ok, _, _ := limiter.Check(key)
+				return ok
+			}))
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type requestBudgetKey struct{}
+
+// chargeRequestBudget charges an upload request's client one more request in
+// the bucket appRateLimitMiddleware charged for it, and reports whether the
+// budget allowed it: an upload of several files costs what as many requests
+// would. With rate limiting off it allows everything.
+func chargeRequestBudget(r *http.Request) bool {
+	charge, ok := r.Context().Value(requestBudgetKey{}).(func() bool)
+	return !ok || charge()
 }
 
 // appRateLimitKey is the bucket a request is charged to.

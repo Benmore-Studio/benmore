@@ -7,6 +7,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -208,24 +209,8 @@ func registerSignedURLRoutes(mux appRouteRegistrar, app *App) {
 				// - and confirm the record actually references this file. So a
 				// signed URL is issued only to someone who could read the row
 				// the file belongs to, honoring the whole RBAC model.
-				rt := strings.TrimSpace(r.URL.Query().Get("record_table"))
-				rid := strings.TrimSpace(r.URL.Query().Get("record_id"))
-				if rt == "" || rid == "" {
-					httpJSON(w, http.StatusForbidden, map[string]any{
-						"error": "signing a private file requires its owning record: pass record_table + record_id (bm.signedUrl(path, {record:{table,id}})). The signature is authorized against that record's access policy - roles, perms, scopes, group/owner/ACL - not just a logged-in session.",
-					})
-					return
-				}
-				if !authorizeRecordReadForSigning(r, app, rt, rid) {
-					httpJSON(w, http.StatusForbidden, map[string]any{"error": "not authorized to read the record that owns this file"})
-					return
-				}
-				if !recordReferencesFile(app, rt, rid, path, cfg) {
-					httpJSON(w, http.StatusForbidden, map[string]any{"error": "record_table/record_id does not reference this file"})
-					return
-				}
-				if !privateUploadVouched(app, session, rt, rid, privateUploadKey(app, path)) {
-					httpJSON(w, http.StatusForbidden, map[string]any{"error": "this record does not own the file: it was uploaded by someone the record doesn't belong to"})
+				if why := privateMediaRecordRefusal(r, app, session, path, cfg); why != "" {
+					httpJSON(w, http.StatusForbidden, map[string]any{"error": why})
 					return
 				}
 				signed, err := signPrivateMediaURL(app, cfg, cdnURL, expiresIn)
@@ -312,6 +297,28 @@ func registerSignedURLRoutes(mux appRouteRegistrar, app *App) {
 	})
 }
 
+// privateMediaRecordRefusal is the authorization of a request for a private
+// media-CDN file: record_table and record_id name a row the caller may read,
+// that row references the file, and it vouches for the uploader. It returns
+// "" when the file may be read, else why not.
+func privateMediaRecordRefusal(r *http.Request, app *App, session *Session, path string, cfg *PlatformMediaConfig) string {
+	rt := strings.TrimSpace(r.URL.Query().Get("record_table"))
+	rid := strings.TrimSpace(r.URL.Query().Get("record_id"))
+	if rt == "" || rid == "" {
+		return "signing a private file requires its owning record: pass record_table + record_id (bm.signedUrl(path, {record:{table,id}})). The signature is authorized against that record's access policy - roles, perms, scopes, group/owner/ACL - not just a logged-in session."
+	}
+	if !authorizeRecordReadForSigning(r, app, rt, rid) {
+		return "not authorized to read the record that owns this file"
+	}
+	if !recordReferencesFile(app, rt, rid, path, cfg) {
+		return "record_table/record_id does not reference this file"
+	}
+	if !privateUploadVouched(app, session, rt, rid, privateUploadKey(app, path)) {
+		return "this record does not own the file: it was uploaded by someone the record doesn't belong to"
+	}
+	return ""
+}
+
 // authorizeRecordReadForSigning reports whether the request's session may READ
 // table/id under the FULL access model - the same decision GET /api/<table>/<id>
 // makes: access mode (anon / authed / role:a,b / perm:res.act / admin / group /
@@ -372,15 +379,44 @@ func recordReferencesFile(app *App, table, id, path string, cfg *PlatformMediaCo
 		return false
 	}
 	for _, v := range rows[0] {
-		s, isStr := v.(string)
-		if !isStr || s == "" {
-			continue
-		}
-		if gotURL, _, ok := cdnURLForServe(app, s, cfg); ok && gotURL == wantURL {
-			return true
+		for _, s := range storedFileReferences(v) {
+			if gotURL, _, ok := cdnURLForServe(app, s, cfg); ok && gotURL == wantURL {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// maxStoredFileReferences bounds the JSON list of references one column may
+// hold; a longer list names no file.
+const maxStoredFileReferences = 1000
+
+// storedFileReferences lists the file references a column value holds: the
+// whole text, and, when the text is a JSON array, each of its string
+// elements. Every check that asks whether a row names a file reads the column
+// through this, and compares each reference whole: a reference inside a longer
+// text, a comma-separated list or a nested value names nothing. Whose file it
+// is stays a separate question (uploadVouchedIn), so a list holding another
+// user's reference vouches for nothing.
+func storedFileReferences(v any) []string {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	refs := []string{s}
+	if text := strings.TrimSpace(s); strings.HasPrefix(text, "[") {
+		var list []any
+		if json.Unmarshal([]byte(text), &list) != nil || len(list) > maxStoredFileReferences {
+			return refs
+		}
+		for _, item := range list {
+			if ref, ok := item.(string); ok && ref != "" {
+				refs = append(refs, ref)
+			}
+		}
+	}
+	return refs
 }
 
 // uploadRelPath normalizes a signed-URL `path` argument to the logical path
@@ -410,8 +446,10 @@ func recordReferencesLocalFile(app *App, table, id, path string) bool {
 		return false
 	}
 	for _, v := range rows[0] {
-		if s, ok := v.(string); ok && s != "" && uploadRelPath(s) == want {
-			return true
+		for _, s := range storedFileReferences(v) {
+			if uploadRelPath(s) == want {
+				return true
+			}
 		}
 	}
 	return false

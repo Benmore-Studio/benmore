@@ -26,15 +26,57 @@ func configuredScriptHash(source string) bool {
 	return err == nil && len(decoded) == sha256.Size && base64.StdEncoding.EncodeToString(decoded) == encoded
 }
 
+// strictScriptsMode is what csp.strict_scripts selects. report sends the
+// ordinary policy and adds the strict one as a report-only header.
+type strictScriptsMode int
+
+const (
+	strictScriptsOff strictScriptsMode = iota
+	strictScriptsReport
+	strictScriptsEnforce
+)
+
+func strictScriptsModeOf(design *DesignConfig) strictScriptsMode {
+	if design == nil {
+		return strictScriptsOff
+	}
+	switch design.CSP["strict_scripts"] {
+	case "true":
+		return strictScriptsEnforce
+	case "report":
+		return strictScriptsReport
+	}
+	return strictScriptsOff
+}
+
+// strictScriptsReportPolicy is the report-only policy of an app in report
+// mode, "" for any other. It holds only what strict mode would change, so the
+// browser console names each script it would block and nothing twice.
+func strictScriptsReportPolicy(app *App, workerSrc string) string {
+	design := app.designConfig()
+	if strictScriptsModeOf(design) != strictScriptsReport {
+		return ""
+	}
+	declared := design.CSP["script_src"]
+	if declared == "" {
+		declared = design.SEO["script_src"]
+	}
+	policy := "script-src " + strictScriptSources(app, declared)
+	if workerSrc != "" {
+		policy += "; worker-src 'self' blob:"
+	}
+	return policy
+}
+
 func strictScriptsProblem(raw map[string]any) error {
 	csp, _ := raw["csp"].(map[string]any)
 	v, present := csp["strict_scripts"]
-	if !present {
+	if !present || v == "report" {
 		return nil
 	}
 	enabled, ok := v.(bool)
 	if !ok {
-		return fmt.Errorf("app.yaml: csp.strict_scripts must be true or false")
+		return fmt.Errorf("app.yaml: csp.strict_scripts must be true, false or report")
 	}
 	if !enabled {
 		return nil
@@ -47,6 +89,13 @@ func strictScriptsProblem(raw map[string]any) error {
 			}
 			if strings.ContainsAny(anyToString(val), ";,\r\n") {
 				return fmt.Errorf("app.yaml: %s.%s cannot contain directive or policy separators with strict scripts", section, k)
+			}
+			if k == "worker_src" && section == "csp" {
+				for _, source := range strings.Fields(anyToString(val)) {
+					if source != "'self'" && source != "blob:" {
+						return fmt.Errorf("app.yaml: csp.strict_scripts allows workers from this origin and blob: only. Remove %q from csp.worker_src", source)
+					}
+				}
 			}
 			if k == "script_src" {
 				if len(anyToString(val)) > 2048 {
@@ -76,7 +125,7 @@ func fixedBlockHash(tag string) string {
 
 var frameworkScripts = sync.OnceValue(func() string {
 	imports := injectSDUIImport(versionBmInternal([]byte(bmDefaultImportMap)))
-	return strings.Join([]string{"'self'", scriptHash(string(imports)), fixedBlockHash(htmxInitScript),
+	return strings.Join([]string{"'self'", scriptHash(string(imports)), fixedBlockHash(earlyErrorScript), fixedBlockHash(htmxInitScript),
 		scriptHash(TailwindConfig), scriptHash(DefaultJS), scriptHash(SSEClientScript), scriptHash(DefaultJS + SSEClientScript),
 		fixedBlockHash(analyticsConsentPrintStub)}, " ")
 })
@@ -86,6 +135,7 @@ var analyticsScripts = sync.OnceValue(func() string {
 var reloadScripts = sync.OnceValue(func() string {
 	return strings.Join([]string{scriptHash(DevReloadClientScript), scriptHash(SSEClientScript + DevReloadClientScript), scriptHash(DefaultJS + SSEClientScript + DevReloadClientScript)}, " ")
 })
+var badgeScripts = sync.OnceValue(func() string { return fixedBlockHash(builtWithBadgeScript) })
 var feedbackScripts = sync.OnceValue(func() string {
 	return fixedBlockHash(FeedbackWidgetHTML(false)) + " " + fixedBlockHash(FeedbackWidgetHTML(true))
 })
@@ -126,6 +176,9 @@ func strictScriptSources(app *App, configured string) string {
 	}
 	if devReloadClientEnabled(app) {
 		sources += " " + reloadScripts()
+	}
+	if BuiltWithBadgeHTML(app) != "" {
+		sources += " " + badgeScripts()
 	}
 	if app.FeedbackWidgetEnabled() {
 		sources += " " + feedbackScripts()

@@ -116,7 +116,7 @@ func feedbackSubmitCSRF(w http.ResponseWriter, r *http.Request, session *Session
 		_, ok = csrfOriginReason(r)
 	}
 	if !ok {
-		httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+		writeCSRFRefused(w, "invalid CSRF token")
 	}
 	return ok
 }
@@ -488,7 +488,7 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF"})
+			writeCSRFRefused(w, "invalid CSRF")
 			return
 		}
 		var body struct {
@@ -518,7 +518,7 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF"})
+			writeCSRFRefused(w, "invalid CSRF")
 			return
 		}
 		var body struct {
@@ -562,7 +562,7 @@ func registerDemoRoutes(mux appRouteRegistrar, app *App, password string) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF"})
+			writeCSRFRefused(w, "invalid CSRF")
 			return
 		}
 		reset, err := resetAppDataLocked(r.Context(), app.DB, app.Dir, func(tx sqlExecutor, reset *appResetResult) error {
@@ -758,12 +758,24 @@ func BuiltWithBadgeHTML(app *App) string {
 	return BuiltWithBenmorePill(subRef)
 }
 
+// builtWithBadgeScript puts the badge in the first corner where it covers no
+// control of the page. Nothing in it varies: strict scripts authorize it by
+// hash.
+const builtWithBadgeScript = `<script>
+(function(){
+  var el=document.currentScript.previousElementSibling;
+` + overlayPlaceJS + `
+  function place(){if(el.isConnected)bmCorner(el,16,function(c){return el.contains(c)||!!c.closest('#bm-fb-root,#bm-cookie');});}
+  place();bmWatch(el,place);
+})();
+</script>`
+
 // BuiltWithBenmorePill is the standardized "Built with Benmore" attribution
-// chip used by deployed apps: a fixed bottom-right rounded pill with the
-// Benmore logo that links STRAIGHT to benmore.ai - no popover, no
+// chip used by deployed apps: a fixed rounded pill, bottom right unless a
+// control of the page is there, with the Benmore logo that links STRAIGHT to benmore.ai - no popover, no
 // "experimental" interstitial. ref tags the inbound link (the app subdomain).
 func BuiltWithBenmorePill(ref string) string {
-	return fmt.Sprintf(`<a href="https://benmore.ai/?ref=%s" target="_blank" rel="noopener" aria-label="Built with Benmore" style="position:fixed;bottom:16px;right:16px;z-index:99996;display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:9999px;background:#fff;border:1px solid #e4e4e7;box-shadow:0 2px 8px rgba(0,0,0,0.10);text-decoration:none;color:#18181b;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;"><img src="%s" alt="" width="20" height="20" style="display:block;width:20px;height:20px;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:5px;flex-shrink:0;"/><span style="color:#52525b;font:500 12px/1 system-ui,-apple-system,sans-serif;">Built with Benmore</span></a>`, ref, benmoreLogoDataURI)
+	return fmt.Sprintf(`<a href="https://benmore.ai/?ref=%s" target="_blank" rel="noopener" aria-label="Built with Benmore" style="position:fixed;bottom:16px;right:16px;z-index:99996;display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:9999px;background:#fff;border:1px solid #e4e4e7;box-shadow:0 2px 8px rgba(0,0,0,0.10);text-decoration:none;color:#18181b;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;"><img src="%s" alt="" width="20" height="20" style="display:block;width:20px;height:20px;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:5px;flex-shrink:0;"/><span style="color:#52525b;font:500 12px/1 system-ui,-apple-system,sans-serif;">Built with Benmore</span></a>`, ref, benmoreLogoDataURI) + builtWithBadgeScript
 }
 
 // FeedbackWidgetHTML renders the floating feedback widget. testing controls
@@ -977,6 +989,7 @@ func FeedbackWidgetHTML(testing bool) string {
   window.bmfbScreenshot=function(){bmfbCloseSidebar();setTimeout(openScreenshotInput,260);};
 
   // --- Draggable + minimizable FAB ---
+` + overlayPlaceJS + `
   var FB_POS='bm:fb:pos', FB_MIN='bm:fb:min';
   function clampX(x){var w=$('bm-feedback-btn');var bw=w?w.offsetWidth:44;return Math.max(4,Math.min(x,window.innerWidth-bw-4));}
   function clampY(y){var w=$('bm-feedback-btn');var bh=w?w.offsetHeight:44;return Math.max(4,Math.min(y,window.innerHeight-bh-4));}
@@ -998,13 +1011,17 @@ func FeedbackWidgetHTML(testing bool) string {
     }
   }
   // Apply saved position + minimized state to the (possibly re-injected) node.
+  // A place the person dragged it to wins; until then it takes the first
+  // corner where it covers no control of the page.
+  function placeFab(){
+    var wrap=$('bm-feedback-btn'),p=null;
+    if(!wrap)return;
+    try{p=JSON.parse(localStorage.getItem(FB_POS)||'null');}catch(_){}
+    if(p&&typeof p.left==='number'){wrap.style.left=clampX(p.left)+'px';wrap.style.top=clampY(p.top)+'px';wrap.style.right='auto';wrap.style.bottom='auto';}
+    else bmCorner(wrap,18,function(el){return !!el.closest('#bm-fb-root,#bm-cookie');});
+  }
   function applyFabState(){
-    var wrap=$('bm-feedback-btn');
-    if(wrap){
-      try{var p=JSON.parse(localStorage.getItem(FB_POS)||'null');
-        if(p&&typeof p.left==='number'){wrap.style.left=clampX(p.left)+'px';wrap.style.top=clampY(p.top)+'px';wrap.style.right='auto';wrap.style.bottom='auto';}
-      }catch(_){}
-    }
+    placeFab();
     setMinimized(isMin(),false);
   }
   // Bind drag once per fresh fab node.
@@ -1265,6 +1282,7 @@ func FeedbackWidgetHTML(testing bool) string {
   if(window.MutationObserver){
     var mo=new MutationObserver(function(){if(!$('bm-feedback-btn'))ensure();});
     try{mo.observe(document.body,{childList:true});}catch(_){}
+    bmWatch({contains:function(el){return !!(el.closest&&el.closest('#bm-fb-root'));}},placeFab);
   }
 })();
 </script>`

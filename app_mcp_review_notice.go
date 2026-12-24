@@ -35,6 +35,10 @@ func appMCPConnectorWithheldNotice(dir string) string {
 	if err := validateAppMCPDigests(dir, manifest); err == nil {
 		return ""
 	}
+	if appMCPStarterUntouched(data, manifest) {
+		return "This app has the starter mcp.yaml and serves no connector to anyone; delete it (`benmore delete-file mcp.yaml`) if you need none, or run `benmore mcp review <appdir> --reviewed` and push mcp.yaml to turn it on." +
+			appMCPUnpulledSourcesNote(dir, manifest)
+	}
 	return "The change is live, but this app's MCP connector is off: mcp.yaml's review no longer matches the source. " +
 		"If the app serves an MCP connector, review the change, run `benmore mcp review <appdir> --reviewed`, then push mcp.yaml. " +
 		"If it doesn't, delete mcp.yaml (`benmore delete-file mcp.yaml`)." + appMCPUnpulledSourcesNote(dir, manifest)

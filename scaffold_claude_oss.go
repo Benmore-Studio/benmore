@@ -72,7 +72,7 @@ them, so check JavaScript, forms and layout in a real browser yourself.
 // wording lives here and the hosted wording in the hosted template.
 const (
 	// app.yaml, after `testing: true   # `.
-	scaffoldTestingFlagNote = `feedback flag widget (+ demo password gate if set); set false for a live app`
+	scaffoldTestingFlagNote = `feedback widget on every page; set false for a live app`
 
 	// static/partials/head.html, above the icon link.
 	scaffoldFaviconNote = `<!-- Without an icon link the browser asks for /favicon.ico and logs a 404

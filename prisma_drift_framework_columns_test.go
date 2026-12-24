@@ -59,6 +59,22 @@ func TestDetectSchemaDriftSkipsBlindIndexSibling(t *testing.T) {
 	if len(drifts) != 1 || drifts[0].Kind != "extra_column" || drifts[0].Column != "legacy_note" {
 		t.Fatalf("drifts = %+v, want only customers.legacy_note", drifts)
 	}
+	// Status, the promote preview and the load's own log read these two, which
+	// advise dropping what they list.
+	tables := ParseCreateTables(EmitSQL(models))
+	diff, err := DiffSchema(app.DB, tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planMigration(app.DB, tables, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, retained := range map[string][]string{"DiffSchema": diff.Retained, "planMigration": plan.result.Retained} {
+		if len(retained) != 1 || !strings.HasPrefix(retained[0], "customers.legacy_note"+retainedUndeclaredMarker) {
+			t.Fatalf("%s retained = %q, want only customers.legacy_note", name, retained)
+		}
+	}
 }
 
 // TestDetectSchemaDriftSkipsCustomFields: a custom field added through

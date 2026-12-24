@@ -32,6 +32,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -244,6 +245,27 @@ func memberOfReferenceWarnings(dir string, access *AccessConfig) []string {
 		}
 	}
 	return out
+}
+
+// groupActiveFieldWarning names a groups.active_field the membership table does
+// not have: no membership is live then (membershipLiveConds), so every member
+// loses their tenant with no error anywhere.
+func groupActiveFieldWarning(group *GroupConfig, view wsRoomSchemaView) string {
+	if group == nil || !membershipIdentRe.MatchString(group.ActiveField) || !view.hasTable(group.Table) || !view.missingColumn(group.Table, group.ActiveField) {
+		return ""
+	}
+	known := ""
+	if cols := view.columnList(group.Table); cols != "" {
+		known = fmt.Sprintf(" (%s columns: %s)", group.Table, cols)
+	}
+	return fmt.Sprintf("app.yaml: groups.active_field %s is not a column of %s%s, so no membership is active: every member loses access to their tenant. Add the field to schema.prisma first (with `@default(true)`, so existing members stay active), or remove active_field.", group.ActiveField, group.Table, known)
+}
+
+// logGroupActiveField logs groupActiveFieldWarning for the live database.
+func logGroupActiveField(db rowQuerier, group *GroupConfig) {
+	if msg := groupActiveFieldWarning(group, liveWSRoomSchema(db)); msg != "" {
+		log.Printf("WARNING: %s", msg)
+	}
 }
 
 // sourceCreatedRelations are the tables and views (folded names) that the

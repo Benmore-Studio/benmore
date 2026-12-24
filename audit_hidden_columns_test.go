@@ -44,3 +44,51 @@ func TestAuditLogRedactsHiddenColumns(t *testing.T) {
 		}
 	}
 }
+
+// app.yaml audit: mask: records a column as changed without its value, in the
+// row and in its old_ delta; every other column, and the entry, stay.
+func TestAuditMaskHidesTheNamedColumns(t *testing.T) {
+	app, mux, admin, cleanup := adminPanelApp(t)
+	defer cleanup()
+	EnsureAuditLogTable(app.DB)
+	app.Design = designFromAppYAML(map[string]any{"audit": map[string]any{"mask": map[string]any{"Patients": []any{"Diagnosis_Note"}}}})
+	row := map[string]any{"id": 1, "diagnosis_note": "private text", "old_diagnosis_note": "earlier text", "ward": "north"}
+	LogAudit(app, "update", "patients", "1", nil, row, row)
+	LogAudit(app, "update", "wards", "1", nil, nil, map[string]any{"diagnosis_note": "other table"})
+	body := crudScopeRequest(t, mux, http.MethodGet, "/api/_audit", admin, nil).Body.String()
+	if strings.Contains(body, "private text") || strings.Contains(body, "earlier text") {
+		t.Errorf("the audit log holds a masked value: %s", body)
+	}
+	for _, want := range []string{`\"diagnosis_note\":\"[hidden]\"`, `\"old_diagnosis_note\":\"[hidden]\"`, `\"ward\":\"north\"`, "other table"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the audit log lost %s: %s", want, body)
+		}
+	}
+	if row["diagnosis_note"] != "private text" {
+		t.Error("the caller's row was changed")
+	}
+}
+
+func TestAuditMaskSectionIsCheckedWhenWritten(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "schema.prisma", "model Patient {\n  id Int @id @default(autoincrement())\n  diagnosisNote String?\n}\n")
+	for section, want := range map[string]string{
+		"{ mask: { patients: [diagnosis_note] } }":                   "",
+		"{ mask: { patients: [diagnosis_note] }, exclude: [wards] }": "audit.exclude is not read",
+		"{ mask: { patients: [diagnosis] } }":                        `audit.mask.patients names "diagnosis"`,
+		"{ mask: { patient: [diagnosis_note] } }":                    `audit.mask names the table "patient"`,
+		"{ mask: { patients: diagnosis_note } }":                     "audit.mask.patients must be a list",
+		"{ mask: [patients] }":                                       "audit.mask must be a mapping",
+		"off":                                                        "audit must be a mapping",
+	} {
+		content := "site_name: Clinic\naudit: " + section + "\n"
+		got := ValidateOnWriteIn(dir, "app.yaml", content)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: got %q, want %q", section, got, want)
+		}
+		// A deployed file with the same section still loads.
+		if _, _, err := parseAppConfigDocument([]byte(content)); err != nil {
+			t.Errorf("%s: the load refuses it: %v", section, err)
+		}
+	}
+}

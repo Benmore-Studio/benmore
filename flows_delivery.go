@@ -64,7 +64,7 @@ func execStepEnqueue(ctx *FlowContext, step *FlowStep) error {
 	delete(payload, flowRequestBodyPayloadField)
 	// A payload value computed from request input is still request input in
 	// the job flow. Carry the taint across the queue the same way an async
-	// HTTP flow does (executeFlowJob → takeFlowRequestKeys), written after
+	// HTTP flow does (runFlowJob → takeFlowRequestKeys), written after
 	// the copy so no `with:` key can forge or clear it.
 	if len(tainted) > 0 {
 		sort.Strings(tainted)
@@ -391,6 +391,9 @@ func resolveEmailBody(ctx *FlowContext, email *FlowEmail) (html, text string, er
 			break
 		}
 		if !found {
+			if strings.Contains(tmpl, "{{") {
+				return "", "", fmt.Errorf("email step: template %q: %s", tmpl, emailTemplateNameAdvice)
+			}
 			return "", "", fmt.Errorf("email step: template %q not found (tried %s)", tmpl, strings.Join(candidates, ", "))
 		}
 	}

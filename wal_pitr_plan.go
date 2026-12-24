@@ -14,7 +14,9 @@ import (
 type walPITRPlan struct {
 	Generation  string
 	SnapshotKey string
-	SegmentKeys []string
+	// MaxSnapshotBytes bounds the decompressed snapshot (0: no bound of its own).
+	MaxSnapshotBytes int64
+	SegmentKeys      []string
 }
 
 func chooseWALPITRPlan(objs []S3Object, sub string, asOf time.Time) (walPITRPlan, bool) {

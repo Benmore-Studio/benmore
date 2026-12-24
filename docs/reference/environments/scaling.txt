@@ -1,0 +1,5 @@
+An app is one SQLite database with one writer. Reads run beside each other and beside a write; writes run one after another. On the hosted platform an instance is one process on one machine, and its room to grow is a larger limit for that instance (api(at:'recovery') memory_limit), not more instances.
+
+Self-hosted, several `benmore serve` processes can share one app directory on ONE machine when each is started with `BENMORE_CLUSTER=true`: realtime table events and rate limits are then shared through the database. They still share its one writer. WebSocket room messages reach only members connected to the same process (api(at:'websocket')). Several machines cannot share the database: SQLite's locks and its write-ahead log need one machine, and a network file system does not provide them. There is no Postgres or MySQL backend: a `postgres://` DATABASE_URL stops the start.
+
+What to do before the writer is the limit: keep transactions short, send slow work to a job (api(at:'async-flows')), write many rows in one statement or one import, and index what the list filters use (api(at:'scoping') automatic_indexes).

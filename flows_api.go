@@ -6,20 +6,38 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	neturl "net/url"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
-const maxAPIResponseBody = 1 << 20
+// An answer is held in memory and in the run's values, so a call reads
+// apiResponseDefaultBytes unless the step raises it with `with.max_bytes`.
+const (
+	apiResponseDefaultBytes = 1 << 20
+	apiResponseMaxBytes     = 8 << 20
+)
+
+func (api *FlowAPICall) responseLimit() int64 {
+	if api.MaxBytes > 0 {
+		return api.MaxBytes
+	}
+	return apiResponseDefaultBytes
+}
 
 func execStepAPI(ctx *FlowContext, step *FlowStep) error {
-	return execStepAPIWithClient(ctx, step, ctx.apiClient)
+	return execStepAPIWithClient(ctx, step, ctx.outboundClient())
 }
 
 func execStepAPIWithClient(ctx *FlowContext, step *FlowStep, client *http.Client) error {
@@ -55,6 +73,9 @@ func apiRequestURL(ctx *FlowContext, api *FlowAPICall, literalQuery map[string]s
 }
 
 func buildAPIRequestURL(ctx *FlowContext, api *FlowAPICall, literalQuery map[string]string) (string, error) {
+	if api.nextPageURL != "" {
+		return api.nextPageURL, nil // from an answer: whole, and never a template
+	}
 	secrets, derived := apiCallCarriesSecrets(api), ""
 	if !secrets {
 		derived = ctx.apiCallSecretRef(api)
@@ -181,15 +202,15 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 	}
 
 	// SSRF protection: block requests to private/internal IPs.
-	if isPrivateURL(url) {
-		return fmt.Errorf("SECURITY: blocked API request to private URL: %s", url)
+	if err := flowOutboundURLError(ctx, "api", "API request", url); err != nil {
+		return err
 	}
 	if err := requestContext.Err(); err != nil {
 		return fmt.Errorf("api %s: %w", url, err)
 	}
 
 	// bodyBytes is captured for signers that hash the payload (AWS sigv4 etc.).
-	bodyBytes, hasBody, contentType, err := apiRequestBody(ctx, api)
+	bodyBytes, hasBody, contentType, err := apiRequestBody(ctx, requestContext, api)
 	if err != nil {
 		return fmt.Errorf("api %s: %w", url, err)
 	}
@@ -217,7 +238,7 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 
 	if api.Auth != "" {
 		auth := interpolateCtx(api.Auth, ctx)
-		req.Header.Set("Authorization", auth)
+		req.Header.Set("Authorization", ctx.oauthTokens.reveal(auth))
 	}
 	for k, v := range api.Headers {
 		if apiMethodOverrideHeader(k) {
@@ -225,7 +246,7 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 				return fmt.Errorf("api %s: header %s would let request input %q pick the upstream method; a method-override header must be a literal or env value (write the method in `method:`)", url, k, key)
 			}
 		}
-		req.Header.Set(k, interpolateCtx(v, ctx))
+		req.Header.Set(k, ctx.oauthTokens.reveal(interpolateCtx(v, ctx)))
 	}
 
 	// Pluggable outbound signing - interpolates bindings against the
@@ -303,7 +324,8 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBody+1))
+	maxBody := api.responseLimit()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if resp.StatusCode >= 500 {
 		RecordFailure(host)
 	} else {
@@ -312,13 +334,14 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 	if err != nil {
 		return flowOutboundTransportError(fmt.Errorf("api %s response read: %w", url, err))
 	}
-	if len(respBody) > maxAPIResponseBody {
-		return fmt.Errorf("api %s response exceeds the %d-byte limit", url, maxAPIResponseBody)
+	if int64(len(respBody)) > maxBody {
+		return fmt.Errorf("api %s response exceeds the %d-byte limit (`with.max_bytes` raises it, up to %d)", url, maxBody, apiResponseMaxBytes)
 	}
 	if err := requestContext.Err(); err != nil {
 		return fmt.Errorf("api %s: %w", url, err)
 	}
 
+	respBody = ctx.oauthTokens.conceal(respBody)
 	if resp.StatusCode >= 400 && !apiHandlesStatus(api, resp.StatusCode) {
 		return flowOutboundStatusError(resp.StatusCode, fmt.Errorf("api %s returned %d: %s", url, resp.StatusCode, string(respBody[:min(len(respBody), 200)])))
 	}
@@ -346,11 +369,11 @@ func execAPIRequestWithClient(ctx *FlowContext, step *FlowStep, api *FlowAPICall
 }
 
 // apiRequestBody renders an outbound call's body: `json:` (a map, a list or
-// one reference), `form:` or a text `body:`, in that order. hasBody is false
+// one reference), `body_upload:`, `form:` or a text `body:`, in that order. hasBody is false
 // when the call declares none; contentType is the default the call sends
 // (an author's Content-Type header replaces it). Shared by `run: api` and
 // `run: proxy`.
-func apiRequestBody(ctx *FlowContext, api *FlowAPICall) (body []byte, hasBody bool, contentType string, err error) {
+func apiRequestBody(ctx *FlowContext, requestContext context.Context, api *FlowAPICall) (body []byte, hasBody bool, contentType string, err error) {
 	contentType = "application/json"
 	switch {
 	case api.JSON != nil:
@@ -369,6 +392,10 @@ func apiRequestBody(ctx *FlowContext, api *FlowAPICall) (body []byte, hasBody bo
 		if body, err = json.Marshal(flowResponseValue(ctx, resolveJSONValue(api.JSONRef, ctx))); err != nil {
 			return nil, false, "", fmt.Errorf("json body: %w", err)
 		}
+	case api.BodyUpload != nil:
+		if body, contentType, err = apiUploadBody(ctx, requestContext, api.BodyUpload); err != nil {
+			return nil, false, "", fmt.Errorf("body_upload: %w", err)
+		}
 	case api.Form != nil:
 		body = apiFormBody(ctx, api.Form)
 		contentType = "application/x-www-form-urlencoded"
@@ -378,6 +405,37 @@ func apiRequestBody(ctx *FlowContext, api *FlowAPICall) (body []byte, hasBody bo
 		return nil, false, contentType, nil
 	}
 	return body, true, contentType, nil
+}
+
+// apiBodyUploadMaxBytes bounds the file one call sends; it is held in memory
+// and hashed by a signer.
+const apiBodyUploadMaxBytes = 10 << 20
+
+// apiUploadBody reads the private upload a call sends as its body, with its
+// content type. The bytes leave the app, so the rules are the strict ones of
+// the steps that read a private file (flows_upload_owner.go): the named row
+// must reference the file and vouch for its uploader, and when request input
+// chose the file or the row, the caller must be able to read that row.
+func apiUploadBody(ctx *FlowContext, requestContext context.Context, upload *FlowBodyUpload) ([]byte, string, error) {
+	path := strings.TrimSpace(interpolateCtx(upload.Path, ctx))
+	if upload.Record == nil {
+		return nil, "", errors.New("needs `record:` naming the row that owns the file")
+	}
+	id := strings.TrimSpace(interpolateCtx(upload.Record.ID, ctx))
+	if err := flowOutboundMissingRefs(ctx, "api"); err != nil {
+		return nil, "", err
+	}
+	if why := pdfStepUploadRefusal(ctx, "api", upload.Record, path); why != "" {
+		return nil, "", fmt.Errorf("refused: %s", why)
+	}
+	if (ctx.taintedRef(upload.Path) != "" || ctx.taintedRef(upload.Record.ID) != "") && !flowCallerCanReadRecord(ctx, upload.Record.Table, id) {
+		return nil, "", errors.New("refused: the caller cannot read the record that owns the file")
+	}
+	data, logical, err := readAppPrivateStorageContext(ctx, requestContext, path, apiBodyUploadMaxBytes)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, cmp.Or(mime.TypeByExtension(filepath.Ext(logical)), "application/octet-stream"), nil
 }
 
 // apiMethodOverrideHeaders make many servers (Express method-override,
@@ -418,6 +476,10 @@ func apiHandlesStatus(api *FlowAPICall, status int) bool {
 	return false
 }
 
+// execStepAPIPaginatedWithClient repeats the step's call until the upstream
+// has no more pages and collects one list. `complete` says whether it got
+// there: false when max_pages ended the loop while there was, or may have
+// been, another page, and when a page answered a handled status.
 func execStepAPIPaginatedWithClient(ctx *FlowContext, step *FlowStep, client *http.Client) error {
 	pag := step.API.Paginate
 	strategy := pag.Strategy
@@ -433,19 +495,13 @@ func execStepAPIPaginatedWithClient(ctx *FlowContext, step *FlowStep, client *ht
 	if maxPages > flowPaginateMaxPages {
 		maxPages = flowPaginateMaxPages
 	}
-	itemsField := pag.ItemsField
-	if itemsField == "" {
-		itemsField = "$.items" // sensible default
-	}
+	itemsField := stringOr(pag.ItemsField, "$.items")
 
 	// Each page is sent from this copy with Paginate cleared, so the
 	// single-shot path runs and step.API itself is never written.
 	iterAPI := *step.API
 	iterAPI.Paginate = nil
 
-	var accum []any
-	var lastStatus int
-	pagesFetched := 0
 	// Pages count from 1 unless the step says where its upstream starts;
 	// an explicit `page_start: 0` is a start like any other, so a
 	// zero-based upstream keeps its first page.
@@ -453,35 +509,52 @@ func execStepAPIPaginatedWithClient(ctx *FlowContext, step *FlowStep, client *ht
 	if pag.PageStartSet && pag.PageStart >= 0 {
 		page = pag.PageStart
 	}
-	cursor := ""
-	// Without a cursor_field there is nowhere to read the next cursor: the
-	// step would read one page and report success as if that were
-	// everything, so it fails instead.
-	if strategy == "cursor" && strings.TrimSpace(pag.CursorField) == "" {
-		return fmt.Errorf("paginate: the cursor strategy needs `cursor_field`, the dotted path of the next cursor in each answer (for example `cursor_field: $.next_cursor`); without it only the first page could be read. For numbered pages set `strategy: page`")
+	// next is what the last answer said comes after it: a cursor or a URL.
+	next, nextField, firstURL := "", "", ""
+	switch strategy {
+	case "page", "offset":
+	case "cursor":
+		// Without a cursor_field there is nowhere to read the next cursor: the
+		// step would read one page and report success as if that were
+		// everything, so it fails instead.
+		if nextField = strings.TrimSpace(pag.CursorField); nextField == "" {
+			return fmt.Errorf("paginate: the cursor strategy needs `cursor_field`, the dotted path of the next cursor in each answer (for example `cursor_field: $.next_cursor`); without it only the first page could be read. For numbered pages set `strategy: page`")
+		}
+	case "next_url":
+		if nextField = strings.TrimSpace(pag.NextField); nextField == "" {
+			return fmt.Errorf("paginate: the next_url strategy needs `next_field`, the dotted path of the next page's URL in each answer (for example `next_field: $.links.next`)")
+		}
+		firstURL = apiRequestURL(ctx, step.API, nil)
+	default:
+		return fmt.Errorf("paginate: unknown strategy %q (use 'cursor', 'page', 'offset' or 'next_url')", strategy)
 	}
 
-	for i := 0; i < maxPages; i++ {
+	accum := []any{}
+	var first, last map[string]any
+	lastStatus, pagesFetched, complete := 0, 0, false
+	for i := 0; i < maxPages && !complete; i++ {
 		// The cursor comes from the upstream's response: it is sent as a
 		// literal value, never interpolated as a template.
 		literal := map[string]string{}
 		switch strategy {
 		case "cursor":
-			cp := pag.CursorParam
-			if cp == "" {
-				cp = "cursor"
-			}
-			if cursor != "" {
-				literal[cp] = cursor
+			if next != "" {
+				literal[stringOr(pag.CursorParam, "cursor")] = next
 			}
 		case "page":
-			pp := pag.PageParam
-			if pp == "" {
-				pp = "page"
+			literal[stringOr(pag.PageParam, "page")] = strconv.Itoa(page)
+		case "offset":
+			// What has been received, not pages times a size: an upstream
+			// that caps its pages below the asked size is still read whole.
+			literal[stringOr(pag.OffsetParam, "offset")] = strconv.Itoa(len(accum))
+		case "next_url":
+			if next != "" {
+				url, err := paginateNextURL(firstURL, next)
+				if err != nil {
+					return err
+				}
+				iterAPI.nextPageURL = url
 			}
-			literal[pp] = fmt.Sprintf("%d", page)
-		default:
-			return fmt.Errorf("paginate: unknown strategy %q (use 'cursor' or 'page')", strategy)
 		}
 
 		// One single-shot request per page, on a copy of the call so the
@@ -499,66 +572,96 @@ func execStepAPIPaginatedWithClient(ctx *FlowContext, step *FlowStep, client *ht
 		}
 		ctx.DataMu.Unlock()
 
-		items, cur, status := extractPageItems(envelope, itemsField, pag.CursorField)
+		body, status := apiEnvelopeJSON(envelope)
 		lastStatus = status
-		if len(items) == 0 {
-			break
+		last = withoutJSONPath(body, itemsField)
+		if first == nil {
+			first = last
+		}
+		if apiHandlesStatus(step.API, status) {
+			break // an answer about the request, not a page of the list
+		}
+		items, _ := lookupJSONPath(body, itemsField).([]any)
+		next = ""
+		if nextField != "" {
+			if v := lookupJSONPath(body, nextField); v != nil {
+				next = valueText(v)
+			}
+		}
+		if len(items) == 0 || nextField != "" && next == "" {
+			complete = true
 		}
 		accum = append(accum, items...)
-		if strategy == "cursor" {
-			if cur == "" {
-				break // upstream done
-			}
-			cursor = cur
-		} else {
-			page++
-		}
+		page++
 	}
 
 	// Set the accumulated output. Overwrites the single-shot envelope.
 	if step.Name != "" {
-		out := map[string]any{
+		ctx.setStepOutput(step.Name, map[string]any{
 			"items":         accum,
 			"pages_fetched": pagesFetched,
 			"item_count":    len(accum),
 			"last_status":   lastStatus,
-		}
-		ctx.setStepOutput(step.Name, out)
+			"complete":      complete,
+			"first":         first,
+			"last":          last,
+		})
 	}
 	return nil
 }
 
-// extractPageItems pulls (items, nextCursor, statusCode) out of an
-// API-step envelope based on the configured JSON paths. Lenient about
-// shape: items_field can point at a top-level array or a nested one;
-// cursor_field is treated as a plain dotted path under the JSON body.
-// Returns zero items when paths don't resolve - the paginator treats
-// that as "we're done."
-func extractPageItems(envelope any, itemsField, cursorField string) ([]any, string, int) {
+func stringOr(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+// paginateNextURL is the next page's address as the upstream's answer names
+// it, absolute or relative to the first request. The call carries the app's
+// credentials, so it must stay on the first request's scheme and host; the
+// request itself is checked against private addresses again like every other
+// (execAPIRequestWithClient).
+func paginateNextURL(first, next string) (string, error) {
+	base, err := neturl.Parse(first)
+	if err != nil {
+		return "", fmt.Errorf("paginate: %w", err)
+	}
+	u, err := base.Parse(strings.TrimSpace(next))
+	if err != nil {
+		return "", fmt.Errorf("paginate: the next page's URL in the answer cannot be read: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, base.Scheme) || !strings.EqualFold(u.Host, base.Host) || u.User != nil {
+		return "", fmt.Errorf("paginate: the answer names a next page on another scheme or host (%s://%s); it is not requested, because the call carries this app's headers", u.Scheme, u.Host)
+	}
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+// apiEnvelopeJSON is the decoded JSON body and the status of one call's
+// stored answer.
+func apiEnvelopeJSON(envelope any) (body any, status int) {
 	envMap, _ := envelope.(map[string]any)
-	if envMap == nil {
-		return nil, "", 0
+	status, _ = envMap["status"].(int)
+	return envMap["json"], status
+}
+
+// withoutJSONPath copies a JSON object without the value at path, so what an
+// answer says beside its list (a total, the next cursor, an error) can be kept
+// without holding the list twice. An answer that is not an object has none.
+func withoutJSONPath(body any, path string) map[string]any {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return map[string]any{}
 	}
-	status, _ := envMap["status"].(int)
-	body, _ := envMap["json"]
-	if body == nil {
-		// Try parsing the raw body if json didn't pre-parse.
-		if raw, ok := envMap["body"].(string); ok && raw != "" {
-			var parsed any
-			if unmarshalJSONExact([]byte(raw), &parsed) == nil {
-				body = parsed
-			}
-		}
+	head, rest, nested := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(path, "$"), "."), ".")
+	out := maps.Clone(m)
+	if child, ok := m[head].(map[string]any); ok && nested {
+		out[head] = withoutJSONPath(child, rest)
+	} else {
+		delete(out, head)
 	}
-	items := lookupJSONPath(body, itemsField)
-	itemsSlice, _ := items.([]any)
-	cursor := ""
-	if cursorField != "" {
-		if v := lookupJSONPath(body, cursorField); v != nil {
-			cursor = valueText(v)
-		}
-	}
-	return itemsSlice, cursor, status
+	return out
 }
 
 // lookupJSONPath is a tiny dotted-path resolver: "$.foo.bar" reads
@@ -602,6 +705,9 @@ func buildAPIResponseEnvelope(statusCode int, header http.Header, respBody []byt
 	var parsed any
 	if err := unmarshalJSONExact(respBody, &parsed); err == nil {
 		envelope["json"] = parsed
+		if len(respBody) > apiResponseDefaultBytes {
+			delete(envelope, "body") // `json` holds it; not twice in memory
+		}
 		if m, ok := parsed.(map[string]any); ok {
 			for k, v := range m {
 				if _, taken := envelope[k]; !taken {
@@ -699,8 +805,8 @@ func execStepWebhook(ctx *FlowContext, step *FlowStep) error {
 	}
 
 	// SSRF protection: block requests to private/internal IPs
-	if isPrivateURL(url) {
-		return fmt.Errorf("SECURITY: blocked webhook to private URL: %s", url)
+	if err := flowOutboundURLError(ctx, "webhook", "webhook", url); err != nil {
+		return err
 	}
 
 	// The breaker run: api uses, keyed by app and host: a dead endpoint is not
@@ -720,9 +826,9 @@ func execStepWebhook(ctx *FlowContext, step *FlowStep) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	// ctx.apiClient is the per-run native-test transport (nil in production:
-	// the strict SSRF-guarded client). The private-URL check above stays.
-	client := ctx.apiClient
+	// Only a test run has a client of its own; nil is the strict SSRF-guarded
+	// one. The private-URL check above stays.
+	client := ctx.outboundClient()
 	if client == nil {
 		client = safeHTTPClientStrict(flowWebhookTimeout)
 	}
@@ -745,11 +851,36 @@ func execStepWebhook(ctx *FlowContext, step *FlowStep) error {
 	return nil
 }
 
+// flowOutboundURLError refuses a URL that is not proved public
+// (outboundURLCheck) and says why: a value it is built from is missing, it is
+// no absolute address, its host does not resolve, or it names a private
+// address. Every one of them fails closed; only the message differs.
+func flowOutboundURLError(ctx *FlowContext, kind, call, url string) error {
+	refused := ctx.App.outboundRefusal(url)
+	if refused == nil {
+		return nil
+	}
+	if err := flowOutboundMissingRefs(ctx, kind); err != nil {
+		return err
+	}
+	if strings.TrimSpace(url) == "" {
+		return fmt.Errorf("%s: the url is empty, so nothing was sent; the value it is built from is not set", kind)
+	}
+	u, err := neturl.Parse(url)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return fmt.Errorf("SECURITY: blocked %s: %s is not an absolute http(s) URL; nothing was sent", call, url)
+	}
+	if errors.Is(refused, errOutboundUnresolved) {
+		return fmt.Errorf("%s: the host %s did not resolve; nothing was sent", kind, u.Hostname())
+	}
+	return fmt.Errorf("SECURITY: blocked %s to private URL: %s", call, url)
+}
+
 // The dispatcher's post-step check cannot undo an external effect. Call this
 // after rendering all inputs, before signing/token exchange or delivery.
 func flowOutboundMissingRefs(ctx *FlowContext, kind string) error {
 	if missing := ctx.takeMissingRefs(); len(missing) > 0 {
-		return fmt.Errorf("%s: nothing was sent: %s had no value in scope", kind, strings.Join(missing, ", "))
+		return fmt.Errorf("%s: nothing was sent: %s "+flowNoValueText, kind, strings.Join(missing, ", "))
 	}
 	return nil
 }

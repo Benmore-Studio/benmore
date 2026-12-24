@@ -43,7 +43,7 @@ func ghaProxyViolation(file FlowFileGHA) string {
 	background := ""
 	switch {
 	case file.On.Request == nil:
-		background = "a scheduled or data-event flow has no HTTP caller to answer"
+		background = "a queued, scheduled or data-event flow has no HTTP caller to answer"
 	case strings.EqualFold(strings.TrimSpace(file.On.Request.Mode), "async"):
 		background = "under `mode: async` the caller already got its 202 and job id before the step runs"
 	}

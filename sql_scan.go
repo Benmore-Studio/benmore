@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -952,6 +953,20 @@ func sqliteTokenLen(z string) (int, sqliteTokenClass) {
 		return 2, sqliteTokenParsed
 	}
 	return 1, sqliteTokenParsed // one-byte punctuation, or a byte SQLite refuses
+}
+
+// sqliteHasBareWord reports whether SQLite would read one of words (upper
+// case) as a bare word of text: outside comments, strings, quoted names and
+// parameters, by its own token boundaries. text holds no NUL.
+func sqliteHasBareWord(text string, words ...string) bool {
+	for len(text) > 0 {
+		n, class := sqliteTokenLen(text)
+		if class == sqliteTokenParsed && slices.Contains(words, strings.ToUpper(text[:n])) {
+			return true
+		}
+		text = text[n:]
+	}
+	return false
 }
 
 func sqliteIsSpace(b byte) bool { return b == ' ' || (b >= '\t' && b <= '\r') }

@@ -1356,17 +1356,24 @@ export function Forgot(target, opts = {}) {
   });
   return { destroy: () => { el.innerHTML = ''; } };
 }
-// Reset(target, { token? }) - POST /reset-password { token, password }
+// Reset(target, { token? }) - POST /reset-password { token, password, confirm }.
+// A dead link says so before a new password is typed.
 export function Reset(target, opts = {}) {
   const el = resolveEl(target);
   const token = opts.token || new URLSearchParams(location.search).get('token') || '';
-  el.innerHTML = formShell(skinField('password', 'New password', { type: 'password', required: true }), 'Reset password') + `<div data-bm-ok class="text-sm text-green-600 mt-2" hidden>Password updated. <a href="/login.html" class="underline">Sign in</a></div>`;
+  el.innerHTML = formShell(skinField('password', 'New password', { type: 'password', required: true }) + skinField('confirm', 'Repeat the new password', { type: 'password', required: true }), 'Reset password') + `<div data-bm-ok class="text-sm text-green-600 mt-2" hidden>Password updated. <a href="/login.html" class="underline">Sign in</a></div>`;
   const form = el.querySelector('form'), errEl = el.querySelector('[data-bm-error]'), ok = el.querySelector('[data-bm-ok]');
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); errEl.hidden = true;
-    try { await bm.api.post('/reset-password', { token, password: new FormData(form).get('password') }); ok.hidden = false; form.querySelector('button').disabled = true; }
+    const fd = new FormData(form);
+    try { await bm.api.post('/reset-password', { token, password: fd.get('password'), confirm: fd.get('confirm') }); ok.hidden = false; form.querySelector('button').disabled = true; }
     catch (ex) { errEl.textContent = ex?.message || 'Reset failed'; errEl.hidden = false; }
   });
+  bm.api.get('/api/_auth/reset-password?token=' + encodeURIComponent(token)).then((link) => {
+    if (link?.valid !== false) return;
+    errEl.textContent = 'This reset link is invalid or has expired. Request a new one.'; errEl.hidden = false;
+    form.querySelector('button').disabled = true;
+  }).catch(() => {}); // unknown: the submit decides
   return { destroy: () => { el.innerHTML = ''; } };
 }
 // ProfileForm(target, { onSaved? }) - GET/PATCH /api/_auth/profile
@@ -1415,7 +1422,8 @@ export async function MfaSetup(target, opts = {}) {
       catch (ex) { pwErr.textContent = ex?.message || 'Could not start 2FA setup'; pwErr.hidden = false; return; }
       const codes = Array.isArray(res.backup_codes) ? res.backup_codes : [];
       el.innerHTML = `<div data-bm-mfa class="space-y-3">
-      <div class="text-sm">Add this secret to your authenticator app:</div>
+      ${/^data:image\/png;base64,/.test(res.qr_png || '') ? `<div class="text-sm">Scan this with your authenticator app:</div><img data-bm-mask src="${esc(res.qr_png)}" width="200" height="200" alt="QR code of the secret below" class="rounded bg-white p-2">` : ''}
+      <div class="text-sm">${res.qr_png ? 'Or type this secret:' : 'Add this secret to your authenticator app:'}</div>
       <code data-bm-mask class="block p-2 rounded bg-zinc-100 dark:bg-zinc-800 text-sm break-all">${esc(res.secret || '')}</code>
       ${res.otpauth_uri ? `<div class="text-sm">Or this setup link:</div><code data-bm-mask class="block p-2 rounded bg-zinc-100 dark:bg-zinc-800 text-xs break-all">${esc(res.otpauth_uri)}</code>` : ''}
       ${codes.length ? `<div class="text-sm">Backup codes (shown once - store them somewhere safe; each signs you in once if you lose your authenticator):</div><code data-bm-mask class="block p-2 rounded bg-zinc-100 dark:bg-zinc-800 text-sm whitespace-pre-line">${codes.map(esc).join('\n')}</code>` : ''}
@@ -3240,68 +3248,51 @@ function csvCell(v) {
 // export reads the table page by page instead of asking for one large page.
 // EXPORT_MAX_ROWS bounds one export at 100 page requests (inside the default
 // 300-requests-per-minute budget); opts.maxRows changes it.
-const EXPORT_PAGE = 500;
 const EXPORT_MAX_ROWS = 50000;
 
-function exportQuery({ where, q }) {
-  const qs = new URLSearchParams();
-  if (where) for (const [k, v] of Object.entries(where)) qs.set(k, String(v));
-  if (q) qs.set('q', String(q));
-  return qs;
-}
-
-// exportRows reads the rows of table the caller may read with the list API's
-// keyset pages (?cursor=, id order), which stay consistent while rows are
-// added or removed during the export. The list's filters (where, q) and
-// access rules apply to every page. It stops at max rows; truncated is true
-// when rows beyond max exist.
-async function exportRows(table, filter, max) {
-  const base = exportQuery(filter);
-  base.set('limit', String(EXPORT_PAGE));
-  const rows = [];
-  let cursor = 0;
-  for (;;) {
-    const qs = new URLSearchParams(base);
-    qs.set('cursor', String(cursor));
-    const r = await bm.api.get(`/api/${table}?${qs}`);
-    const page = Array.isArray(r) ? r : (r?.data || r?.rows || []);
-    for (const row of page) {
-      if (rows.length >= max) return { rows, truncated: true };
-      rows.push(row);
+// exportRows is what an export writes: the caller's own rows, or every row of
+// table the reader may read (bm.table().all). It stops at max rows; truncated
+// is true when rows beyond max exist.
+async function exportRows(opts, max) {
+  if (opts.rows === undefined) {
+    try {
+      return { rows: await bm.table(opts.table).all({ where: opts.where, q: opts.q, maxRows: max }), truncated: false };
+    } catch (ex) {
+      if (ex?.code !== 'too_many_rows') throw ex;
+      return { rows: ex.rows, truncated: true };
     }
-    if (r?.next_cursor == null || page.length === 0) return { rows, truncated: false };
-    cursor = r.next_cursor;
   }
+  const rows = typeof opts.rows === 'function' ? await opts.rows() : opts.rows;
+  if (!Array.isArray(rows)) throw new Error('Nothing to export: rows is not a list');
+  return { rows: rows.slice(0, max), truncated: rows.length > max };
 }
 
 // exportTotal counts the rows the export would cover (null if it can't).
-async function exportTotal(table, filter) {
-  const qs = exportQuery(filter);
-  qs.set('count', 'true');
-  try {
-    const r = await bm.api.get(`/api/${table}?${qs}`);
-    return typeof r?.count === 'number' ? r.count : null;
-  } catch (_) { return null; }
+async function exportTotal(opts) {
+  if (opts.rows !== undefined) return Array.isArray(opts.rows) ? opts.rows.length : null;
+  try { return await bm.table(opts.table).count({ where: opts.where, q: opts.q }); } catch (_) { return null; }
 }
 
-// ExportButton(target, { table, columns?, where?, q?, filename?, label?, maxRows? }) - rows → CSV download.
-// Exports every row the caller can read (in id order), up to maxRows
-// (default 50,000; `limit` is accepted as an older name). An export cut at
-// that bound says so in a warning toast instead of handing over a short file.
+// ExportButton(target, { table | rows, columns?, where?, q?, filename?, label?, maxRows? }) - rows → CSV download.
+// With table it exports every row the caller can read (in id order); rows is
+// an array, or a function returning one, for rows the page already has. Up to
+// maxRows (default 50,000; `limit` is accepted as an older name). An export
+// cut at that bound says so in a warning toast instead of handing over a
+// short file.
 export function ExportButton(target, opts) {
+  if (!opts?.table && opts?.rows === undefined) throw new Error('ExportButton: pass table (a table name or a GET flow path below /api/) or rows');
   const el = resolveEl(target);
   el.innerHTML = `<button data-bm-export class="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 text-sm font-medium">${lucide('download', 16)} ${esc(opts.label || 'Export CSV')}</button>`;
   el.querySelector('button').addEventListener('click', async () => {
     const btn = el.querySelector('button'); const txt = btn.textContent; btn.textContent = 'Exporting…'; btn.disabled = true;
     try {
       const max = Math.max(1, Math.floor(Number(opts.maxRows ?? opts.limit) || EXPORT_MAX_ROWS));
-      const filter = { where: opts.where, q: opts.q };
-      const { rows, truncated } = await exportRows(opts.table, filter, max);
+      const { rows, truncated } = await exportRows(opts, max);
       const cols = opts.columns ? opts.columns.split(',').map((c) => c.trim()) : (rows.length ? Object.keys(rows[0]) : []);
       const csv = [cols.map(csvCell).join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\n');
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = opts.filename || (opts.table + '.csv'); a.click(); URL.revokeObjectURL(a.href);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = opts.filename || ((opts.table || 'export').replace(/\//g, '-') + '.csv'); a.click(); URL.revokeObjectURL(a.href);
       if (truncated) {
-        const total = await exportTotal(opts.table, filter);
+        const total = await exportTotal(opts);
         const of = total != null ? ` of ${total.toLocaleString()}` : '';
         Toast(`Exported the first ${max.toLocaleString()}${of} rows: one export holds at most ${max.toLocaleString()}. Filter the export to get the rest.`, { type: 'warning', duration: 12000 });
       }

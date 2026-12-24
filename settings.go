@@ -127,6 +127,7 @@ func profileValueUnchanged(stored, sent any) bool {
 
 // RegisterSettingsRoutes adds the settings/account management page and Profile API.
 func RegisterSettingsRoutes(mux appRouteRegistrar, app *App) {
+	EnsureMFAColumns(app.DB)    // the profile says whether two-step sign-in is on
 	EnsureAuditLogTable(app.DB) // password changes audit in their own transaction
 	ensureEmailChangesTable(app.DB)
 	registerSettingsRoutes(mux, app)
@@ -152,6 +153,7 @@ func accountSettingsMFASetupDisabled(w http.ResponseWriter, r *http.Request, app
 
 func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 	registerEmailChangeConfirmRoutes(mux, app)
+	registerPhoneProofRoutes(mux, app)
 
 	// Profile API: GET /api/_auth/profile - returns all non-sensitive user fields
 	mux.HandleFunc("GET /api/_auth/profile", func(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +195,20 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 				userMap["group_id"] = nil
 			}
 		}
+		// A page needs to know whether two-step sign-in is on; the columns that
+		// hold it never leave the server. Written last, so an app column of the
+		// same name cannot answer for it.
+		enrolled, err := accountMFAEnrolled(app.DB, session.UserID)
+		if err != nil {
+			serverErrorJSON(w, r, app, "profile", err, "The profile could not be read")
+			return
+		}
+		userMap["mfa_enabled"] = enrolled
+		if textsProvedPhones(app) {
+			_, err := loginOTPPhone(app, app.DB, session.UserID)
+			userMap["phone_verified"] = err == nil
+		}
+		noStorePrivate(w)
 		httpJSON(w, http.StatusOK, userMap)
 	})
 
@@ -247,8 +263,16 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 				offset = n
 			}
 		}
+		// Deactivated accounts are listed on request, to the people who can
+		// reactivate them.
+		includeDeactivated := r.URL.Query().Get("include_deactivated") == "1"
+		if includeDeactivated && !session.IsAdminConsole() {
+			httpJSON(w, http.StatusForbidden, map[string]any{"error": "include_deactivated needs an admin with a full-access session"})
+			return
+		}
+		noStorePrivate(w)
 		// Visibility gate - pre-filter, then build the SQL.
-		query, args, ok := buildUserListQuery(app, session, mode, limit, offset)
+		query, args, ok := buildUserListQuery(app, session, mode, includeDeactivated, limit, offset)
 		if !ok {
 			// Mode says non-admin can't list at all. Returning an empty
 			// list (not 403) so clients can branch on the response shape
@@ -349,7 +373,7 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 			return
 		}
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpJSON(w, http.StatusForbidden, map[string]any{"error": "invalid CSRF token"})
+			writeCSRFRefused(w, "invalid CSRF token")
 			return
 		}
 
@@ -580,7 +604,7 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		// current-password checks below are the same for every encoding.
 		mergeJSONBodyIntoForm(r)
 		if !validateCSRF(r) {
-			httpError(w, "Invalid CSRF", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF")
 			return
 		}
 
@@ -667,7 +691,7 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		// CSRF and current-password checks below read them from r.Form.
 		mergeJSONBodyIntoForm(r)
 		if !validateCSRF(r) {
-			httpError(w, "Invalid CSRF", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF")
 			return
 		}
 
@@ -735,7 +759,7 @@ func registerSettingsRoutes(mux appRouteRegistrar, app *App) {
 		// direct-sign-in checks below are the same for every encoding.
 		mergeJSONBodyIntoForm(r)
 		if !validateCSRF(r) {
-			httpError(w, "Invalid CSRF", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF")
 			return
 		}
 		// Irreversible: only the user's own unscoped login, never an API
@@ -861,8 +885,11 @@ func userDirectoryMode(app *App) string {
 //	"everyone"  - everyone sees everyone (chat-style apps opt in)
 //	"role:a,b"  - a caller holding a listed role GLOBALLY (or an admin) sees
 //	              everyone; anyone else sees only themselves
-func buildUserListQuery(app *App, session *Session, mode string, limit, offset int) (string, []any, bool) {
+func buildUserListQuery(app *App, session *Session, mode string, includeDeactivated bool, limit, offset int) (string, []any, bool) {
 	deactivatedClause := accountActiveSQL("")
+	if includeDeactivated {
+		deactivatedClause = "1=1"
+	}
 	isAdmin := session != nil && session.IsAdmin()
 
 	// role:<roles> is `admin` with a wider set of roles: a holder lists

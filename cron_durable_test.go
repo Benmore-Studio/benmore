@@ -22,7 +22,7 @@ func TestCronTickEnqueuesDurableJob(t *testing.T) {
 	state := newCronState(app)
 	now := time.Date(2026, 6, 19, 12, 34, 45, 0, time.UTC)
 
-	state.tick(app, now)
+	state.tick(app, clockAt(now))
 
 	var jobType, flowName, status, uniqueKey, payload string
 	if err := app.DB.QueryRow(`
@@ -64,12 +64,12 @@ func TestCronTickUniqueKeyDedupesSameMinuteAfterCrash(t *testing.T) {
 	}
 	now := time.Date(2026, 6, 19, 12, 34, 45, 0, time.UTC)
 
-	first := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	first.tick(app, now)
+	first := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	first.tick(app, clockAt(now))
 	// Simulate a crash/restart before _benmore_cron_state was hydrated or
 	// persisted. The stable unique key should collapse the duplicate enqueue.
-	second := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	second.tick(app, now)
+	second := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	second.tick(app, clockAt(now))
 
 	if got := countJobs(t, app.DB); got != 1 {
 		t.Fatalf("same-minute cron crash replay queued %d jobs, want 1", got)
@@ -134,8 +134,8 @@ func TestCronTickDedupesSameMinuteAfterCompletion(t *testing.T) {
 	now := time.Date(2026, 6, 19, 12, 34, 45, 0, time.UTC)
 
 	// First tick enqueues the job; run it to completion via the worker.
-	first := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	first.tick(app, now)
+	first := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	first.tick(app, clockAt(now))
 	if !processNextJob(app) {
 		t.Fatal("processNextJob did not claim queued cron job")
 	}
@@ -150,8 +150,8 @@ func TestCronTickDedupesSameMinuteAfterCompletion(t *testing.T) {
 	// Simulate a restart that lost last_fire (empty in-memory map, hydration
 	// failed) within the SAME minute. The any-status cron dedup must prevent
 	// a second enqueue even though the prior row is already completed.
-	second := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	second.tick(app, now)
+	second := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	second.tick(app, clockAt(now))
 
 	if got := countJobs(t, app.DB); got != 1 {
 		t.Fatalf("completed-then-replay same-minute queued %d jobs, want 1", got)
@@ -181,8 +181,8 @@ func TestCronJobDefaultsToAtMostOnce(t *testing.T) {
 		t.Fatalf("ensure cron state: %v", err)
 	}
 	now := time.Date(2026, 6, 19, 12, 34, 45, 0, time.UTC)
-	state := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	state.tick(app, now)
+	state := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	state.tick(app, clockAt(now))
 
 	var maxAttempts int
 	if err := app.DB.QueryRow("SELECT max_attempts FROM _benmore_jobs").Scan(&maxAttempts); err != nil {
@@ -220,8 +220,8 @@ func TestCronJobOptsIntoRetries(t *testing.T) {
 		t.Fatalf("ensure cron state: %v", err)
 	}
 	now := time.Date(2026, 6, 19, 12, 34, 45, 0, time.UTC)
-	state := &cronState{lastFire: map[string]time.Time{}, jobs: app.Cron.Jobs}
-	state.tick(app, now)
+	state := &cronState{lastFire: map[string]time.Time{}, settled: map[string]time.Time{}, jobs: app.Cron.Jobs}
+	state.tick(app, clockAt(now))
 
 	if !processNextJob(app) {
 		t.Fatal("processNextJob did not claim cron job")

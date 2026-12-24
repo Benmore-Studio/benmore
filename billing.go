@@ -65,13 +65,7 @@ func loadBillingConfig(app *App) *BillingConfig {
 	if app == nil || app.Design == nil {
 		return nil
 	}
-	// Use the Auth map's prefix convention: "billing_provider" =>
-	// provider, etc. Loose typing keeps the YAML loader unchanged.
-	provider := app.Design.Auth["billing_provider"]
-	if provider == "" {
-		// Fallback: SEO map (the generic "extra config" bin).
-		provider = app.Design.SEO["billing_provider"]
-	}
+	provider := declaredBillingProvider(app.Design)
 	if provider == "" {
 		return nil
 	}
@@ -83,11 +77,35 @@ func loadBillingConfig(app *App) *BillingConfig {
 	}
 }
 
+// declaredBillingProvider reads the Auth map's prefix convention, else the SEO
+// map (the generic "extra config" bin). Loose typing keeps the YAML loader
+// unchanged.
+func declaredBillingProvider(design *DesignConfig) string {
+	if design == nil {
+		return ""
+	}
+	return firstNonEmptyStr(design.Auth["billing_provider"], design.SEO["billing_provider"])
+}
+
+// billingProviderProblem names a provider there is no integration for. Any
+// value turns on the Stripe routes, so an existing app keeps what it has and
+// is told what the value does.
+func billingProviderProblem(design *DesignConfig) string {
+	provider := strings.TrimSpace(declaredBillingProvider(design))
+	if provider == "" || strings.EqualFold(provider, "stripe") {
+		return ""
+	}
+	return fmt.Sprintf("auth.billing_provider: %q is not a provider the framework has; `stripe` is the only one, and any value turns on the Stripe routes under /api/_billing/. For another service remove the key and write flows: `run: api` to call it, `verify:` on the route its webhook calls.", provider)
+}
+
 // RegisterBillingRoutes wires the three endpoints + ensures the two
 // tables. No-op when billing isn't configured.
 func RegisterBillingRoutes(mux appRouteRegistrar, app *App) {
 	if loadBillingConfig(app) == nil {
 		return
+	}
+	if problem := billingProviderProblem(app.Design); problem != "" {
+		log.Printf("WARNING: app.yaml: %s", problem)
 	}
 	ensureBillingTablesReal(app)
 	registerBillingRoutes(mux, app)
@@ -136,7 +154,7 @@ func registerBillingRoutes(mux appRouteRegistrar, app *App) {
 	})
 	mux.HandleFunc("POST /api/_billing/portal", func(w http.ResponseWriter, r *http.Request) {
 		if !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "CSRF validation failed", http.StatusForbidden)
+			writeCSRFRefused(w, "CSRF validation failed")
 			return
 		}
 		session := getSession(app, r)

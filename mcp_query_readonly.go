@@ -40,17 +40,35 @@ func queryReadOnlyRowsCols(ctx context.Context, db *sql.DB, query string, limit 
 }
 
 func queryReadOnlyRowsColsDecrypt(ctx context.Context, db *sql.DB, query string, limit int, decrypt rowDecryptFunc, args ...any) ([]map[string]any, []string, bool, error) {
-	return queryReadOnlyRowsSealed(ctx, db, query, limit, decrypt, nil, args...)
+	res, err := queryReadOnlyRowsSealed(ctx, db, query, limit, decrypt, nil, args...)
+	return res.Rows, res.Columns, res.Truncated, err
+}
+
+// readOnlyResult is what a read-only statement answered. Masked names what the
+// reader is not shown: a result column computed from an encrypted one (its own
+// name), and a framework credential column the statement read as NULL
+// (`table.column`).
+type readOnlyResult struct {
+	Rows      []map[string]any
+	Columns   []string
+	Truncated bool
+	Masked    []string
 }
 
 // queryReadOnlyAuthoredRows runs a statement a person wrote (query_db,
 // `benmore sql`, the SQL console): values computed from the app's
 // encrypted columns come back masked (mcp_query_readonly_sealed.go).
-func queryReadOnlyAuthoredRows(ctx context.Context, app *App, query string, limit int) ([]map[string]any, []string, bool, error) {
-	return queryReadOnlyRowsSealed(ctx, app.DB, query, limit, nil, readOnlySealedColumns(app))
+func queryReadOnlyAuthoredRows(ctx context.Context, app *App, query string, limit int) (readOnlyResult, error) {
+	sealed := readOnlySealedColumns(app)
+	if _, plan := explainQueryPlanBody(query); plan {
+		// A query plan is text about the statement and holds no column value.
+		sealed = nil
+	}
+	return queryReadOnlyRowsSealed(ctx, app.DB, query, limit, nil, sealed)
 }
 
-func queryReadOnlyRowsSealed(ctx context.Context, db *sql.DB, query string, limit int, decrypt rowDecryptFunc, sealed map[string]bool, args ...any) ([]map[string]any, []string, bool, error) {
+func queryReadOnlyRowsSealed(ctx context.Context, db *sql.DB, query string, limit int, decrypt rowDecryptFunc, sealed map[string]bool, args ...any) (readOnlyResult, error) {
+	var none readOnlyResult
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -64,40 +82,33 @@ func queryReadOnlyRowsSealed(ctx context.Context, db *sql.DB, query string, limi
 	// text it can run.
 	query, ok := sqlRunnableText(query)
 	if !ok {
-		return nil, nil, false, errNoSQLStatement
+		return none, errNoSQLStatement
 	}
-	authorize := authorizeReadOnlyQuery
-	var reads *readOnlySealedReads
-	if len(sealed) > 0 {
-		reads = &readOnlySealedReads{sealed: sealed}
-		authorize = reads.authorize
-	}
-	conn, key, closeConn, err := openReadOnlyQueryConnWith(ctx, db, authorize)
+	reads := &readOnlySealedReads{sealed: sealed}
+	conn, key, closeConn, err := openReadOnlyQueryConnWith(ctx, db, reads.authorize)
 	if err != nil {
-		return nil, nil, false, err
+		return none, err
 	}
 	defer closeConn()
 	// A view the statement reads is compiled with it, on this connection.
 	texts, err := readOnlyViewTexts(ctx, conn, query)
 	if err != nil {
-		return nil, nil, false, err
+		return none, err
 	}
-	if reads != nil {
-		// The schema read above was compiled under the recording authorizer.
-		reads.selects, reads.unrecorded = 0, sqlNamedFullJoinIn(texts)
-	}
+	// The schema read above was compiled under the recording authorizer.
+	reads.selects, reads.hidden, reads.unrecorded = 0, nil, sqlNamedFullJoinIn(texts)
 
 	start := time.Now()
 	rows, err := conn.QueryContext(ctx, query, args...)
 	incDBQuery()
 	metricDBLatency.Observe(time.Since(start).Seconds())
 	if err != nil {
-		return nil, nil, false, err
+		return none, err
 	}
 	cols, _ := rows.Columns()
 	var declared []bool
 	compiled := false
-	if reads != nil {
+	if len(sealed) > 0 {
 		// The declared types describe the statement as it was compiled. One the
 		// authorizer has not seen compiled by now was compiled earlier (a
 		// statement cache), perhaps against another schema: not trusted.
@@ -107,19 +118,20 @@ func queryReadOnlyRowsSealed(ctx context.Context, db *sql.DB, query string, limi
 	// Read one extra row to distinguish exactly-at-limit from truncated.
 	result, err := scanRowsLimitHookDecrypt(rows, key, limit+1, nil, decrypt)
 	if err != nil {
-		return nil, nil, false, err
+		return none, err
 	}
-	if reads != nil && reads.derived(query) {
+	masked := reads.hidden
+	if len(sealed) > 0 && reads.derived(query) {
 		// Read before the next statement on this connection is recorded.
 		selects := reads.selects
 		oneOrigin := compiled && (selects == 1 || !readOnlyMayCombine(ctx, conn, query))
-		readOnlyMaskDerived(result, cols, declared, oneOrigin)
+		masked = append(masked, readOnlyMaskDerived(result, cols, declared, oneOrigin)...)
 	}
 	truncated := len(result) > limit
 	if truncated {
 		result = result[:limit]
 	}
-	return result, cols, truncated, nil
+	return readOnlyResult{Rows: result, Columns: cols, Truncated: truncated, Masked: masked}, nil
 }
 
 func openReadOnlyQueryConn(ctx context.Context, db *sql.DB) (conn *sql.Conn, key []byte, closeConn func(), err error) {
@@ -283,84 +295,158 @@ func readOnlyQueryMaskedColumn(table, column string) bool {
 	return readOnlyMaskedColumnRe.MatchString(c)
 }
 
-// isReadOnlyQuery does a conservative check for single-statement SELECT.
-// It strips comments (string-literal-aware) and trailing whitespace/
-// semicolons, requires the first keyword to be SELECT or WITH (for CTEs),
-// and rejects anything containing multiple statements or a forbidden
-// keyword ANYWHERE (incl. load_extension - that's RCE if the driver ever
-// allows extensions). The scan is word-level over comment-stripped text, so
-// a keyword followed by a tab, a newline or a parenthesis is still found.
-// String literals are scanned too - that's a deliberate false-positive
-// trade-off (a literal containing "delete" is rejected); fail-closed is
-// correct for this gate. SQLITE_LIMIT_ATTACHED=0 on the sqlite3_benmore
-// driver backstops the ATTACH case at the engine level regardless.
-func isReadOnlyQuery(sql string) bool {
-	cleaned := strings.TrimSpace(stripSQLComments(sql))
-	code := strings.TrimSuffix(strings.TrimSpace(stripSQLLiterals(cleaned)), ";")
-	if strings.Contains(code, ";") {
-		return false
+// readOnlyRefusedWords are the statement words no read-only statement may hold
+// as code. REPLACE is refused as a statement only: replace(...) is a function.
+var readOnlyRefusedWords = map[string]bool{
+	"DROP": true, "DELETE": true, "UPDATE": true, "INSERT": true,
+	"ALTER": true, "CREATE": true, "TRUNCATE": true, "REPLACE": true,
+	"ATTACH": true, "DETACH": true, "PRAGMA": true, "VACUUM": true,
+	"REINDEX": true, "LOAD_EXTENSION": true,
+}
+
+// readOnlyQueryProblem says why a text is not exactly one SELECT / WITH
+// statement that only reads, or "" when it is.
+//
+// The text is read with SQLite's own token boundaries (sqliteTokenLen), so
+// what is taken for a comment or a quoted value here is one for SQLite too:
+// `$a(')` is a parameter there, not the start of a string. Comments and
+// single-quoted values hold no code and are skipped. Every other token is
+// scanned word by word, quoted names included when quotedNames is set, which
+// refuses more than SQLite needs (a column called "update"). load_extension is
+// refused wherever it stands, in a value too.
+//
+// This is the first of two guards: the read-only executor's authorizer and
+// query_only connection refuse a write whatever this answers, and
+// SQLITE_LIMIT_ATTACHED=0 on the driver refuses ATTACH.
+func readOnlyQueryProblem(text string, quotedNames bool) string {
+	if strings.IndexByte(text, 0) >= 0 {
+		return "it holds a NUL byte"
 	}
-	upper := strings.ToUpper(strings.TrimSpace(cleaned))
-	verbs := strings.FieldsFunc(strings.ToUpper(strings.TrimSpace(code)), func(r rune) bool {
-		return !(r == '_' || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
-	})
-	if len(verbs) == 0 || (verbs[0] != "SELECT" && verbs[0] != "WITH") {
-		return false
+	if strings.Contains(strings.ToLower(text), "load_extension") {
+		return "load_extension is not permitted"
 	}
-	forbidden := map[string]bool{
-		"DROP": true, "DELETE": true, "UPDATE": true, "INSERT": true,
-		"ALTER": true, "CREATE": true, "TRUNCATE": true, "REPLACE": true,
-		"ATTACH": true, "DETACH": true, "PRAGMA": true, "VACUUM": true,
-		"REINDEX": true, "LOAD_EXTENSION": true,
-	}
-	for _, tok := range strings.FieldsFunc(upper, func(r rune) bool {
-		return !(r == '_' || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
-	}) {
-		if forbidden[tok] {
-			return false
+	first, ended, replaced := true, false, false
+	for len(text) > 0 {
+		n, class := sqliteTokenLen(text)
+		token := text[:n]
+		text = text[n:]
+		if class == sqliteTokenSkipped {
+			continue
+		}
+		if ended {
+			return "it holds more than one statement"
+		}
+		if first {
+			if verb := strings.ToUpper(token); verb != "SELECT" && verb != "WITH" {
+				if !membershipIdentRe.MatchString(verb) {
+					return "it does not start with SELECT or WITH"
+				}
+				return "it starts with " + truncate(verb, 40)
+			}
+			first = false
+			continue
+		}
+		if replaced && token != "(" {
+			return readOnlyRefusedWord("REPLACE")
+		}
+		replaced = false
+		if class == sqliteTokenSemi {
+			ended = true
+			continue
+		}
+		switch token[0] {
+		case '\'':
+			continue
+		case '"', '`', '[':
+			if !quotedNames {
+				continue
+			}
+		}
+		if strings.EqualFold(token, "REPLACE") {
+			replaced = true
+			continue
+		}
+		for _, word := range strings.FieldsFunc(strings.ToUpper(token), func(r rune) bool {
+			return !(r == '_' || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+		}) {
+			if readOnlyRefusedWords[word] {
+				return readOnlyRefusedWord(word)
+			}
 		}
 	}
-	return true
+	switch {
+	case first:
+		return "it holds no statement"
+	case replaced:
+		return readOnlyRefusedWord("REPLACE")
+	}
+	return ""
+}
+
+func readOnlyRefusedWord(word string) string {
+	return "the word " + word + " is refused outside a single-quoted value"
+}
+
+// isReadOnlyQuery reports whether a text is exactly one SELECT / WITH
+// statement that only reads. query_db, connector read flows, command SQL and
+// approved-command hooks share it.
+func isReadOnlyQuery(sql string) bool {
+	return readOnlyQueryProblem(sql, true) == ""
+}
+
+// explainQueryPlanBody returns the statement behind a leading EXPLAIN QUERY
+// PLAN: what a person's read-only tools judge in its place. The plan names
+// tables and indexes and never holds a row. Bare EXPLAIN is not recognized.
+func explainQueryPlanBody(text string) (string, bool) {
+	rest := text
+	for _, word := range []string{"EXPLAIN", "QUERY", "PLAN"} {
+		for {
+			if rest == "" || rest[0] == 0 {
+				return text, false
+			}
+			n, class := sqliteTokenLen(rest)
+			token := rest[:n]
+			rest = rest[n:]
+			if class == sqliteTokenSkipped {
+				continue
+			}
+			if !strings.EqualFold(token, word) {
+				return text, false
+			}
+			break
+		}
+	}
+	return rest, true
+}
+
+// queryDBRefusal is query_db's text gate, applied by the tool and again by the
+// app: "" when the statement may run, else the whole refusal.
+func queryDBRefusal(text string) string {
+	body, _ := explainQueryPlanBody(text)
+	problem := readOnlyQueryProblem(body, true)
+	if problem == "" {
+		return ""
+	}
+	hint := " For mutations, use the auto-generated CRUD endpoints (POST/PATCH/DELETE /api/<table>), or sql with write:true (CLI: `benmore sql <app> \"SQL\" --write --confirm`)"
+	if strings.Contains(problem, "PRAGMA") {
+		hint = " For a table's columns and indexes, use `benmore describe <app> table <name>` (CLI) or describe_table (MCP)"
+	}
+	return "only single-statement SELECT/WITH queries are allowed, with EXPLAIN QUERY PLAN in front to see the plan: " + problem + "." + hint
 }
 
 // sanitizeConsoleQuery gates the read-only Query console. Returns the cleaned
-// single statement, or a non-empty error message to reject with. The console
-// needs editor access and reads through a read-only connection; the statement
-// text is checked as well, so the query stays inside the one database:
-//   - exactly ONE statement (no ';'-chained trailing writes / ATTACH)
-//   - must be a read query (SELECT / WITH)
-//   - no ATTACH/DETACH (another database file), no PRAGMA/VACUUM, no write
-//     DDL/DML, no load_extension( (would be RCE if the driver allowed extensions)
-//
-// A read-only connection refuses writes to its own database; ATTACH is refused
-// here, at the statement level, so no other database file is opened beside it.
+// single statement, or a non-empty error message to reject with. It is
+// query_db's gate, except that a quoted name may hold any word: the console
+// needs editor access and reads through the same read-only connection, and a
+// quoted name is never code.
 func sanitizeConsoleQuery(sqlText string) (string, string) {
-	clean := strings.TrimSpace(sqlText)
-	clean = strings.TrimSuffix(clean, ";")
-	clean = strings.TrimSpace(clean)
+	clean := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sqlText), ";"))
 	if clean == "" {
 		return "", "sql required"
 	}
-	if strings.Contains(clean, ";") {
-		return "", "only a single statement is allowed"
-	}
-	up := strings.ToUpper(clean)
-	if !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "WITH") {
-		return "", "only read-only SELECT / WITH queries are allowed"
-	}
-	// Whitespace-normalized + padded so word-boundary token checks are simple.
-	padded := " " + strings.Join(strings.Fields(up), " ") + " "
-	for _, bad := range []string{
-		" ATTACH ", " DETACH ", " PRAGMA ", " VACUUM ", " INSERT ", " UPDATE ",
-		" DELETE ", " DROP ", " ALTER ", " CREATE ", " REPLACE ", " TRUNCATE ", " REINDEX ",
-	} {
-		if strings.Contains(padded, bad) {
-			return "", "disallowed keyword (" + strings.TrimSpace(bad) + ") - the console is read-only; writes, ATTACH/DETACH, and PRAGMA are blocked"
-		}
-	}
-	// load_extension is a function call (no surrounding spaces) - check raw.
-	if strings.Contains(strings.ToLower(clean), "load_extension") {
-		return "", "load_extension is not permitted"
+	body, _ := explainQueryPlanBody(clean)
+	if problem := readOnlyQueryProblem(body, false); problem != "" {
+		return "", "the console is read-only and runs one SELECT / WITH query, with EXPLAIN QUERY PLAN in front to see the plan: " + problem
 	}
 	return clean, ""
 }

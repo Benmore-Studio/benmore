@@ -11,11 +11,11 @@ package main
 //
 //   - a write (INSERT/UPDATE/DELETE of an app table) leaves no row in
 //     _benmore_audit_log; only the mutation pipeline records one. Under
-//     `compliance: hipaa` a flow job is named when it writes an app table and
-//     no step of it inserts an audit row (hipaaUnauditedWriteProblems), a
-//     hooks.yaml hook when no hook of the same event and table does
-//     (hipaaUnauditedHookProblems), and a cron.yaml job with inline steps
-//     when none of them does (hipaaUnauditedCronProblems).
+//     `compliance: hipaa` each flow job, hooks.yaml event and table, and
+//     cron.yaml job is named when its SQL writes an app table and none of it
+//     inserts an audit row (hipaaUnauditedProblems). Without hipaa they are
+//     named, in one warning, when a flow or page of the app reads the audit
+//     log (auditHistoryGaps).
 //   - a SQL step's rows are decrypted for the flow and are not masked for the
 //     caller. A respond step is named when it returns a step's rows whole and
 //     that step selects `*` from a table with encrypted columns
@@ -43,8 +43,9 @@ const auditLogTable = "_benmore_audit_log"
 // hipaaFlowFindings reports both checks: for the flow file, hooks.yaml or
 // cron.yaml just written, or for all of them on a full check and after a
 // write other files depend on (app.yaml is where hipaa is switched on). The
-// audit advice is for a `compliance: hipaa` app (source compliance); the
-// whole-row warning for any app with encrypted fields (source encryption).
+// audit advice is for a `compliance: hipaa` app (source compliance) and for
+// one that shows its audit log (source audit); the whole-row warning is for
+// any app with encrypted fields (source encryption).
 func hipaaFlowFindings(dir, writtenPath string) []CheckFinding {
 	if dir == "" {
 		return nil
@@ -60,61 +61,43 @@ func hipaaFlowFindings(dir, writtenPath string) []CheckFinding {
 	hipaa, err := appYAMLDeclaresHIPAA(appYAML)
 	hipaa = hipaa && err == nil
 	enc := parseEncryptedFieldsConfig(readAppFileOrNil(dir, "encrypted.yaml"), appYAML)
-	if !hipaa && (enc == nil || len(enc.Fields) == 0) {
-		return nil
-	}
 	var findings []CheckFinding
 	// refusal_docs.go maps each source to the key that states its rule.
 	warn := func(f CheckFinding) {
 		f.Severity, f.Message = "warning", f.File+": "+f.Message
 		findings = append(findings, f)
 	}
+	sources := appSQLSources{hooks: !flowWrite && !cronWrite, cron: !flowWrite && !hooksWrite}
 	if !hooksWrite && !cronWrite {
-		files := []string{writtenPath}
+		sources.flowFiles = []string{writtenPath}
 		if !flowWrite {
-			files = flowFilesFor(dir, "")
-		}
-		for _, rel := range files {
-			data, err := readFileInRoot(dir, rel)
-			// An approved command's writes are recorded by its own sealed
-			// operation and audit rows.
-			if err != nil || commandDeclarationPresent(string(data)) {
-				continue
-			}
-			// Without hipaa only the whole-row check runs, and a file with
-			// no `*` cannot raise it, so such a file is not decoded.
-			if !hipaa && !bytes.Contains(data, []byte("*")) {
-				continue
-			}
-			var file FlowFileGHA
-			if decodeConfigYAML(data, &file) != nil || file.Jobs == nil {
-				continue
-			}
-			name := filepath.ToSlash(rel)
-			if hipaa {
-				for _, problem := range hipaaUnauditedWriteProblems(file) {
-					warn(CheckFinding{Source: "compliance", File: name, Message: problem})
-				}
-			}
-			for _, problem := range hipaaWholeRowResponseProblems(file, enc) {
-				warn(CheckFinding{Source: "encryption", File: name, Message: problem})
-			}
+			sources.flowFiles = flowFilesFor(dir, "")
 		}
 	}
-	if hipaa && !flowWrite && !cronWrite {
-		var hooks HooksYAML
-		if data := readAppFileOrNil(dir, "hooks.yaml"); data != nil && decodeConfigYAML(data, &hooks) == nil {
-			for _, problem := range hipaaUnauditedHookProblems(hooks) {
-				warn(CheckFinding{Source: "compliance", File: "hooks.yaml", Message: problem})
-			}
-		}
+	units := appSQLUnits(dir, sources)
+	unaudited := hipaaUnauditedProblems(units)
+	if !hipaa {
+		unaudited = auditHistoryGaps(dir, units)
 	}
-	if hipaa && !flowWrite && !hooksWrite {
-		// A file that does not parse is the write gate's to report.
-		if cron, err := parseCronYAML(readAppFileOrNil(dir, "cron.yaml")); err == nil {
-			for _, problem := range hipaaUnauditedCronProblems(cron) {
-				warn(CheckFinding{Source: "compliance", File: "cron.yaml", Message: problem})
-			}
+	for _, f := range unaudited {
+		warn(f)
+	}
+	if enc == nil || len(enc.Fields) == 0 {
+		return findings
+	}
+	for _, rel := range sources.flowFiles {
+		data, err := readFileInRoot(dir, rel)
+		// A file with no `*` cannot return whole rows, so it is not decoded.
+		if err != nil || commandDeclarationPresent(string(data)) || !bytes.Contains(data, []byte("*")) {
+			continue
+		}
+		var file FlowFileGHA
+		if decodeConfigYAML(data, &file) != nil {
+			continue
+		}
+		name := filepath.ToSlash(rel)
+		for _, problem := range hipaaWholeRowResponseProblems(file, enc) {
+			warn(CheckFinding{Source: "encryption", File: name, Message: problem})
 		}
 	}
 	return findings
@@ -126,131 +109,83 @@ const hipaaUnauditedWriteRule = "Under compliance: hipaa only writes through the
 
 const hipaaAuditRowColumns = "`INSERT INTO _benmore_audit_log (action, table_name, row_id, user_id, user_email, new_values) VALUES (...)`, with the values of encrypted columns left out of new_values"
 
-// hipaaSQLWrites reads one SQL text: the app tables it writes, in order, and
-// whether it inserts an audit row.
-func hipaaSQLWrites(query string) (tables []string, audited bool) {
-	writes, _ := sqlWriteTargets(query)
-	for _, w := range writes {
-		switch {
-		case strings.EqualFold(w.Table, auditLogTable):
-			audited = audited || w.Action == "insert"
-		case !frameworkOwnedTableName(w.Table):
-			tables = append(tables, w.Table)
-		}
-	}
-	return tables, audited
-}
-
-// hipaaStepSQL is the text of a `run: sql` or `run: sql_dynamic` step, "" for
-// any other step.
-func hipaaStepSQL(s FlowStepGHA) string {
-	if run := ghaStepRunType(s); run != "sql" && run != "sql_dynamic" {
-		return ""
-	}
-	if q, ok := s.With["query"].(string); ok && q != "" {
-		return q
-	}
-	return s.Query
-}
-
-// hipaaUnauditedWriteProblems names each job whose SQL steps write an app
-// table while none of them, at any nesting depth, inserts into
-// _benmore_audit_log. Jobs in name order.
-func hipaaUnauditedWriteProblems(file FlowFileGHA) []string {
-	var problems []string
-	for _, job := range slices.Sorted(maps.Keys(file.Jobs)) {
-		var written []string
-		audited := false
-		var walk func(steps []FlowStepGHA)
-		walk = func(steps []FlowStepGHA) {
-			for _, s := range steps {
-				if query := hipaaStepSQL(s); query != "" {
-					tables, insertsAudit := hipaaSQLWrites(query)
-					written = appendFoldUnique(written, tables...)
-					audited = audited || insertsAudit
-				}
-				walk(s.Steps)
-				walk(s.Else)
-				walk(s.OnError)
-			}
-		}
-		walk(file.Jobs[job].Steps)
-		if len(written) > 0 && !audited {
-			problems = append(problems, fmt.Sprintf("job %q writes %s with its own SQL and inserts no row into %s. %s Add a step to the job that records it: %s.",
-				job, strings.Join(written, ", "), auditLogTable, hipaaUnauditedWriteRule, hipaaAuditRowColumns))
-		}
-	}
-	return problems
-}
-
-// hipaaUnauditedHookProblems names each hooks.yaml event and table whose
-// hooks' SQL writes an app table while none of them inserts into
-// _benmore_audit_log. The triggering write itself is recorded by the API; what
-// the hook then writes is not.
-func hipaaUnauditedHookProblems(hooks HooksYAML) []string {
-	var problems []string
-	sections := []struct {
-		name  string
-		hooks map[string][]HookEntryYAML
-	}{
-		{"before_insert", hooks.BeforeInsert}, {"before_update", hooks.BeforeUpdate}, {"before_delete", hooks.BeforeDelete},
-		{"on_insert", hooks.OnInsert}, {"on_update", hooks.OnUpdate}, {"on_delete", hooks.OnDelete},
-	}
-	for _, section := range sections {
-		for _, table := range slices.Sorted(maps.Keys(section.hooks)) {
-			var written []string
-			audited := false
-			for _, hook := range section.hooks[table] {
-				tables, insertsAudit := hipaaSQLWrites(hook.SQL)
-				written = appendFoldUnique(written, tables...)
-				audited = audited || insertsAudit
-			}
-			if len(written) > 0 && !audited {
-				problems = append(problems, fmt.Sprintf("%s hook on %s writes %s with its own SQL and inserts no row into %s. %s Add a `sql:` entry under the same event and table that records it: %s.",
-					section.name, table, strings.Join(written, ", "), auditLogTable, hipaaUnauditedWriteRule, hipaaAuditRowColumns))
-			}
-		}
-	}
-	return problems
-}
-
 // hipaaCronAuditAdvice ends the message for a cron.yaml job. A schedule has
 // no signed-in caller, so the row names its actor as a literal.
 const hipaaCronAuditAdvice = "Add a `sql:` step to the job that records it (a job written as one `sql:` line becomes `run:` with two `sql:` steps): `INSERT INTO _benmore_audit_log (action, table_name, row_id, user_email, new_values) VALUES (...)`, with the actor written as a literal such as 'system:%s' (a schedule has no signed-in user) and the values of encrypted columns left out of new_values."
 
-// hipaaUnauditedCronProblems names each cron.yaml job whose inline SQL (its
-// `sql:` line, or the `sql:` steps of its `run:`/`steps:` list at any depth)
-// writes an app table while none of it inserts into _benmore_audit_log. A job
-// that names a flow runs that flow's steps, which the flow file's own check
-// covers. Jobs in file order (name order for the named-job shape).
-func hipaaUnauditedCronProblems(cfg *CronConfig) []string {
-	if cfg == nil {
-		return nil
-	}
-	var problems []string
-	for _, job := range cfg.Jobs {
-		var written []string
-		audited := false
-		var walk func(steps []FlowStep)
-		walk = func(steps []FlowStep) {
-			for _, s := range steps {
-				if s.SQL != "" {
-					tables, insertsAudit := hipaaSQLWrites(s.SQL)
-					written = appendFoldUnique(written, tables...)
-					audited = audited || insertsAudit
-				}
-				walk(s.Steps)
-				walk(s.ElseSteps)
-				walk(s.OnError)
-			}
+// hipaaUnauditedProblems names each unit whose SQL writes an app table while
+// none of it inserts a row into _benmore_audit_log, with what to add. A hook's
+// triggering write is recorded by the API; what the hook then writes is not.
+func hipaaUnauditedProblems(units []appSQLUnit) []CheckFinding {
+	var problems []CheckFinding
+	for _, unit := range units {
+		tables := unit.unauditedTables()
+		if len(tables) == 0 {
+			continue
 		}
-		walk(job.Steps)
-		if len(written) > 0 && !audited {
-			problems = append(problems, fmt.Sprintf("job %q writes %s with its own SQL and inserts no row into %s. %s "+hipaaCronAuditAdvice,
-				job.ID, strings.Join(written, ", "), auditLogTable, hipaaUnauditedWriteRule, job.ID))
+		advice := fmt.Sprintf("Add a step to the job that records it: %s.", hipaaAuditRowColumns)
+		switch unit.Kind {
+		case appSQLFlow:
+		case appSQLHook:
+			advice = fmt.Sprintf("Add a `sql:` entry under the same event and table that records it: %s.", hipaaAuditRowColumns)
+		case appSQLCron:
+			advice = fmt.Sprintf(hipaaCronAuditAdvice, unit.ID)
 		}
+		problems = append(problems, CheckFinding{Source: "compliance", File: unit.File, Message: fmt.Sprintf("%s writes %s with its own SQL and inserts no row into %s. %s %s",
+			unit.Name, strings.Join(tables, ", "), auditLogTable, hipaaUnauditedWriteRule, advice)})
 	}
 	return problems
+}
+
+// auditLogReadRe finds a read of the audit log in a flow file or a page.
+var auditLogReadRe = regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join)\s+(?:main\.)?["\x60\[]?` + auditLogTable + `\b`)
+
+// auditLogReaders lists the flow files, pages and partials of dir whose SQL
+// reads the audit log: the app shows its history from there.
+func auditLogReaders(dir string) []string {
+	files := flowFilesFor(dir, "")
+	for _, sub := range []string{"", "partials"} {
+		pages, _ := filepath.Glob(filepath.Join(dir, sub, "*.html"))
+		for _, page := range pages {
+			files = append(files, filepath.Join(sub, filepath.Base(page)))
+		}
+	}
+	var readers []string
+	for _, rel := range files {
+		data, err := readFileInRoot(dir, rel)
+		if err != nil {
+			continue
+		}
+		for _, m := range auditLogReadRe.FindAllSubmatch(data, -1) {
+			if len(m[1]) == 0 {
+				readers = append(readers, filepath.ToSlash(rel))
+				break
+			}
+		}
+	}
+	return readers
+}
+
+// auditHistoryGaps is the same finding for an app that is not hipaa but shows
+// its history out of the audit log: one warning for all the writes missing
+// there.
+func auditHistoryGaps(dir string, units []appSQLUnit) []CheckFinding {
+	var gaps []string
+	for _, unit := range units {
+		if tables := unit.unauditedTables(); len(tables) > 0 {
+			gaps = append(gaps, fmt.Sprintf("%s %s (%s)", unit.File, unit.Name, strings.Join(tables, ", ")))
+		}
+	}
+	if len(gaps) == 0 {
+		return nil
+	}
+	readers := auditLogReaders(dir)
+	if len(readers) == 0 {
+		return nil
+	}
+	return []CheckFinding{{Source: "audit", File: readers[0], Message: fmt.Sprintf(
+		"%s reads %s, and these write tables of the app with their own SQL and insert no row there, so their changes are missing from what it shows: %s. The audit log records only writes through the generated API. Where the history must be complete, have the same job or hook also run %s.",
+		strings.Join(readers, ", "), auditLogTable, strings.Join(gaps, "; "), hipaaAuditRowColumns)}}
 }
 
 // appendFoldUnique appends the names list does not hold yet, compared as
@@ -296,7 +231,7 @@ func hipaaWholeRowResponseProblems(file FlowFileGHA, enc *EncryptedFieldConfig) 
 		var collect func(steps []FlowStepGHA)
 		collect = func(steps []FlowStepGHA) {
 			for _, s := range steps {
-				if query := hipaaStepSQL(s); query != "" && s.ID != "" {
+				if query := flowStepSQL(s); query != "" && s.ID != "" {
 					for _, table := range sqlWholeRowTables(query) {
 						for _, declared := range slices.Sorted(maps.Keys(enc.Fields)) {
 							if strings.EqualFold(declared, table) && len(enc.Fields[declared]) > 0 {

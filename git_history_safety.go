@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -170,19 +171,175 @@ func gitCheckCurrentTree(dir string) error {
 // protectedGitignore returns a root .gitignore with the mandatory rules as its
 // last block, and whether that changed it. The rules go last because a later
 // line overrides an earlier one, so an app rule such as `!env.yaml` cannot
-// undo them. A file that carries the block somewhere else (rules were added
-// after it) has that copy removed, so the file does not gain one block per
-// edit. A file already ending in the block is left byte for byte.
+// undo them. A block whose rules are the file's last ones, in its order, is
+// left byte for byte: only rules count, so a copy with other comments is that
+// block too, and rewording a comment here changes no app's file. Every other
+// copy is removed, so a file holds the block once.
 //
 // Both ends apply the same rules so a push leaves the local and remote
 // files identical for the next sync check.
 func protectedGitignore(data []byte) ([]byte, bool) {
-	s := string(data)
-	if strings.HasSuffix(s, gitignoreContents) {
-		return data, false
+	lines := strings.SplitAfter(string(data), "\n")
+	block := gitignorePatternLines(strings.SplitAfter(gitignoreContents, "\n"))
+	rules := gitignorePatternLines(lines)
+	last := len(lines)
+	if at := len(rules) - len(block); at >= 0 && gitignoreRulesAt(rules, at, block) {
+		last = gitignoreBlockStart(lines, rules[at].line)
 	}
-	own := strings.ReplaceAll(s, gitignoreContents, "")
+	own, removed := withoutGitignoreBlocks(lines[:last], block)
+	if last < len(lines) {
+		if !removed {
+			return data, false
+		}
+		return []byte(own + strings.Join(lines[last:], "")), true
+	}
+	if removed {
+		if own = strings.TrimRight(own, "\n"); own != "" {
+			own += "\n"
+		}
+	}
 	return []byte(own + "\n" + gitignoreContents), true
+}
+
+// formerGitignoreBlocks are the texts releases wrote as this block without its
+// first and last line, longest first (one text starts another): how many lines
+// each has and the SHA-256 of those lines without the final line end. Most had
+// fewer rules, so the rules alone do not identify them.
+var formerGitignoreBlocks = []struct {
+	lines  int
+	sha256 string
+}{
+	{32, "1c4d591c96843de1804207502646d4f6d6e1e6baa9f880e5e3eb000b3d27ca60"},
+	{30, "a1172d7638e41f1453dfbb87e4b99a6ac2a5d562df9707552f5b63ad6e8d3089"},
+	{30, "15743e47406035f8f15a1e40b413820ad5985b0f32615b89fe0aa1478e0f9764"},
+	{25, "878bd7775c0bb1159fe248ef14d7c80bf1b3560c8624ee976f753dc2967f299d"},
+	{20, "3d36874e695e043a22d2979da04e37b38a2090d3c7784fc8b90821d62ff2483a"},
+	{20, "102f042ec20e13c067223d79bbae462c2e332d4b428dda428762d66f76a134c4"},
+}
+
+// withoutGitignoreBlocks returns lines without the framework's copies of the
+// block, and whether it held one: a copy between the block's first and last
+// line, the exact text of a former block, or the block's rules in order. A
+// line the app's author wrote stays, also inside a marked copy.
+func withoutGitignoreBlocks(lines []string, block []gitignorePatternLine) (string, bool) {
+	lines = slices.Clone(lines)
+	removed := false
+	drop := func(from, to int) {
+		if to < len(lines) && strings.TrimSpace(lines[to]) == "" {
+			to++ // the blank line that set the copy off
+		}
+		for i := from; i < to; i++ {
+			lines[i] = ""
+		}
+		removed = true
+	}
+	for i := range lines {
+		if !strings.HasPrefix(lines[i], gitignoreBlockOpening) {
+			continue
+		}
+		if n := markedGitignoreBlock(lines[i:]); n > 0 {
+			kept := gitignoreAuthorLines(lines[i : i+n])
+			drop(i, i+n)
+			lines[i] = kept
+			continue
+		}
+		for _, former := range formerGitignoreBlocks {
+			if former.lines <= len(lines)-i && hashBytesSHA256([]byte(strings.TrimSuffix(strings.Join(lines[i:i+former.lines], ""), "\n"))) == former.sha256 {
+				drop(i, i+former.lines)
+				break
+			}
+		}
+	}
+	rules := gitignorePatternLines(lines)
+	for at := 0; at+len(block) <= len(rules); at++ {
+		if gitignoreRulesAt(rules, at, block) {
+			drop(gitignoreBlockStart(lines, rules[at].line), rules[at+len(block)-1].line+1)
+			at += len(block) - 1
+		}
+	}
+	return strings.Join(lines, ""), removed
+}
+
+// markedGitignoreBlock is how many lines the marked copy starting at lines[0]
+// has, 0 when lines[0] does not start one or its last line is missing.
+func markedGitignoreBlock(lines []string) int {
+	for i, line := range lines {
+		switch text := strings.TrimSuffix(line, "\n"); {
+		case (text == gitignoreBlockOpen) != (i == 0):
+			return 0
+		case text == gitignoreBlockClose:
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// gitignoreAuthorLines are the rules in a marked copy that are not the
+// framework's, each with the author's comments directly above it.
+func gitignoreAuthorLines(copied []string) string {
+	framework := map[string]bool{}
+	for _, line := range strings.Split(gitignoreContents, "\n") {
+		framework[line] = true
+	}
+	var kept strings.Builder
+	comments := ""
+	for _, line := range copied {
+		switch text := strings.TrimSuffix(line, "\n"); {
+		case framework[text] || strings.TrimSpace(text) == "":
+			comments = ""
+		case strings.HasPrefix(text, "#"):
+			comments += line
+		default:
+			kept.WriteString(comments + line)
+			comments = ""
+		}
+	}
+	return kept.String()
+}
+
+// gitignoreRulesAt reports whether the rules from at on are block's, in order.
+func gitignoreRulesAt(rules []gitignorePatternLine, at int, block []gitignorePatternLine) bool {
+	return slices.EqualFunc(rules[at:at+len(block)], block, func(a, b gitignorePatternLine) bool { return a.text == b.text })
+}
+
+// gitignorePatternLine is one pattern line of a .gitignore: no comment, not blank.
+type gitignorePatternLine struct {
+	text string // without the line ending
+	line int    // its index among the file's lines
+}
+
+func gitignorePatternLines(lines []string) []gitignorePatternLine {
+	var rules []gitignorePatternLine
+	for i, line := range lines {
+		text := strings.TrimSuffix(line, "\n")
+		if strings.TrimSpace(text) != "" && !strings.HasPrefix(text, "#") {
+			rules = append(rules, gitignorePatternLine{text: text, line: i})
+		}
+	}
+	return rules
+}
+
+// gitignoreBlockOpening starts the first line of every copy of the block.
+const gitignoreBlockOpening = "# Auto-generated by the framework"
+
+// gitignoreBlockStart is the first line of the copy of the block whose first
+// rule is at line first: the block's opening comment when only comments and
+// blank lines lie between, else the comment directly above the rule.
+func gitignoreBlockStart(lines []string, first int) int {
+	start, direct := first, true
+	for i := first - 1; i >= 0; i-- {
+		comment := strings.HasPrefix(lines[i], "#")
+		if strings.HasPrefix(lines[i], gitignoreBlockOpening) {
+			return i
+		}
+		if !comment && strings.TrimSpace(lines[i]) != "" {
+			break
+		}
+		if direct = direct && comment; direct {
+			start = i
+		}
+	}
+	return start
 }
 
 // Mandatory rules are appended after app rules and restored after source mirrors.

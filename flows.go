@@ -286,6 +286,7 @@ func runFlowEventWith(app *App, f Flow, row map[string]any, done func(*FlowConte
 		Writes:        newFlowWriteLog(),
 		RequestKeys:   flowEventRowTaint(app, f.Trigger.Table, row),
 		backgroundRun: true,
+		runLog:        &flowRunLog{flow: f.Name},
 	}
 	// The row's columns are stored data, not request text: a JSON column
 	// still decodes in a JSON body (flows_request_text.go).
@@ -463,25 +464,44 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 	// Declarative rate limiting (opt-in via `rate_limit:` on on.request).
 	// Reject over-limit requests with 429 + Retry-After BEFORE any work runs.
 	if flow.RateLimit != nil {
-		key := rateLimitKey(app, flow.RateLimit.Scope, r)
+		limit := flow.RateLimit.inApp(app)
+		key := rateLimitKey(app, limit.Scope, r)
 		if scheduledActor != nil {
-			key = rateLimitKeyForSession(scheduledActor, flow.RateLimit.Scope, r)
-		} else if connectorRead && flow.RateLimit.Scope == "ip" {
+			key = rateLimitKeyForSession(scheduledActor, limit.Scope, r)
+		} else if connectorRead && limit.Scope == "ip" {
 			// A connector call is in-process and has no client address; an
 			// ip bucket would be one bucket shared by every connected user.
 			key = "mcp:u:" + strconv.FormatInt(privateFlow.actor.UserID, 10)
 		}
-		if !flowLimiterFor(app, flow).Allow(key) {
-			w.Header().Set("Retry-After", strconv.Itoa(int(flow.RateLimit.Window.Seconds())))
-			httpRefusal(w, "rate limit exceeded - retry after "+flow.RateLimit.Window.String(), http.StatusTooManyRequests, refusalFlowRateLimit)
+		if ok, retry, _ := flowLimiterFor(app, flow, limit).Check(key); !ok {
+			refuseFlowRateLimited(w, limit, key, retry)
 			if scheduledActor != nil {
 				return errScheduledFlowRateLimited
 			}
 			return
 		}
 	}
+	if flow.asksStepUp() && (scheduledActor != nil || connectorRead) {
+		httpError(w, errFlowStepUpUnattended.Error(), http.StatusForbidden)
+		return errFlowStepUpUnattended
+	}
+	// Taken out before anything below binds the body.
+	var proof flowProof
+	if flow.ConfirmPassword {
+		var err error
+		if proof, err = takeFlowProof(app, r); err != nil {
+			if !answerIfRequestBodyTooLarge(w, err) {
+				httpError(w, err.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		for _, field := range flowProofFields {
+			delete(strictJSONBody, field)
+		}
+	}
 	ctx := &FlowContext{
 		App:       app,
+		flowName:  flow.Name,
 		Request:   r,
 		Writer:    w,
 		apiClient: apiClient,
@@ -495,6 +515,10 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 		// A scheduled or connector run has no caller to stream to.
 		liveResponse:  scheduledActor == nil && !connectorRead,
 		backgroundRun: scheduledActor != nil,
+		runLog:        &flowRunLog{flow: flow.Name},
+	}
+	if ctx.liveResponse && !flow.Async {
+		ctx.oauthTokens = &oauthTokenVault{}
 	}
 	defer func() { executionErr = ctx.Error }()
 	// A proxy step that failed after writing part of its answer: abort the
@@ -613,7 +637,7 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 		// The provider verifiers read the whole body; buffer it under the
 		// same cap as the recipe form first, so an unauthenticated caller
 		// cannot make the process hold an arbitrarily large body.
-		if _, err := readVerifyBody(r); err != nil {
+		if _, err := readVerifyBody(r, flowJSONBodyLimit(app.Dir)); err != nil {
 			if errors.Is(err, errVerifyBodyTooLarge) {
 				httpError(w, "Request body too large", http.StatusRequestEntityTooLarge)
 			} else {
@@ -622,6 +646,7 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 			return
 		}
 		if !verifyWebhookSignature(flow, r, app.Dir) {
+			log.Printf("FLOW VERIFY REJECT [%s]: `verify: %s`: %s", flow.Name, flow.Verify, headerVerifyRejection(flow, r))
 			httpError(w, "Invalid signature", http.StatusUnauthorized)
 			return
 		}
@@ -663,13 +688,17 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 	if connectorRead || scheduledActor != nil || r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" {
 		ct := strings.ToLower(r.Header.Get("Content-Type"))
 		if strings.Contains(ct, "application/json") && r.Body != nil {
-			rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, flowVerifyBodyMaxBytes+1))
+			limit := flowJSONBodyLimit(app.Dir)
+			if flow.Async {
+				limit = flowJSONBodyDefaultBytes // stored in the job row
+			}
+			rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, limit+1))
 			// An oversized body cut at the limit would bind nothing (the
 			// cut JSON does not decode) and run the flow with every field
 			// empty. It answers 413 with the limit instead, and a body
 			// that could not be read answers 400: neither runs a step.
-			if readErr == nil && int64(len(rawBody)) > flowVerifyBodyMaxBytes {
-				readErr = &errRequestBodyTooLarge{limit: flowVerifyBodyMaxBytes}
+			if readErr == nil && int64(len(rawBody)) > limit {
+				readErr = &errRequestBodyTooLarge{limit: limit, queued: flow.Async}
 			}
 			if readErr != nil {
 				if !answerIfRequestBodyTooLarge(w, readErr) {
@@ -792,7 +821,7 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 		// carries no cookie; it is recognized only through an unexported context
 		// value no HTTP request can supply.
 		if c, _ := requestSessionCookie(r); c != nil && !connectorRead && !isBearerAuth(r) && !validateCSRF(r) {
-			httpError(w, "Invalid CSRF token", http.StatusForbidden)
+			writeCSRFRefused(w, "Invalid CSRF token")
 			return
 		}
 	}
@@ -802,6 +831,10 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 	// below, and a public flow must never bind a caller-claimed user id or
 	// tenant (it gets the real identity only if the caller is signed in).
 	stripRequestIdentityKeys(ctx)
+	if flow.Trigger.CallerIP && ctx.liveResponse {
+		ctx.Data[flowRequestIPKey] = clientIP(r)
+		ctx.RequestKeys[flowRequestIPKey] = true
+	}
 	// Step outputs can shadow request names; retain the declared input values
 	// before that move so both optional and required inputs remain checked.
 	inputValues := make(map[string]any, len(flow.Trigger.Inputs))
@@ -1000,6 +1033,11 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 		httpRefusal(w, err.Error(), http.StatusUnprocessableEntity, refusalFlowInput)
 		return
 	}
+	// After the inputs, so that a mistyped field does not cost an attempt or
+	// a one-time code.
+	if !flowStepUpPassed(w, r, app, flow, ctx.Session, proof) {
+		return
+	}
 
 	var codeRequest flowCodeRequest
 	var codeUser int64
@@ -1027,7 +1065,7 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 
 	// Async flow: enqueue + respond {job_id, status_url} immediately.
 	// The background worker (StartJobWorker) picks the job up and runs
-	// executeFlowJob with the captured ctx.Data. A flow that fans out
+	// runFlowJob with the captured ctx.Data. A flow that fans out
 	// across slow upstream APIs is then not bound by a gateway's request
 	// timeout - clients poll status_url instead of holding a connection
 	// open. Steps that depend on http.ResponseWriter (respond, redirect)
@@ -1275,6 +1313,10 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 			return
 		}
 		requestID = recordRequestError(r, flowFailureDetail(flow, ctx, failure))
+		noteFlowFailure(r, flow.Name, ctx.FailedStep, failure, ctx.Stopped)
+		if requestEndedError(r, failure) {
+			noteRequestEnded(r)
+		}
 		// One line, credential-shaped text redacted: the request log row's
 		// form of the same error, findable with `benmore tail --grep <id>`.
 		log.Printf("FLOW ERROR [%s] %s (request %s)", flow.Name, serverErrorText(flowFailureText(ctx, failure)), requestID)
@@ -1297,10 +1339,14 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 			if answerIfRequestBodyTooLarge(w, ctx.Error) {
 				return
 			}
+			// And a body a parse step could not read as JSON.
+			if answerIfInvalidRequestJSON(w, ctx.Error) {
+				return
+			}
 			// A refused account purge (wrong confirmation, a credential that
 			// may not erase the account) is the caller's to fix: 400/403 with
 			// the reason, the transaction already rolled back.
-			if answerIfPurgeRefused(w, ctx.Error, requestID) {
+			if answerIfStepRefused(w, ctx.Error, requestID) {
 				return
 			}
 			detail := !connectorRead && scheduledActor == nil && flowFailureDetailVisible(app, r, ctx.Session)
@@ -1324,16 +1370,21 @@ func executeFlowHTTPAsWithAPIClient(app *App, flow *Flow, w http.ResponseWriter,
 	// anyone knowing the flow was broken.
 	if !ctx.Stopped {
 		requestID = recordRequestError(r, fmt.Sprintf("[flow %s] flow_no_response: %d of %d steps ran without erroring and none responded", flow.Name, ctx.StepsRun, len(flow.Steps)))
+		noteFlowFailure(r, flow.Name, "", nil, false)
 		w.Header().Set(requestIDHeader, requestID)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
+		hint := "every step ran without erroring, but no step was a `run: respond` (or `run: redirect`). Add a `- run: respond` step at the end of the job, with `with: { status: 200, body: { ok: true } }`."
+		if flowHasAnswer(flow.Steps) {
+			hint = "every step ran without erroring, but each step that answers is behind an `if:` that did not hold (or in a loop that did not run), so nothing was sent. Check the conditions, or add a last `- run: respond` with no `if:`."
+		}
 		json.NewEncoder(w).Encode(withRefusalDocs(map[string]any{
 			"error":          "flow_no_response",
 			"flow":           flow.Name,
 			"steps_declared": len(flow.Steps),
 			"steps_run":      ctx.StepsRun,
 			"request_id":     requestID,
-			"hint":           "every step ran without erroring, but no step was a `run: respond` (or `run: redirect`). Add a `- run: respond` step at the end of the job, with `with: { status: 200, body: { ok: true } }`.",
+			"hint":           hint,
 		}, "flow_no_response"))
 	}
 	return
@@ -1430,7 +1481,7 @@ func min(a, b int) int {
 }
 
 // flowRequestKeysPayloadField carries an async flow's request-taint set
-// (FlowContext.RequestKeys) through the job payload to executeFlowJob.
+// (FlowContext.RequestKeys) through the job payload to runFlowJob.
 const flowRequestKeysPayloadField = "__benmore_request_keys"
 
 // flowSecretKeysPayloadField carries the secret-derived keys of an enqueue
@@ -1794,6 +1845,15 @@ func shadowReachedSteps(ctx *FlowContext, steps []FlowStep, deep bool) {
 	}
 }
 
+// flowRequestIPKey is the data key `${{ request.ip }}` reads: the caller's
+// address as the rate limiter sees it (clientIP). Only a run that answers a
+// live request sets it, for a flow that reads it (FlowTrigger.CallerIP: an
+// async run's job carries it, and an address is personal data). It has a name of
+// its own so that a request field or a step called `request` keeps its value
+// and can never supply this one. The address can come from a proxy's header,
+// so it is request input to the taint checks.
+const flowRequestIPKey = flowRuntimePrivatePrefix + "request_ip"
+
 // flowIdentityKeys are set only by the runtime from the authenticated
 // session; request input may never supply them.
 var flowIdentityKeys = []string{"user", "user_id", "user_email", "user_role", "user_group_id", "_group_id", "_group_key"}
@@ -1833,7 +1893,7 @@ func stripRequestIdentityKeys(ctx *FlowContext) {
 	// `user.*` is the session's; `env` / `env.*` is the app environment.
 	// A request field under either name would shadow them in templates.
 	reserved := func(key string) bool {
-		return strings.HasPrefix(key, "user.") || key == "env" || strings.HasPrefix(key, "env.") ||
+		return key == flowRequestIPKey || strings.HasPrefix(key, "user.") || key == "env" || strings.HasPrefix(key, "env.") ||
 			key == flowStepNamedParamsKey || strings.HasPrefix(key, flowStepNamedParamsKey+".")
 	}
 	for key := range ctx.Data {

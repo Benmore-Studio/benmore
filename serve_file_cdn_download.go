@@ -16,8 +16,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -45,6 +47,39 @@ const (
 	serveFileDownloadWriteTimeout = 60 * time.Second
 )
 
+// fetchCDNObject asks the media CDN for the object at cdnURL (unsigned, as
+// cdnURLForServe resolved it; signed here when private) for a caller the app
+// has already authorized. The signed URL is made for this one request and
+// never leaves the process, in an error either. On an error, why is the text
+// for the client.
+func fetchCDNObject(ctx context.Context, app *App, cfg *PlatformMediaConfig, method, cdnURL string, isPrivate bool, header http.Header) (resp *http.Response, why string, err error) {
+	target := cdnURL
+	if isPrivate {
+		if target, err = signPrivateMediaURL(app, cfg, cdnURL, serveFileSignTTL); err != nil {
+			return nil, "media signing unavailable", err
+		}
+	}
+	const unavailable = "media download unavailable"
+	// The broker's answer is trusted to be a CDN URL; check it anyway so a
+	// misbehaving signer cannot point this fetch somewhere else.
+	if !strings.HasPrefix(target, "https://"+cfg.CDNDomain+"/") {
+		return nil, unavailable, errors.New("signed media URL is not on the media CDN")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
+	if err != nil {
+		return nil, unavailable, errors.New("media URL cannot be requested")
+	}
+	req.Header = header
+	if resp, err = serveFileCDNClient().Do(req); err != nil {
+		// The client's error text carries the URL it asked for.
+		if withURL := (*url.Error)(nil); errors.As(err, &withURL) {
+			err = withURL.Err
+		}
+		return nil, unavailable, err
+	}
+	return resp, "", nil
+}
+
 // streamCDNDownload streams the CDN object at cdnURL (unsigned; signed here
 // when private) to the client as an attachment named filename (the object's
 // own name when empty). Range requests are passed through. Errors are
@@ -52,22 +87,6 @@ const (
 // follows the object's (serveFileDownloadName).
 func streamCDNDownload(ctx *FlowContext, cfg *PlatformMediaConfig, cdnURL string, isPrivate bool, filename string) {
 	w, r := ctx.Writer, ctx.Request
-	target := cdnURL
-	if isPrivate {
-		// The URL is used once, right now, by this process.
-		signed, err := signPrivateMediaURL(ctx.App, cfg, cdnURL, serveFileSignTTL)
-		if err != nil {
-			serverError(w, r, ctx.App, "serve_file", err, "media signing unavailable")
-			return
-		}
-		target = signed
-	}
-	// The broker's answer is trusted to be a CDN URL; check it anyway so a
-	// misbehaving signer cannot point this fetch somewhere else.
-	if !strings.HasPrefix(target, "https://"+cfg.CDNDomain+"/") {
-		serverError(w, r, ctx.App, "serve_file", fmt.Errorf("signed media URL is not on the media CDN"), "media download unavailable")
-		return
-	}
 	// The step's name (else the object's own) with the object's extension.
 	filename = serveFileDownloadName(filename, path.Base(strings.SplitN(cdnURL, "?", 2)[0]))
 
@@ -77,19 +96,15 @@ func streamCDNDownload(ctx *FlowContext, cfg *PlatformMediaConfig, cdnURL string
 	if r.Method == http.MethodHead {
 		method = http.MethodHead
 	}
-	upstream, err := http.NewRequestWithContext(fetchCtx, method, target, nil)
-	if err != nil {
-		serverError(w, r, ctx.App, "serve_file", err, "media download unavailable")
-		return
-	}
+	ask := http.Header{}
 	for _, h := range []string{"Range", "If-Range"} {
 		if v := r.Header.Get(h); v != "" {
-			upstream.Header.Set(h, v)
+			ask.Set(h, v)
 		}
 	}
-	resp, err := serveFileCDNClient().Do(upstream)
+	resp, why, err := fetchCDNObject(fetchCtx, ctx.App, cfg, method, cdnURL, isPrivate, ask)
 	if err != nil {
-		serverError(w, r, ctx.App, "serve_file", err, "media download unavailable")
+		serverError(w, r, ctx.App, "serve_file", err, why)
 		return
 	}
 	defer resp.Body.Close()

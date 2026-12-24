@@ -1,0 +1,11 @@
+A page on another site reads this app's answers only when the app allows that site. Set `CORS_ORIGIN` in the app's env to the origin (`benmore env <app> set CORS_ORIGIN=https://www.example.com`), or to several, separated by commas. Scheme, host and port must match exactly; there is no wildcard for subdomains. `*` allows every site, without cookies. A flow cannot set the `Access-Control-*` headers itself (`with.headers` refuses them): the variable covers every route of the app, and the runtime answers the browser's preflight request. Allowed methods are GET, POST, PATCH and DELETE.
+
+It opens the answers, not the accounts. A session cookie is not sent from a page on another domain, so a visitor who is signed in to your app is anonymous there (a page on a subdomain of the same domain does send it when it fetches with `credentials: 'include'`). For a form on another site use a flow with `auth: none`, post JSON to it, and give it a `rate_limit`:
+
+    await fetch('https://your-app.example/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, message }),
+    });
+
+A request without a session cookie needs no CSRF token. A program that acts for a user sends an API token or an OAuth token (`Authorization: Bearer ...`) from a server, never from a public page.

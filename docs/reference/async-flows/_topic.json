@@ -2,6 +2,7 @@
   "keys": [
     "cli",
     "job_durability",
+    "external_worker",
     "ordering",
     "execution_context",
     "payload_validation",

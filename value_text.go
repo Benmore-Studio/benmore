@@ -17,8 +17,9 @@ import (
 // job payload field, a step output or a row column on its way into SQL, a
 // URL, a header, a template or a condition operand.
 //
-// It is fmt.Sprint except for floating-point numbers, which are written the
-// way JSON writes them: whole numbers in full and no exponent below 1e21.
+// It is fmt.Sprint except for lists and objects, which are JSON
+// (containerText), and floating-point numbers, which are written the way JSON
+// writes them: whole numbers in full and no exponent below 1e21.
 // encoding/json decodes every JSON number as a float64, and fmt.Sprint
 // writes one of a million or more as 1.234567e+06. SQLite's CAST(x AS
 // INTEGER) reads that text only up to the decimal point, so a flow binding
@@ -34,8 +35,28 @@ func valueText(v any) string {
 		return floatText(float64(t), 32)
 	case json.Number:
 		return t.String()
+	case []any:
+		return containerText(v, len(t) == 0, "[]")
+	case []map[string]any:
+		return containerText(v, len(t) == 0, "[]")
+	case map[string]any:
+		return containerText(v, len(t) == 0, "{}")
 	}
 	return fmt.Sprint(v)
+}
+
+// containerText writes a list or an object as JSON, the text a SQL parameter,
+// a pipe and an API body give the same value; Go's own form (`[map[a:1]]`)
+// can be read back by nothing.
+func containerText(v any, empty bool, emptyText string) string {
+	if empty {
+		return emptyText
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
 }
 
 // floatText formats f like encoding/json: 'f' notation, switching to the

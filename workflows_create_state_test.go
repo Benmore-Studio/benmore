@@ -53,11 +53,14 @@ func TestWorkflowStateOnCreateIsInitialOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := GetSessionFromDB(app.DB, sid)
-	if _, err := txInsert(tx, app, "orders", map[string]any{"status": "approved"}, session); err != nil {
+	plan, err := newInsertPlan(tx, app, "orders")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := txInsert(tx, app, "orders", map[string]any{"status": "pending"}, session); err != nil {
-		t.Fatal(err)
+	for _, status := range []string{"approved", "pending"} {
+		if _, err := txInsertWithPlan(tx, app, "orders", map[string]any{"status": status}, session, plan); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)

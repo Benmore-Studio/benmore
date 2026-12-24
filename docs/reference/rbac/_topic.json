@@ -3,8 +3,10 @@
     "summary",
     "endpoints",
     "roles_yaml",
+    "tenant_permissions",
     "how",
     "gotchas",
+    "last_admin",
     "see_also"
   ]
 }

@@ -44,6 +44,8 @@ type AppTestCase struct {
 	AsUser string         `yaml:"as_user"`
 	AsRole string         `yaml:"as_role"` // "admin" to create user with admin role (default: "user")
 	Anon   bool           `yaml:"anon"`    // true = no auth, no CSRF injection
+	// MockAPI answers the flows' calls to other services (testrunner_mocks.go).
+	MockAPI []AppTestAPIMock `yaml:"mock_api"`
 	// Skip, set only by the framework test generator, is why it could not
 	// build this journey for the app (a required parent the test identity
 	// cannot create, a column no client may set). The runner reports the
@@ -726,7 +728,7 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 	}
 
 	// Get auth if as_user specified (before setup so {{user_id}} is available)
-	var cookies []*http.Cookie
+	jar := &testCookies{fixedSession: tc.AsUser != ""}
 	var bearerToken string
 	var testUserID int64
 
@@ -735,7 +737,7 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 		if tc.AsRole != "" {
 			role = tc.AsRole
 		}
-		cookies, bearerToken, testUserID = loginTestUser(app, tc.AsUser, role)
+		jar.cookies, bearerToken, testUserID = loginTestUser(app, tc.AsUser, role)
 	}
 
 	// The `users:` accounts exist before setup runs, so setup SQL can look one
@@ -793,6 +795,7 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 		vars[testUserTokenVar(tc.AsUser)] = bearerToken
 	}
 	anon := tc.Anon
+	mocksDone := installOutboundMocks(app, tc.MockAPI)
 	for i, step := range tc.Steps {
 		// `expect` is read from the step as written: a value another field
 		// received is never scanned for a second variable.
@@ -805,14 +808,13 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 
 		// set_auth: switch the auth context for this and all subsequent steps
 		if step.SetAuth != "" {
+			jar.cookies = nil
 			if step.SetAuth == "none" {
-				cookies = nil
 				bearerToken = ""
 				anon = true
 			} else {
 				// A Bearer token: the value itself (a token a step saved,
 				// written {{name}}), or the saved variable the value names.
-				cookies = nil
 				bearerToken = step.SetAuth
 				if token, named := vars[step.SetAuth]; named {
 					bearerToken = token
@@ -837,7 +839,7 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 			break
 		}
 
-		stepResult, response := executeTestStepWithCapture(app, base, client, cookies, bearerToken, anon, step)
+		stepResult, response := executeTestStepWithCapture(app, base, client, jar, bearerToken, anon, step)
 
 		// A step that passed saves its `save:` entries; one that saves
 		// nothing fails the step (saveTestStepVars). A step that failed
@@ -855,9 +857,51 @@ func runSingleTest(app *App, base, fileName, testName string, tc AppTestCase) Ap
 			break
 		}
 	}
+	// What was wrong with the calls comes after a failed step's message: it is
+	// often why the step failed.
+	if problems := mocksDone(); len(problems) > 0 {
+		result.Pass = false
+		if result.Message != "" {
+			problems = append([]string{result.Message}, problems...)
+		}
+		result.Message = strings.Join(problems, "; ")
+	}
 
 	result.Duration = time.Since(start).String()
 	return result
+}
+
+// testCookies is a test case's browser: the cookies its steps send, and what
+// the answers set. A sign-in that takes several steps (password, emailed code,
+// authenticator) carries its step cookie from one to the next this way. An
+// anonymous step and a Bearer step neither send nor keep any.
+type testCookies struct {
+	cookies []*http.Cookie
+	// fixedSession: the case runs as its as_user account, whatever a step's
+	// answer (a sign-up, another account's sign-in) sets as the session.
+	fixedSession bool
+}
+
+func (j *testCookies) sent() []*http.Cookie {
+	if j == nil {
+		return nil
+	}
+	return slices.Clone(j.cookies)
+}
+
+func (j *testCookies) keep(set []*http.Cookie) {
+	if j == nil {
+		return
+	}
+	for _, c := range set {
+		if j.fixedSession && (c.Name == sessionCookieName || c.Name == devSessionCookieName) {
+			continue
+		}
+		j.cookies = slices.DeleteFunc(j.cookies, func(have *http.Cookie) bool { return have.Name == c.Name })
+		if c.Value != "" && c.MaxAge >= 0 {
+			j.cookies = append(j.cookies, &http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
 }
 
 // testStepResponse is what a step answered, for its `save:` entries: the
@@ -871,7 +915,7 @@ type testStepResponse struct {
 
 // executeTestStepWithCapture runs a step and returns its result and what it
 // answered, for the step loop to save variables from.
-func executeTestStepWithCapture(app *App, base string, client *http.Client, cookies []*http.Cookie, bearerToken string, anon bool, step AppTestStep) (AppTestStepResult, testStepResponse) {
+func executeTestStepWithCapture(app *App, base string, client *http.Client, jar *testCookies, bearerToken string, anon bool, step AppTestStep) (AppTestStepResult, testStepResponse) {
 	// An SQL step saves from the first row its statement returns: a SELECT,
 	// or a write with RETURNING. The statement runs once.
 	if step.SQL != "" {
@@ -882,11 +926,11 @@ func executeTestStepWithCapture(app *App, base string, client *http.Client, cook
 		return sqlResult, testStepResponse{Fields: rows[0], Row: true}
 	}
 	if _, _, isRequest := testStepRequestLine(step); !isRequest {
-		result, _ := executeTestStepRaw(app, base, client, cookies, bearerToken, anon, step)
+		result, _ := executeTestStepRaw(app, base, client, jar, bearerToken, anon, step)
 		return result, testStepResponse{NoFields: "a `" + strings.SplitN(testStepLabel(step), ":", 2)[0] + ":` step has no response to save from"}
 	}
 
-	result, body := executeTestStepRaw(app, base, client, cookies, bearerToken, anon, step)
+	result, body := executeTestStepRaw(app, base, client, jar, bearerToken, anon, step)
 	const notObject = "the response is not a JSON object "
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -1332,7 +1376,7 @@ func buildTestStepRequest(base string, step AppTestStep, method, path string, an
 	return req, nil
 }
 
-func executeTestStepRaw(app *App, base string, client *http.Client, cookies []*http.Cookie, bearerToken string, anon bool, step AppTestStep) (AppTestStepResult, []byte) {
+func executeTestStepRaw(app *App, base string, client *http.Client, jar *testCookies, bearerToken string, anon bool, step AppTestStep) (AppTestStepResult, []byte) {
 	method, path, isRequest := testStepRequestLine(step)
 	if !isRequest {
 		if step.SQL != "" {
@@ -1351,6 +1395,7 @@ func executeTestStepRaw(app *App, base string, client *http.Client, cookies []*h
 
 	// Use Bearer auth if explicitly requested OR if we have a token but no cookies
 	// (set_auth switches to token-only auth)
+	cookies := jar.sent()
 	useBearer := bearerToken != "" && (step.Bearer || len(cookies) == 0)
 
 	// One request, timed from before it is built until its body is read.
@@ -1378,6 +1423,9 @@ func executeTestStepRaw(app *App, base string, client *http.Client, cookies []*h
 		}
 		defer resp.Body.Close()
 		respBody, _ := io.ReadAll(resp.Body)
+		if !anon && !useBearer {
+			jar.keep(resp.Cookies())
+		}
 
 		elapsed := time.Since(stepStart)
 

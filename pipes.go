@@ -58,6 +58,15 @@ func stringifyForPipe(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
+// valuePipeNames are the names ApplyPipe knows. Any other name returns the
+// value unchanged, so the flow checks warn about it
+// (TestValuePipeNamesMatchApplyPipe keeps the list and the switch equal).
+var valuePipeNames = []string{
+	"ago", "base64", "base64url", "cents", "count", "currency", "date", "default", "digits", "first", "initials",
+	"json", "last", "length", "lower", "markdown", "markdown_inline", "md5", "nl2br", "number", "percent", "pluralize",
+	"raw", "recipients", "sha256", "slug", "strip_html", "title", "trim", "truncate", "upper", "urlencode",
+}
+
 // ApplyPipe transforms a value through a named pipe.
 func ApplyPipe(value any, pipe string) string {
 	s := stringifyForPipe(value)
@@ -173,6 +182,9 @@ func ApplyPipe(value any, pipe string) string {
 		return fmt.Sprintf("%x", sha256.Sum256([]byte(s)))
 	case "base64":
 		return base64.StdEncoding.EncodeToString([]byte(s))
+	case "base64url":
+		// Unpadded, as the signer's pipe of this name and JWTs write it.
+		return base64.RawURLEncoding.EncodeToString([]byte(s))
 	case "urlencode":
 		return url.QueryEscape(s)
 

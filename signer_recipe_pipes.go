@@ -22,13 +22,20 @@ package main
 // literal text between them is preserved verbatim.
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/md5"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"hash"
 	"net/url"
@@ -247,6 +254,9 @@ var pipes = map[string]pipeFn{
 	"upper":       pipeUpper,
 	"default":     pipeDefault,
 	"if_unset":    pipeIfUnset,
+	"if_set":      pipeIfSet,
+	"rs256":       pipeRS256,
+	"es256":       pipeES256,
 	"or_env":      pipeOrEnv,
 	"urlencode":   pipeURLEncode,
 	"pct_encode":  pipePctEncode,
@@ -356,6 +366,76 @@ func pipeDefault(input, fallback string, hasArg bool) (string, error) {
 		return fallback, nil
 	}
 	return input, nil
+}
+
+// pipeIfSet gives its arg when the input is not empty, and nothing otherwise:
+// how a recipe adds a part that only some calls carry.
+func pipeIfSet(input, text string, hasArg bool) (string, error) {
+	if !hasArg {
+		return "", fmt.Errorf("if_set needs an arg")
+	}
+	if input == "" {
+		return "", nil
+	}
+	return text, nil
+}
+
+// pipeRS256 signs the input with an RSA private key (JWS RS256: PKCS #1 v1.5
+// over SHA-256); the result is raw bytes, like an HMAC's.
+func pipeRS256(input, key string, _ bool) (string, error) {
+	signer, err := signerPrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	rsaKey, ok := signer.(*rsa.PrivateKey)
+	if !ok {
+		return "", fmt.Errorf("the key is not an RSA private key")
+	}
+	sum := sha256.Sum256([]byte(input))
+	sig, err := rsa.SignPKCS1v15(nil, rsaKey, crypto.SHA256, sum[:])
+	return string(sig), err
+}
+
+// pipeES256 signs the input with a P-256 private key (JWS ES256: SHA-256, and
+// the two numbers of the signature as 32 bytes each).
+func pipeES256(input, key string, _ bool) (string, error) {
+	signer, err := signerPrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	ecKey, ok := signer.(*ecdsa.PrivateKey)
+	if !ok || ecKey.Curve != elliptic.P256() {
+		return "", fmt.Errorf("the key is not a P-256 (prime256v1) private key")
+	}
+	sum := sha256.Sum256([]byte(input))
+	r, s, err := ecdsa.Sign(rand.Reader, ecKey, sum[:])
+	if err != nil {
+		return "", err
+	}
+	var sig [64]byte
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	return string(sig[:]), nil
+}
+
+// signerPrivateKey reads a PEM private key: PKCS #8, PKCS #1 or SEC 1. A key
+// kept in one environment line has `\n` where its line breaks were. No error
+// carries any of the key.
+func signerPrivateKey(text string) (crypto.PrivateKey, error) {
+	block, _ := pem.Decode([]byte(strings.ReplaceAll(text, `\n`, "\n")))
+	if block == nil {
+		return nil, fmt.Errorf("needs a private key in PEM form (`rs256:env.SIGNING_KEY`); that value is empty or not PEM")
+	}
+	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	return nil, fmt.Errorf("the PEM value holds no private key this can read (PKCS #8, PKCS #1 or SEC 1, without a passphrase)")
 }
 
 // pipeIfUnset is the registry entry for if_unset; evalExpr applies it, since

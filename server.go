@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"log"
@@ -203,11 +205,12 @@ func reloadAppConfig(app *App) error {
 	for _, problem := range config.mcpToolProblems {
 		log.Printf("  WARNING: MCP %s", appMCPToolProblemsNotice(problem))
 	}
-	config.logFlowWarnings()
+	app.flowWarningsLogged = config.logFlowWarnings(app.flowWarningsLogged)
 	nextEnv, err := config.stageEnvironment(app.Dir)
 	if err != nil {
 		return fmt.Errorf("environment: %w", err)
 	}
+	config.logEmptyVerifySecrets(nextEnv)
 	if err := adoptDataKey(app.Dir, app.DB, nextEnv, false); err != nil {
 		return fmt.Errorf("encryption: %w", err)
 	}
@@ -397,6 +400,7 @@ func reloadAppConfigStaged(app *App, config *runtimeConfig, nextEnv map[string]s
 	storeAppEnv(app.Dir, nextEnv)
 	app.mu.Unlock()
 	logWSRoomRuleReferences(app.DB, config.wsRooms)
+	logGroupActiveField(app.DB, group)
 	// Connections the new manifest no longer declares lose their stored
 	// credentials, so re-adding one later does not bring them back.
 	purgeUndeclaredAppMCPConnectionCredentials(app.DB, config.mcp)
@@ -517,6 +521,7 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 	if initialize {
 		EnsureAuditLogTable(app.DB)
 		EnsureScopingIndexes(app) // user_id / tenant key / FK / member-of (scoping_indexes.go)
+		StartPlannerStatsWorker(app)
 		StartAuditRetentionWorker(app)
 	}
 	if initialize {
@@ -734,8 +739,8 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 
 	// Admin, billing, settings (admin panel opt-out via features.admin).
 	// Auto-admin lives at /_admin (consistent with /_internal). Legacy
-	// /admin path redirects to /_admin only when no user-defined page
-	// claims /admin - keeps existing apps working while letting new
+	// /admin path redirects to /_admin only when no page of the app (root
+	// or static/) claims /admin - keeps existing apps working while letting new
 	// apps own the /admin URL for their own UI.
 	if initialize {
 		EnsureRoleColumn(app.DB)
@@ -744,6 +749,11 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 		RegisterAdminRoutes(mux, app)
 		if _, userOwnsAdmin := app.Pages["/admin"]; !userOwnsAdmin {
 			mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+				for _, own := range []string{"static/admin.html", "static/admin/index.html"} {
+					if _, err := app.readSourceFile(own); err == nil && serveStaticHTML(w, r, app, dev) {
+						return
+					}
+				}
 				http.Redirect(w, r, "/_admin", http.StatusTemporaryRedirect)
 			})
 		}
@@ -856,6 +866,7 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 		// Policies that do not run (a framework table, an unknown key, the
 		// retired app.yaml section) are said out loud at every load.
 		logRetentionProblems(app)
+		logAuditMaskProblems(app)
 		// So are versioned, encrypted and computed entries that name a
 		// framework table: config drops them (config_framework_tables.go).
 		logFrameworkTableConfig(app)
@@ -889,7 +900,7 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 
 	// Embedded libraries + PWA + dev tools
 	RegisterTailwindRoute(mux)
-	RegisterLibRoutes(mux)
+	RegisterLibRoutes(mux, app)
 	RegisterBMTypesRoute(mux, app) // /_internal/types.d.ts - per-app TS defs
 	RegisterI18nRoutes(mux, app)   // /api/_i18n/{lang} - per-app dictionaries
 	RegisterUploadRoute(mux, app)  // POST /api/_upload - generic file upload
@@ -924,6 +935,7 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 	}
 	// returns every row scoped to the current user.
 	RegisterDSARRoute(mux, app)
+	RegisterAdminExportRoute(mux, app)
 
 	// Public status page rendered from request log + uptime stats.
 	RegisterStatusRoute(mux, app)
@@ -951,7 +963,7 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 
 	// 404 handler - no catch-all. All routes registered explicitly above.
 	// This handles truly unmatched paths for ALL methods (not just GET).
-	notFound := notFoundHandler(app)
+	notFound := notFoundHandler(app, dev)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 	})
@@ -1011,25 +1023,30 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 		w.WriteHeader(http.StatusNotFound)
 	})
 
+	// The version pages carry in /static/*.js?v=, for bm.onNewVersion: an open
+	// tab compares it with its own. It is in every page's HTML already.
+	mux.HandleFunc("GET /_internal/version", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		httpJSON(w, http.StatusOK, map[string]string{"version": servedStaticVersion(app)})
+	})
+
 	// SEO feeds
 	// Hand-authored overrides, as for llms.txt: an app's static/sitemap.xml
 	// and static/robots.txt are served verbatim. The generated sitemap lists
 	// only server-rendered pages, so a TSX/static app's is empty.
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		if b, err := app.readSourceFile("static/sitemap.xml"); err == nil {
-			w.Write(b)
-			return
+		body, err := app.readSourceFile("static/sitemap.xml")
+		if err != nil {
+			body = []byte(GenerateSitemap(app, seoBaseURL(app, r, baseURL)))
 		}
-		w.Write([]byte(GenerateSitemap(app, seoBaseURL(app, r, baseURL))))
+		writeCrawlerFile(w, r, "application/xml", body)
 	})
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		if b, err := app.readSourceFile("static/robots.txt"); err == nil {
-			w.Write(b)
-			return
+		body, err := app.readSourceFile("static/robots.txt")
+		if err != nil {
+			body = []byte(generateRobotsFor(seoBaseURL(app, r, baseURL), hostedDevInstance()))
 		}
-		w.Write([]byte(generateRobotsFor(seoBaseURL(app, r, baseURL), hostedDevInstance())))
+		writeCrawlerFile(w, r, "text/plain", body)
 	})
 	llmsTxtHandler := func(w http.ResponseWriter, r *http.Request) {
 		// Respect features.docs visibility for LLM discoverability endpoints
@@ -1110,6 +1127,17 @@ func buildAppRouteMux(app *App, dev bool, baseURL string, initialize bool, table
 	return mux
 }
 
+// writeCrawlerFile answers a robots.txt or sitemap.xml request. Without a
+// Cache-Control of its own a CDN keeps the file for its default lifetime, so a
+// replaced one is not seen; this one is revalidated by its ETag.
+func writeCrawlerFile(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	sum := sha256.Sum256(body)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, no-cache")
+	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
 // serveStaticAsset serves a file from the app's static/ directory with
 // symlink-escape containment (see static_file_security.go).
 func serveStaticAsset(w http.ResponseWriter, r *http.Request, app *App, dev bool, requested string) {
@@ -1158,16 +1186,10 @@ func serveStaticAsset(w http.ResponseWriter, r *http.Request, app *App, dev bool
 		return
 	}
 	defer file.Close()
-	if !dev {
-		// Immutable only for the exact ?v= the framework writes into pages for
-		// these bytes; every other request revalidates against the ETag
-		// (staticAssetCacheHeaders), whatever query string it carries.
-		cacheControl, etag := staticAssetCacheHeaders(r, staticRoot, filepath.ToSlash(filepath.Clean(requested)), file)
-		w.Header().Set("Cache-Control", cacheControl)
-		if etag != "" {
-			w.Header().Set("ETag", etag)
-		}
-	}
+	// Immutable only for the exact ?v= the framework writes into pages for
+	// these bytes, or a name that is a digest of them; every other request
+	// revalidates against the ETag (staticAssetCacheHeaders).
+	setStaticCacheHeaders(w, r, dev, staticRoot, filepath.ToSlash(filepath.Clean(requested)), file)
 	file.serveHTTP(w, r)
 }
 
@@ -1250,15 +1272,17 @@ func serveUploadAsset(w http.ResponseWriter, r *http.Request, app *App, dev bool
 	file.serveHTTP(w, r)
 }
 
-// accountHoldMiddleware puts the two gates that answer a held account in front
-// of the app's routes: one that must enroll MFA (mfaEnrollmentMiddleware) and,
-// outside it, one that must replace a temporary password
-// (passwordChangeMiddleware). Session resolution already refuses both accounts;
-// the gates turn that 401 into the documented 403 or redirect naming what to
-// do. The server chain (wrapMiddleware) and the `benmore test` handler
+// accountHoldMiddleware puts the gates that answer a refused session in front
+// of the app's routes: a request built for another tenant
+// (tenantExpectationMiddleware) and, outside it, an account that must enroll
+// MFA (mfaEnrollmentMiddleware) and one that must replace a temporary password
+// (passwordChangeMiddleware). Session resolution already refuses all three;
+// the gates turn that 401 into the documented 409, 403 or redirect naming what
+// to do. The server chain (wrapMiddleware) and the `benmore test` handler
 // (testServerHandler) both take them from here, so a test observes the answer
 // the server gives.
 func accountHoldMiddleware(handler http.Handler, app *App) http.Handler {
+	handler = tenantExpectationMiddleware(handler, app)
 	handler = mfaEnrollmentMiddleware(handler, app)
 	return passwordChangeMiddleware(handler, app)
 }
@@ -1552,6 +1576,9 @@ func StartServer(app *App, port int, dev bool) error {
 		log.Printf("  press Ctrl+C to stop")
 	} else {
 		log.Printf("  benmore server (production) on :%d", port)
+		if !platformBuild {
+			log.Printf("  sign-in needs HTTPS in front of this port: over plain http the browser drops the session cookie, so a sign-in goes through and the next request is anonymous")
+		}
 	}
 
 	return startServerWithGracefulShutdown(server, dev)
@@ -1618,7 +1645,7 @@ func applySecurityHeaders(w http.ResponseWriter, r *http.Request, dev bool, app 
 		}
 	}
 
-	csp := strings.Join([]string{
+	directives := []string{
 		"default-src 'self'",
 		"script-src " + scriptSrc,
 		"style-src " + styleSrc,
@@ -1633,8 +1660,14 @@ func applySecurityHeaders(w http.ResponseWriter, r *http.Request, dev bool, app 
 		"object-src 'none'",
 		"base-uri 'self'",
 		framePolicy,
-	}, "; ")
-	w.Header().Set("Content-Security-Policy", csp)
+	}
+	if d["worker_src"] != "" {
+		directives = append(directives, "worker-src "+d["worker_src"])
+	}
+	w.Header().Set("Content-Security-Policy", strings.Join(directives, "; "))
+	if policy := strictScriptsReportPolicy(app, d["worker_src"]); policy != "" {
+		w.Header().Set("Content-Security-Policy-Report-Only", policy)
+	}
 
 	if xframe != "" {
 		w.Header().Set("X-Frame-Options", xframe)
@@ -1659,7 +1692,8 @@ func applySecurityHeaders(w http.ResponseWriter, r *http.Request, dev bool, app 
 // pageCSPDirectives returns the fetch-directive source lists for an app's
 // pages: framework defaults plus the app's `csp:` (or legacy `seo:`)
 // extensions. Keys are the csp: directive names (script_src, style_src,
-// img_src, media_src, font_src, connect_src, frame_src). Page responses and
+// img_src, media_src, font_src, connect_src, frame_src, worker_src; the last
+// is "" unless the app declares it). Page responses and
 // the PDF render sandbox both derive their policy from it.
 func pageCSPDirectives(app *App) map[string]string {
 	scriptSrc := "'self' 'unsafe-inline'"
@@ -1677,9 +1711,16 @@ func pageCSPDirectives(app *App) map[string]string {
 	// importing sdui gets just the Leaflet files its Map component loads
 	// (pinned with SRI in sdui.js). See csp_cdn_sources.go.
 	cdn := pageCDNSources(app)
+	strict := strictScriptsModeOf(app.designConfig()) == strictScriptsEnforce
 	for _, origin := range cdn.origins() {
 		scriptSrc += " " + origin
 		connectSrc += " " + origin
+		if !strict {
+			// A host that may run script gains nothing by also serving the
+			// package's stylesheet and font files.
+			styleSrc += " " + origin
+			fontSrc += " " + origin
+		}
 	}
 	if cdn.leaflet {
 		if !cdn.hosts["unpkg.com"] {
@@ -1697,7 +1738,9 @@ func pageCSPDirectives(app *App) map[string]string {
 		scriptSrc += " https://static.cloudflareinsights.com"
 		connectSrc += " https://cloudflareinsights.com https://static.cloudflareinsights.com"
 	}
-	imgSrc := "'self' data:"
+	// blob: is an object URL made by script already running in the page (a
+	// generated image, an authenticated download); it names no outside host.
+	imgSrc := "'self' data: blob:"
 	if cdn.leaflet {
 		imgSrc += " " + sduiLeafletImages
 	}
@@ -1720,10 +1763,14 @@ func pageCSPDirectives(app *App) map[string]string {
 	// credentials, so this exposes nothing the signed URL does not already
 	// grant, and img-src already permitted requests to that origin.
 	mediaSrc := "'self' data: blob:"
+	// Rows keep the URL they were stored with, so an earlier CDN domain the
+	// operator still lists (rule 31a5) is allowed beside the current one.
 	if cfg := getPlatformMedia(); cfg != nil {
-		imgSrc += " https://" + cfg.CDNDomain
-		mediaSrc += " https://" + cfg.CDNDomain
-		connectSrc += " https://" + cfg.CDNDomain
+		for _, host := range append([]string{cfg.CDNDomain}, cfg.LegacyCDNDomains...) {
+			imgSrc += " https://" + host
+			mediaSrc += " https://" + host
+			connectSrc += " https://" + host
+		}
 	}
 
 	// App-specific CSP overrides from seo: section in app.yaml
@@ -1740,6 +1787,9 @@ func pageCSPDirectives(app *App) map[string]string {
 	//     frame_src:  "https://www.google.com"
 	//     style_src:  "https://api.mapbox.com"
 	//     font_src:   "https://fonts.gstatic.com"
+	//     media_src:  "https://video.example.com"
+	//     worker_src: "blob:"
+	workerSrc := ""
 	if design := app.designConfig(); design != nil {
 		pick := func(directive string) string {
 			if v := design.CSP[directive]; v != "" {
@@ -1753,7 +1803,7 @@ func pageCSPDirectives(app *App) map[string]string {
 		if v := pick("connect_src"); v != "" {
 			connectSrc += " " + v
 		}
-		if design.CSP["strict_scripts"] == "true" {
+		if strict {
 			scriptSrc = strictScriptSources(app, pick("script_src"))
 		} else if v := pick("script_src"); v != "" {
 			scriptSrc += " " + v
@@ -1767,10 +1817,18 @@ func pageCSPDirectives(app *App) map[string]string {
 		if v := pick("font_src"); v != "" {
 			fontSrc += " " + v
 		}
+		if v := design.CSP["media_src"]; v != "" {
+			mediaSrc += " " + v
+		}
+		// Sent only when declared: without the directive a browser takes
+		// workers from script-src.
+		if v := design.CSP["worker_src"]; v != "" {
+			workerSrc = "'self' " + v
+		}
 	}
 	return map[string]string{
 		"script_src": scriptSrc, "style_src": styleSrc, "img_src": imgSrc, "media_src": mediaSrc,
-		"font_src": fontSrc, "connect_src": connectSrc, "frame_src": frameSrc,
+		"font_src": fontSrc, "connect_src": connectSrc, "frame_src": frameSrc, "worker_src": workerSrc,
 	}
 }
 
@@ -2105,8 +2163,9 @@ func servePage(w http.ResponseWriter, r *http.Request, app *App, page *Page, dev
 		return
 	}
 
-	// title: is fixed text (a path-parameter page shows it for every
-	// record); without one, the route's fixed segments name the page.
+	// Without a title:, or when it renders to nothing, the route's fixed
+	// segments name the page.
+	page = ctx.HeadPage
 	title := page.Title
 	if title == "" {
 		title = pageDefaultTitle(page.Route)

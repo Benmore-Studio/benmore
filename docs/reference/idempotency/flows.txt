@@ -1,0 +1,30 @@
+A flow does not read `X-Idempotency-Key`. Give the request a key of its own, stored under a unique index, and let the insert decide who was first. The page makes the key once per action (`crypto.randomUUID()`) and sends the same one when it tries again.
+
+    // schema.prisma: @@unique([userId, requestKey])
+    on:
+      request:
+        method: POST
+        path: /api/pay
+        auth: required
+        transaction: true
+        inputs:
+          request_key: { type: text, required: true }
+          amount_cents: { type: number, required: true, min: 1 }
+    jobs:
+      pay:
+        steps:
+          - id: mine
+            run: sql
+            with:
+              query: "INSERT INTO payments (user_id, request_key, amount_cents) VALUES (:user_id, :request_key, :amount_cents) ON CONFLICT (user_id, request_key) DO NOTHING RETURNING id"
+          - id: payment
+            run: sql
+            expect_rows: "=1"
+            with: { query: "SELECT id, amount_cents, status FROM payments WHERE user_id = :user_id AND request_key = :request_key" }
+          - if: ${{ steps.mine.outputs.rows }}          # only the request that created the row
+            run: enqueue
+            with: { flow: charge-payment, unique_key: "charge-${{ steps.payment.outputs.id }}", with: { id: "${{ steps.payment.outputs.id }}" } }
+          - run: respond
+            with: { status: 200, json: { id: "${{ steps.payment.outputs.id }}", status: "${{ steps.payment.outputs.status }}" } }
+
+A second request with the same key inserts nothing, queues nothing and answers the stored row. Compare `amount_cents` with the request and answer 409 when they differ, if the page could reuse a key by mistake. Give the outside service the same key when it takes one, since the queued flow itself may be interrupted after its call.

@@ -29,8 +29,7 @@ package main
 // Layered on top of the allowlist:
 //   - load_extension, attach, detach, and pragma are ALSO matched via a
 //     raw, \b-anchored, case-insensitive regex against the COMPLETELY
-//     UNPROCESSED statement text (same shape as the reference path's
-//     attachDetachRe) - not through
+//     UNPROCESSED statement text - not through
 //     stripRestoreSQLComments/stripSQLLiterals at all. Deliberate belt-
 //     and-suspenders: a future gap in scanSQL's grammar that swallows a
 //     ';' would blank a smuggled token from the stripped text AND the
@@ -62,7 +61,6 @@ package main
 
 import (
 	"compress/gzip"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -98,8 +96,7 @@ var transactionControlVerbs = map[string]bool{
 	"SAVEPOINT": true, "RELEASE": true,
 }
 
-// rawPragmaRe / rawAttachDetachRe mirror attachDetachRe's shape exactly
-// - \b-anchored, case-insensitive, matched
+// rawPragmaRe / rawAttachDetachRe are \b-anchored, case-insensitive, matched
 // against the RAW, completely unprocessed statement text. Word-anchored
 // so "pragmatic"/"attached"/"detached" in prose don't false-positive.
 // See the file header for why these run alongside (not instead of) the
@@ -138,7 +135,7 @@ func guardRestoreStatement(stmt string) error {
 		return errPragmaNotPermitted
 	}
 	if rawAttachDetachRe.MatchString(stmt) {
-		return fmt.Errorf("ATTACH/DETACH DATABASE is not permitted in a restore - it would cross tenant boundaries. Each app's SQL is scoped to its own database.")
+		return fmt.Errorf("ATTACH/DETACH DATABASE is not permitted in a restore - it would cross tenant boundaries. Each app's SQL is scoped to its own database. The word is refused inside a text value too: load a row that holds it as CSV or NDJSON (`benmore import <app> <table> <file>`)")
 	}
 
 	bare := strings.ToUpper(strings.TrimSpace(stripRestoreSQLComments(stmt)))
@@ -351,9 +348,9 @@ func runSQLRestoreInner(app *App, sess *importSession) (int64, error) {
 		src = &boundedReader{r: gz, limit: gzipExpansionBound(sess)}
 	}
 
-	tx, err := app.DB.BeginTx(withLongWriteTx(context.Background(), "SQL restore import"), nil)
+	tx, err := beginImportTx(app, "SQL restore import", stop)
 	if err != nil {
-		return 0, fmt.Errorf("begin: %w", err)
+		return 0, err
 	}
 	committed := false
 	defer func() {

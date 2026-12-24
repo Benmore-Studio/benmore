@@ -4,6 +4,7 @@
     "runtime_credentials",
     "source_consistency",
     "request_budgets",
+    "scaling",
     "promote_force",
     "first_promote",
     "fileless_changes",
@@ -11,6 +12,7 @@
     "promote_safety",
     "promote_would_fail",
     "promoted_migrations",
+    "content_rows",
     "source_history",
     "publish_preview",
     "secret_isolation",
@@ -30,9 +32,12 @@
     "dev_noindex",
     "env_parity",
     "env_vars",
+    "cors",
+    "instance_limits",
     "workflows",
     "safety",
     "publishing",
+    "testing_mode",
     "gotchas",
     "hint"
   ]

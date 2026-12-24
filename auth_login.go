@@ -5,6 +5,7 @@ package main
 // Interactive login, signup, OTP verification, logout, and group switching.
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"database/sql"
@@ -78,7 +79,7 @@ func handleSwitchGroup(w http.ResponseWriter, r *http.Request, app *App) {
 	// token has none, and reporting a switch that did not happen would
 	// send the caller's next writes to the tenant it left.
 	// Under the request's context: a switch whose caller has gone is not made.
-	res, err := app.DB.ExecContext(r.Context(), "UPDATE _benmore_sessions SET group_id = ? WHERE id = ?", newGroupID, session.ID)
+	moved, err := storeTenantSwitch(r.Context(), app, session, newGroupID)
 	if err != nil {
 		if jsonClient {
 			serverErrorJSON(w, r, app, "switch organization", err, "Could not switch organization")
@@ -87,16 +88,47 @@ func handleSwitchGroup(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 		return
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	if !moved {
 		fail("Switching organization needs a sign-in session: an API token can't hold one", http.StatusBadRequest)
 		return
 	}
 	invalidateRequestSession(r)
+	announceSessionState(app, session.UserID)
 	if jsonClient {
 		httpJSON(w, http.StatusOK, map[string]any{"status": "switched", "group_id": newGroupID})
 		return
 	}
 	http.Redirect(w, r, safeSameOriginReferer(r), http.StatusSeeOther)
+}
+
+// storeTenantSwitch moves the session to groupID and, in the same
+// transaction, remembers the tenant for the account's next sign-in
+// (ResolveGroupID). A session somebody else acts through (support, tooling)
+// moves alone: where it goes is not the account's choice. false is a
+// credential with no session row.
+func storeTenantSwitch(ctx context.Context, app *App, session *Session, groupID string) (bool, error) {
+	tx, err := app.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec("UPDATE _benmore_sessions SET group_id = ? WHERE id = ?", groupID, session.ID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	own, err := directLoginSessionErr(tx, session, false)
+	if err != nil {
+		return false, err
+	}
+	if own {
+		if _, err := tx.Exec("UPDATE _benmore_users SET "+lastSwitchedGroupColumn+" = ? WHERE id = ?", groupID, session.UserID); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
 }
 
 // safeSameOriginReferer extracts a safe same-origin redirect path from the
@@ -142,7 +174,7 @@ func authIdentifier(app *App) string {
 func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	// OAuth-only mode (app.yaml auth.oauth_only): refuse password login.
 	if oauthOnly(app) {
-		authRedirect(w, r, app.Paths.Login, "Please sign in with Google.")
+		authRedirect(w, r, app.Paths.Login, authCodeSocialSignInOnly, "Please sign in with Google.")
 		return
 	}
 	// SPA / TSX clients post application/json; native HTML forms post
@@ -168,11 +200,11 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	password := r.FormValue("password")
 
 	if loginValue == "" || password == "" {
-		authRedirect(w, r, app.Paths.Login, "Credentials are required")
+		authRedirect(w, r, app.Paths.Login, authCodeMissingFields, "Credentials are required")
 		return
 	}
 	if len(password) > maxPasswordLength {
-		authRedirect(w, r, app.Paths.Login, "Invalid credentials")
+		authRedirect(w, r, app.Paths.Login, authCodeInvalidCredentials, "Invalid credentials")
 		return
 	}
 
@@ -180,7 +212,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	// email). Multi-domain + exception-aware via emailAllowedForApp.
 	if identifier == "email" {
 		if ok, reason := emailAllowedForApp(app, loginValue); !ok {
-			authRedirect(w, r, app.Paths.Login, reason)
+			authRedirect(w, r, app.Paths.Login, authCodeEmailNotAllowed, reason)
 			return
 		}
 	}
@@ -189,7 +221,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	defer lockAttempt(loginAttemptKey(loginValue))() // serialize this account's check→verify→record (lockout race)
 	if isAccountLocked(app.DB, loginAttemptKey(loginValue)) {
 		auditSignInLockedOut(app, "password", "locked", loginValue)
-		authRedirect(w, r, app.Paths.Login, "Too many failed attempts. Try again in 15 minutes.")
+		authRedirect(w, r, app.Paths.Login, authCodeTooManyAttempts, "Too many failed attempts. Try again in 15 minutes.")
 		return
 	}
 	// Per-IP cap: the per-account lock above alone does not stop a spray
@@ -199,7 +231,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	loginIP := clientIP(r)
 	if authIsIPLocked(app.DB, loginIP) {
 		auditSignInLockedOut(app, "password", "network_locked", loginValue)
-		authRedirect(w, r, app.Paths.Login, "Too many failed attempts from this network. Try again in 15 minutes.")
+		authRedirect(w, r, app.Paths.Login, authCodeTooManyAttempts, "Too many failed attempts from this network. Try again in 15 minutes.")
 		return
 	}
 
@@ -227,7 +259,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 		recordLoginAttempt(app.DB, loginAttemptKey(loginValue), false)
 		recordLoginAttempt(app.DB, authIPLockKey(loginIP), false) // per-IP counter
 		auditSignInRefused(app, "password", "invalid_credentials", 0, loginValue)
-		authRedirect(w, r, app.Paths.Login, "Invalid credentials")
+		authRedirect(w, r, app.Paths.Login, authCodeInvalidCredentials, "Invalid credentials")
 		return
 	}
 
@@ -246,14 +278,14 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 		recordLoginAttempt(app.DB, loginAttemptKey(loginValue), false)
 		recordLoginAttempt(app.DB, authIPLockKey(loginIP), false) // per-IP counter
 		auditSignInRefused(app, "password", "invalid_credentials", id, email)
-		authRedirect(w, r, app.Paths.Login, "Invalid credentials")
+		authRedirect(w, r, app.Paths.Login, authCodeInvalidCredentials, "Invalid credentials")
 		return
 	}
 	if respondDatabaseBusyText(w, r, "sign-in", stateErr) {
 		return
 	}
 	if stateErr != nil || !hmac.Equal([]byte(hash), []byte(proofHash)) {
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		authRedirect(w, r, app.Paths.Login, authCodeCredentialsChanged, "Credentials changed. Sign in again.")
 		return
 	}
 
@@ -262,7 +294,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 
 	// A grandfathered, unverified account proves its email before any factor.
 	if _, stop := grandfatheredSignInNeedsProof(app, r, id); stop {
-		authRedirect(w, r, app.Paths.Login, grandfatheredVerifyMessage)
+		authRedirect(w, r, app.Paths.Login, authCodeEmailUnverified, grandfatheredVerifyMessage)
 		return
 	}
 	// So does any unverified account under auth.require_verified (unless
@@ -270,7 +302,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	// refused on every request, so none is issued, nor an MFA step or
 	// enrollment grant that would end in one.
 	if msg, stop := requireVerifiedSignInStop(app, r, id); stop {
-		refuseUnverifiedSignIn(w, r, app, msg, nil)
+		refuseUnverifiedSignIn(w, r, app, authCodeEmailUnverified, msg)
 		return
 	}
 
@@ -344,29 +376,13 @@ func handleLogin(w http.ResponseWriter, r *http.Request, app *App) {
 	AttachSessionContext(app.DB, sessionID, r)
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
-	// SPA / API client wanted JSON - give it the user object. Cookie
-	// is set above; the client just refreshes its useAuth state.
-	if authSuccessJSON(w, r, app, id) {
-		return
-	}
-
-	redirectTo := "/"
-	if app.Design != nil {
-		if rd := app.Design.Auth["redirect"]; rd != "" {
-			redirectTo = rd
-		}
-	}
-	// Support ?next= param to redirect back after login (e.g. from protected pages)
-	if next := r.FormValue("next"); isSafeNext(next) {
-		redirectTo = next
-	}
-	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+	answerSignedIn(w, r, app, id, signInDestination(app, r.FormValue("next")))
 }
 
 // refuseSignInStep answers a sign-in stopped after its password was accepted.
 func refuseSignInStep(w http.ResponseWriter, r *http.Request, app *App, where string, err error) {
 	if errors.Is(err, errSignInCredentialsChanged) {
-		authRedirect(w, r, app.Paths.Login, "Credentials changed. Sign in again.")
+		authRedirect(w, r, app.Paths.Login, authCodeCredentialsChanged, "Credentials changed. Sign in again.")
 		return
 	}
 	answerAuthFault(w, r, app, where, app.Paths.Login, "Server error", err)
@@ -376,7 +392,7 @@ func refuseSignInStep(w http.ResponseWriter, r *http.Request, app *App, where st
 // there to complete.
 func refuseSignInChallenge(w http.ResponseWriter, r *http.Request, app *App, path string, err error) {
 	if errors.Is(err, errInvalidSignInChallenge) {
-		authRedirect(w, r, path, "Invalid session. Please log in again.")
+		authRedirect(w, r, path, authCodeStepExpired, "Invalid session. Please log in again.")
 		return
 	}
 	answerAuthFault(w, r, app, "sign-in code", path, "Server error", err)
@@ -426,49 +442,73 @@ func prepareLoginOTPTx(app *App, tx *sql.Tx, id int64, email, loginValue, bindin
 	if err != nil {
 		return "", "", err
 	}
-	code = generateOTP()
-	// The table and its email index are created at startup (ensureOTPTable).
-	if _, err = tx.Exec("DELETE FROM _benmore_otp WHERE email=?", loginValue); err != nil {
+	channel, err := loginOTPChannel(app, tx, id, email, loginValue)
+	if err != nil {
 		return "", "", err
 	}
-	_, err = tx.Exec("INSERT INTO _benmore_otp(email,code,attempts,expires_at) VALUES (?,?,0,datetime('now','+10 minutes'))", loginValue, code)
+	code, err = storeOTPTx(tx, loginValue, channel)
 	return
 }
 
-func sendLoginOTP(w http.ResponseWriter, r *http.Request, app *App, id int64, email, loginValue, code, token string) {
-	identifier := authIdentifier(app)
-
-	// Send OTP via SMS or email depending on identifier
-	if identifier == "phone" {
-		// Look up phone number
-		var phone string
-		if err := app.DB.QueryRow("SELECT COALESCE(phone, '') FROM _benmore_users WHERE id = ?", id).Scan(&phone); err != nil {
-			log.Printf("auth: verification code not sent, phone number unreadable (user=%d): %v", id, err)
-		}
-		if phone != "" {
-			if err := SendSMS(app.Dir, phone, fmt.Sprintf("Your verification code: %s", code)); err != nil {
-				log.Printf("auth: SMS send failed for verification code (user=%d): %s", id, logSendError(err, phone))
-			}
-		}
-	} else {
-		// Send via email (default) - custom emails/auth-otp.html if present,
-		// else branded shell + logo via the shared template helper.
-		brand := AppEmailBrand(app, r)
-		subject, body := renderAuthOTPEmail(
-			app, r, email, code,
-			"Your verification code",
-			fmt.Sprintf("Enter this code to finish signing in to %s. It expires in 10 minutes.", brand.SiteName),
-			"If you didn't try to sign in, you can ignore this email - your account is safe.",
-		)
-		if err := SendEmail(app.Dir, email, subject, body); err != nil {
-			log.Printf("auth: email send failed for verification code (user=%d): %s", id, logSendError(err, email))
-		}
+// storeOTPTx replaces the live code of a sign-in key with a new one, so the
+// newest code is the only one that works. The row says how the code was sent:
+// only a mailed one proves the address.
+func storeOTPTx(tx *sql.Tx, key, channel string) (code string, err error) {
+	code = generateOTP()
+	// The table and its email index are created at startup (ensureOTPTable).
+	if _, err = tx.Exec("DELETE FROM _benmore_otp WHERE email=?", key); err != nil {
+		return "", err
 	}
+	_, err = tx.Exec("INSERT INTO _benmore_otp(email,code,attempts,expires_at,channel) VALUES (?,?,0,datetime('now','+10 minutes'),?)", key, code, channel)
+	return code, err
+}
+
+func sendLoginOTP(w http.ResponseWriter, r *http.Request, app *App, id int64, email, loginValue, code, token string) {
+	// A code that could not be sent is logged; the step page can ask for
+	// another one.
+	_ = deliverLoginOTP(app, r, id, email, loginValue, code)
 
 	// The opaque cookie resolves to the account and exact send-time key in
 	// SQLite; username/phone identifiers must not be replaced by the email.
 	setFlowCookie(w, flowCookieOTP, token, !app.DevMode, 600)
 	sendOTPChallenge(w, r, app)
+}
+
+// deliverLoginOTP sends the code of a pending step the way it was stored for
+// (loginOTPChannel).
+func deliverLoginOTP(app *App, r *http.Request, id int64, email, key, code string) error {
+	var channel string
+	if err := app.DB.QueryRow("SELECT channel FROM _benmore_otp WHERE email=? AND code=?", key, code).Scan(&channel); err != nil {
+		// A newer code has replaced it, or the row cannot be read.
+		log.Printf("auth: verification code not sent (user=%d): %v", id, err)
+		return err
+	}
+	if channel == otpChannelSMS {
+		phone, err := loginOTPPhone(app, app.DB, id)
+		if err != nil {
+			log.Printf("auth: verification code not sent (user=%d): %v", id, err)
+			return err
+		}
+		if err := SendSMS(app.Dir, phone, fmt.Sprintf("Your verification code: %s", code)); err != nil {
+			log.Printf("auth: SMS send failed for verification code (user=%d): %s", id, logSendError(err, phone))
+			return err
+		}
+		return nil
+	}
+	// Custom emails/auth-otp.html if present, else branded shell + logo via
+	// the shared template helper.
+	brand := AppEmailBrand(app, r)
+	subject, body := renderAuthOTPEmail(
+		app, r, email, code,
+		"Your verification code",
+		fmt.Sprintf("Enter this code to finish signing in to %s. It expires in 10 minutes.", brand.SiteName),
+		"If you didn't try to sign in, you can ignore this email - your account is safe.",
+	)
+	if err := sendAccountMail(app, email, subject, body, accountEmailProven(app, email)); err != nil {
+		log.Printf("auth: email send failed for verification code (user=%d): %s", id, logSendError(err, email))
+		return err
+	}
+	return nil
 }
 
 // sendOTPChallenge routes the caller to the OTP verification step after a code
@@ -481,10 +521,7 @@ func sendOTPChallenge(w http.ResponseWriter, r *http.Request, app *App) {
 	// honors `next` on the verify POST, but only if the verify page receives
 	// it to echo back as a hidden field - without this, a sign-up that began
 	// with a ?next= destination ends at the default redirect instead.
-	target := app.Paths.VerifyOTP
-	if next := r.FormValue("next"); isSafeNext(next) {
-		target += "?next=" + url.QueryEscape(next)
-	}
+	target := authStepTarget(app.Paths.VerifyOTP, r)
 	if wantsJSON(r) {
 		httpJSON(w, http.StatusOK, map[string]any{"ok": true, "otp_required": true, "redirect": target})
 		return
@@ -527,10 +564,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 
 	// Keep `next` attached to every bounce back to the verify page so a
 	// mistyped code doesn't drop the post-auth destination mid-flow.
-	otpPath := app.Paths.VerifyOTP
-	if next := r.FormValue("next"); isSafeNext(next) {
-		otpPath += "?next=" + url.QueryEscape(next)
-	}
+	otpPath := authStepTarget(app.Paths.VerifyOTP, r)
 
 	// The step cookie is the ambient credential here and the code is the only
 	// secret, so the form carries no CSRF token; but another site (a sibling
@@ -538,13 +572,13 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	// to post guesses through a visitor's half-finished sign-in and burn the
 	// code or lock the step.
 	if _, ok := csrfOriginReason(r); !ok {
-		authRedirect(w, r, otpPath, "This form expired. Reload the page and try again.")
+		authRedirect(w, r, otpPath, authCodeCSRF, "This form expired. Reload the page and try again.")
 		return
 	}
 
 	cookie, err := requestFlowCookie(r, flowCookieOTP)
 	if err != nil || cookie.Value == "" {
-		authRedirect(w, r, otpPath, "Session expired. Please log in again.")
+		authRedirect(w, r, otpPath, authCodeStepExpired, "Session expired. Please log in again.")
 		return
 	}
 
@@ -561,7 +595,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	otpLockKey := "otp:" + otpKey
 	defer lockAttempt(otpLockKey)() // serialize this account's check→verify→record (lockout race)
 	if isAccountLocked(app.DB, otpLockKey) {
-		authRedirect(w, r, otpPath, "Too many attempts. Try again in 15 minutes.")
+		authRedirect(w, r, otpPath, authCodeTooManyAttempts, "Too many attempts. Try again in 15 minutes.")
 		return
 	}
 
@@ -577,9 +611,9 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 		refuseSignInChallenge(w, r, app, otpPath, err)
 		return
 	}
-	var storedCode string
+	var storedCode, channel string
 	var attempts int
-	err = tx.QueryRow("UPDATE _benmore_otp SET attempts=attempts+1 WHERE email=? AND attempts<5 AND datetime(expires_at)>datetime('now') RETURNING code,attempts", otpKey).Scan(&storedCode, &attempts)
+	err = tx.QueryRow("UPDATE _benmore_otp SET attempts=attempts+1 WHERE email=? AND attempts<5 AND datetime(expires_at)>datetime('now') RETURNING code,attempts,channel", otpKey).Scan(&storedCode, &attempts, &channel)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		serverErrorJSON(w, r, app, "OTP sign-in", err, "Sign-in could not be saved")
 		return
@@ -595,10 +629,10 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 				serverErrorJSON(w, r, app, "OTP sign-in", err, "Sign-in could not be saved")
 				return
 			}
-			authRedirect(w, r, otpPath, "Too many attempts. Please log in again.")
+			authRedirect(w, r, otpPath, authCodeTooManyAttempts, "Too many attempts. Please log in again.")
 			return
 		}
-		authRedirect(w, r, otpPath, "Code expired. Please log in again.")
+		authRedirect(w, r, otpPath, authCodeCodeExpired, "Code expired. Please log in again.")
 		return
 	}
 	if !SecureCompare(code, storedCode) {
@@ -608,7 +642,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 		}
 		recordLoginAttempt(app.DB, otpLockKey, false)
 		auditSignInRefused(app, "otp", "invalid_code", id, email)
-		authRedirect(w, r, otpPath, fmt.Sprintf("Invalid code. %d attempts remaining.", 5-attempts))
+		authRedirect(w, r, otpPath, authCodeInvalidCode, fmt.Sprintf("Invalid code. %d attempts remaining.", 5-attempts))
 		return
 	}
 	needsEnrollment, err := needsMFAEnrollmentWith(app, tx, id)
@@ -620,7 +654,8 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	if err = consumeSignInChallenge(tx, challenge); err == nil {
 		_, err = tx.Exec("DELETE FROM _benmore_otp WHERE email=?", otpKey)
 	}
-	if err == nil && authIdentifier(app) != "phone" {
+	provesEmail := authIdentifier(app) != "phone" && channel != otpChannelSMS
+	if err == nil && provesEmail {
 		_, err = tx.Exec("UPDATE _benmore_users SET verified=1 WHERE id=? AND email=? COLLATE NOCASE", id, email)
 	}
 	if err == nil {
@@ -646,7 +681,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	recordLoginAttempt(app.DB, otpLockKey, true)
 	clearFlowCookie(w, flowCookieOTP)
 	platformEmailProved(app, email, true)
-	if authIdentifier(app) != "phone" {
+	if provesEmail {
 		// The sign-in is committed; a failed invite write is logged and
 		// tried again at the next OTP sign-in.
 		if err := activateEmailInvites(app, id, email); err != nil {
@@ -661,18 +696,7 @@ func handleVerifyOTP(w http.ResponseWriter, r *http.Request, app *App) {
 	AttachSessionContext(app.DB, sessionID, r)
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
-	// Redirect to dashboard if exists
-	redirectTo := "/"
-	if app.Design != nil {
-		if rd := app.Design.Auth["redirect"]; rd != "" {
-			redirectTo = rd
-		}
-	}
-	// Support ?next= param to redirect back after login (e.g. from protected pages)
-	if next := r.FormValue("next"); isSafeNext(next) {
-		redirectTo = next
-	}
-	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+	redirectSignedIn(w, r, app, id, signInDestination(app, r.FormValue("next")))
 }
 
 // emailAllowedForApp enforces the app.yaml `auth.domain` + `auth.allow_emails`
@@ -771,7 +795,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	}
 	// OAuth-only mode (app.yaml auth.oauth_only): no password signup.
 	if oauthOnly(app) {
-		authRedirect(w, r, app.Paths.Signup, "Please sign up with Google.")
+		authRedirect(w, r, app.Paths.Signup, authCodeSocialSignInOnly, "Please sign up with Google.")
 		return
 	}
 	// SPA / TSX clients post application/json; native HTML forms post
@@ -790,37 +814,47 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	password := r.FormValue("password")
 
 	if email == "" || password == "" {
-		authRedirect(w, r, app.Paths.Signup, "Email and password are required")
+		authRedirect(w, r, app.Paths.Signup, authCodeMissingFields, "Email and password are required")
 		return
 	}
 	// One plain mailbox: no list, display-name form, "|", control or
 	// invisible characters (validAuthEmail, the rule OAuth sign-in and email
 	// change share).
 	if !validAuthEmail(email) {
-		authRedirect(w, r, app.Paths.Signup, "Invalid email")
+		authRedirect(w, r, app.Paths.Signup, authCodeInvalidField, "Invalid email")
 		return
 	}
 
 	// Domain + allowlist restriction from app.yaml (auth.domain /
 	// auth.allow_emails). Multi-domain + exception-aware.
 	if ok, reason := emailAllowedForApp(app, email); !ok {
-		authRedirect(w, r, app.Paths.Signup, reason)
+		authRedirect(w, r, app.Paths.Signup, authCodeEmailNotAllowed, reason)
+		return
+	}
+	if msg := undeliverableAddress(app, email); msg != "" {
+		authRedirect(w, r, app.Paths.Signup, authCodeInvalidField, msg)
+		return
+	}
+
+	profile, code, problem := readSignupProfile(app, r)
+	if problem != "" {
+		authRedirect(w, r, app.Paths.Signup, code, problem)
 		return
 	}
 
 	if msg := validatePasswordComplexity(password); msg != "" {
-		authRedirect(w, r, app.Paths.Signup, msg)
+		authRedirect(w, r, app.Paths.Signup, authCodeWeakPassword, msg)
 		return
 	}
 
 	// Abuse limits (auth_signup_limits.go), before the bcrypt hash and the
 	// account row: per client address, and per mailbox when this sign-up
 	// sends mail (plus-addressing makes unlimited accounts for one inbox).
-	if retry, limited := signupRateLimited(app, r, email); limited {
+	if refusal, retry := signupRateLimited(app, r, email); refusal != "" {
 		if wantsJSON(r) {
 			setRetryAfter(w, retry)
 		}
-		authRedirect(w, r, app.Paths.Signup, "Too many sign-up attempts. Try again later.")
+		authRedirect(w, r, app.Paths.Signup, authCodeTooManyAttempts, refusal)
 		return
 	}
 
@@ -830,30 +864,16 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		return
 	}
 
-	username := GenerateUniqueUsername(app.DB, strings.Split(email, "@")[0], 0)
-
-	// Build INSERT with base fields + any configured signup_fields
+	if profile.username == "" {
+		profile.username = GenerateUniqueUsername(app.DB, strings.Split(email, "@")[0], 0)
+	}
 	fields := []string{"username", "email", "password_hash"}
 	placeholders := []string{"?", "?", "?"}
-	values := []any{username, email, string(hash)}
-
-	if app.Design != nil {
-		// Only plain profile columns: signupFieldList drops role, verified,
-		// secrets, tenant columns and anything that isn't an identifier, so
-		// a public signup can't name its own authority (or reach the SQL
-		// text below with anything but a validated column name).
-		for _, field := range signupFieldList(app.Design.Auth["signup_fields"], app.Group) {
-			val := strings.TrimSpace(r.FormValue(field))
-			if val != "" && identIs(field, "phone") && authIdentifier(app) == "phone" && (!strings.HasPrefix(val, "+") || !smsValidE164(val)) {
-				authRedirect(w, r, app.Paths.Signup, "Use an international phone number starting with +")
-				return
-			}
-			if val != "" {
-				fields = append(fields, quoteIdent(field))
-				placeholders = append(placeholders, "?")
-				values = append(values, val)
-			}
-		}
+	values := []any{profile.username, email, string(hash)}
+	for _, col := range profile.columns {
+		fields = append(fields, quoteIdent(col.name))
+		placeholders = append(placeholders, "?")
+		values = append(values, col.value)
 	}
 
 	insertSQL := fmt.Sprintf("INSERT INTO _benmore_users (%s) VALUES (%s)",
@@ -861,7 +881,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	result, err := app.DB.Exec(insertSQL, values...)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			authRedirect(w, r, app.Paths.Signup, "Unable to complete sign-up. Try signing in or resetting your password.")
+			authRedirect(w, r, app.Paths.Signup, authCodeSignupRefused, "Unable to complete sign-up. Try signing in or resetting your password.")
 			return
 		}
 		answerAuthFault(w, r, app, "sign-up", app.Paths.Signup, "Server error", err)
@@ -907,7 +927,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 	if app.Design != nil && app.Design.Auth["verify_email"] == "true" {
 		// Mailed only once it is stored: a link that cannot work would leave
 		// the account waiting for one.
-		if err := sendEmailVerificationLink(app, r, email, "Thanks for signing up for %s! Click below to verify your email address."); err != nil {
+		if _, err := sendEmailVerificationLink(app, r, email, "Thanks for signing up for %s! Click below to verify your email address."); err != nil {
 			log.Printf("auth: signup verification email failed (user=%d): %s", id, logSendError(err, email))
 		} else {
 			linkSent = true
@@ -934,7 +954,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 			fmt.Sprintf("Enter this code to finish creating your %s account. It expires in 10 minutes.", brand.SiteName),
 			"If you didn't sign up, you can ignore this email.",
 		)
-		if err := SendEmail(app.Dir, email, subject, body); err != nil {
+		if err := sendAccountMail(app, email, subject, body, false); err != nil {
 			log.Printf("auth: signup OTP email failed (user=%d): %s", id, logSendError(err, email))
 		}
 		setFlowCookie(w, flowCookieOTP, token, !app.DevMode, 600)
@@ -951,7 +971,7 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		if linkSent {
 			msg = unverifiedSignupLinkMessage
 		}
-		refuseUnverifiedSignIn(w, r, app, msg, map[string]any{"account_created": true})
+		refuseUnverifiedSignIn(w, r, app, authCodeSignupReceived, msg)
 		return
 	}
 
@@ -982,23 +1002,11 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 
 	http.SetCookie(w, sessionCookie(sessionID, app.DevMode, app.SessionDuration))
 
-	// SPA / API client wanted JSON - return the user object instead
-	// of redirecting (the SPA has no /signup or / page to navigate to
-	// at the server level; it owns the auth UI client-side).
-	if authSuccessJSON(w, r, app, id) {
-		return
+	destination := signInDestination(app, "")
+	if app.Design != nil && app.Design.Auth["signup_redirect"] != "" {
+		destination = app.Design.Auth["signup_redirect"]
 	}
-
-	// Redirect: check signup_redirect first, then redirect, then /
-	redirectTo := "/"
-	if app.Design != nil {
-		if sr := app.Design.Auth["signup_redirect"]; sr != "" {
-			redirectTo = sr
-		} else if rd := app.Design.Auth["redirect"]; rd != "" {
-			redirectTo = rd
-		}
-	}
-	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+	answerSignedIn(w, r, app, id, destination)
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request, app *App) {
@@ -1043,8 +1051,8 @@ func handleTokenAuth(w http.ResponseWriter, r *http.Request, app *App) {
 		httpError(w, "password auth is disabled - this app uses social sign-in only", http.StatusForbidden)
 		return
 	}
-	if !tokenAuthIPLimiter.Allow(appLimiterKey(app, "token", clientRateBucket(clientIP(r)))) {
-		httpError(w, "rate limited", http.StatusTooManyRequests)
+	if ok, retry, _ := tokenAuthIPLimiter.Check(appLimiterKey(app, "token", clientRateBucket(clientIP(r)))); !ok {
+		httpRateLimited(w, limitSignIn, "rate limited", "sign-in attempts", retry, refusalSignInRateLimit)
 		return
 	}
 	var body struct {

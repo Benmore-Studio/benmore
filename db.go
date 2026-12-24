@@ -1070,6 +1070,8 @@ func EnsureUsersTable(db *sql.DB) error {
 		"deactivated_at DATETIME",
 		"last_login_at DATETIME",
 		"password_change_required INTEGER NOT NULL DEFAULT 0",
+		lastSwitchedGroupColumn + " TEXT",
+		verifiedPhoneColumn + " TEXT",
 	}
 	for _, col := range ensureColumns {
 		name := strings.Fields(col)[0]
@@ -1443,19 +1445,24 @@ func LogAuditTx(tx mutationTx, app *App, action, table, rowID string, session *S
 // auditHiddenValue replaces a hidden column's value in audit old/new values.
 const auditHiddenValue = "[hidden]"
 
-// redactAuditHiddenFields returns row with the values of hidden columns, and
-// of their `old_<col>` change-delta keys, replaced by auditHiddenValue. The
+// redactAuditHiddenFields returns row with the values of hidden columns, of the
+// columns app.yaml masks for the audit log (audit_mask.go), and of their
+// `old_<col>` change-delta keys, replaced by auditHiddenValue. The
 // caller's map is never modified (hooks and webhooks share it).
 func redactAuditHiddenFields(app *App, table string, row map[string]any) map[string]any {
 	if row == nil || app == nil {
 		return row
+	}
+	var mask auditMask
+	if design := app.designConfig(); design != nil {
+		mask = design.AuditMask
 	}
 	var out map[string]any
 	for k, v := range row {
 		if v == nil {
 			continue
 		}
-		if !hiddenEventKey(app, table, k) {
+		if !mask.masks(table, k) && !hiddenEventKey(app, table, k) {
 			continue
 		}
 		if out == nil {
@@ -1911,28 +1918,52 @@ func parseColumnDef(line string) *Column {
 	return col
 }
 
-// splitStatements splits a SQL script into individual statements.
-// BEGIN/END blocks (used by CREATE TRIGGER) are tracked so the `;`
-// terminating each inner statement doesn't prematurely chop the
+// splitStatements splits a SQL script into individual statements, at a `;`
+// that ends a line. BEGIN/END blocks (used by CREATE TRIGGER) are tracked so
+// the `;` terminating each inner statement doesn't prematurely chop the
 // trigger body. Without this, `CREATE TRIGGER ... BEGIN UPDATE x SET
 // y=1; END;` gets split at the inner `;` and Exec rejects both halves.
+//
+// Blank lines and comment lines between and inside statements are dropped.
+// Inside quoted text they are data, so every line that starts there is kept
+// as written, and a line's end counts only when it is code (scanSQLBytes, the
+// shared grammar).
 func splitStatements(sql string) []string {
+	kinds := make([]sqlByteKind, 0, len(sql))
+	_ = scanSQLBytes(sql, func(_ byte, kind sqlByteKind) error {
+		kinds = append(kinds, kind)
+		return nil
+	})
 	var stmts []string
 	var current strings.Builder
 	beginDepth := 0
+	start := 0
 	for _, line := range strings.Split(sql, "\n") {
+		lineStart := start
+		start += len(line) + 1
+		inQuotes := lineStart > 0 && kinds[lineStart-1].quoted()
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+		if !inQuotes && (trimmed == "" || strings.HasPrefix(trimmed, "--")) {
 			continue
 		}
 		current.WriteString(line)
 		current.WriteString("\n")
 
-		upper := strings.ToUpper(trimmed)
+		// The line's code, without quoted text and comments.
+		code := make([]byte, 0, len(line))
+		for i := range line {
+			switch kind := kinds[lineStart+i]; {
+			case kind == sqlCode:
+				code = append(code, line[i])
+			case kind.quoted():
+				code = append(code, '\'')
+			}
+		}
+		upper := strings.ToUpper(strings.TrimSpace(string(code)))
 		// BEGIN opens a block we should not split inside. The token
 		// appears at end-of-line in `... FOR EACH ROW BEGIN` (one
 		// match) or as `BEGIN` on its own line - both increment.
-		if strings.HasSuffix(upper, "BEGIN") || upper == "BEGIN" {
+		if strings.HasSuffix(upper, "BEGIN") {
 			beginDepth++
 			continue
 		}
@@ -1951,7 +1982,7 @@ func splitStatements(sql string) []string {
 		if beginDepth > 0 {
 			continue
 		}
-		if strings.HasSuffix(trimmed, ";") {
+		if strings.HasSuffix(upper, ";") {
 			stmts = append(stmts, current.String())
 			current.Reset()
 		}

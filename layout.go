@@ -263,7 +263,12 @@ func wrapLayoutFor(content, title string, app *App, session *Session, page *Page
 		// "Built with Benmore" attribution badge. Renders only for the hosted
 		// platform's free tier; a no-op for self-hosted apps (see
 		// BuiltWithBadgeHTML).
-		sb.WriteString(BuiltWithBadgeHTML(app))
+		badge := BuiltWithBadgeHTML(app)
+		if forPrint {
+			// A sheet has no controls to keep clear of.
+			badge = strings.TrimSuffix(badge, builtWithBadgeScript)
+		}
+		sb.WriteString(badge)
 	}
 	// Analytics beacon - auto-injected when features.analytics is enabled (default: true)
 	if app.FeatureEnabled("analytics") {
@@ -807,14 +812,14 @@ func GenerateLLMsTxt(app *App, baseURL string) string {
 	sort.Strings(routes)
 	for _, route := range routes {
 		page := app.Pages[route]
-		title := page.Title
+		title := fixedHeadText(page.Title)
 		if title == "" {
 			title = strings.TrimPrefix(route, "/")
 			if title == "" {
 				title = "Home"
 			}
 		}
-		desc := page.Description
+		desc := fixedHeadText(page.Description)
 		if desc == "" {
 			desc = title
 		}
@@ -903,14 +908,14 @@ func GenerateAtomFeed(app *App, baseURL string) string {
 			if !pagePubliclyListable(page) {
 				continue
 			}
-			title := page.Title
+			title := fixedHeadText(page.Title)
 			if title == "" {
 				title = strings.TrimPrefix(route, "/")
 				if title == "" {
 					title = "Home"
 				}
 			}
-			e := feedEntry{route: route, title: title, desc: page.Description}
+			e := feedEntry{route: route, title: title, desc: fixedHeadText(page.Description)}
 			e.updated, e.dated = atomPageUpdated(app, page)
 			if e.dated && e.updated.After(newest) {
 				newest = e.updated

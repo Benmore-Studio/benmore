@@ -20,25 +20,28 @@ func (r *errorReporter) sendSlack(ctx context.Context, ev errorEvent, claim bool
 	if hook == "" {
 		return deliveryResult{}
 	}
-	if claim {
-		stamp := r.now().UTC().Format(errorTimeFormat)
-		var key string
-		err := r.app.DB.QueryRowContext(ctx, `UPDATE _benmore_error_groups SET last_slack_at=?
-		WHERE group_key=? AND (last_slack_at IS NULL OR last_slack_at<=?) RETURNING group_key`,
-			stamp, errorGroupKey(ev), r.now().Add(-time.Hour).UTC().Format(errorTimeFormat)).Scan(&key)
-		if err == sql.ErrNoRows {
-			return deliveryResult{}
-		}
-		if err != nil {
-			r.counters.failed.Add(1)
-			return deliveryResult{}
-		}
+	if claim && !r.claimHourly(ctx, "last_slack_at", ev) {
+		return deliveryResult{}
 	}
 	if !r.allow(errorBudget("slack", ev.Source)) {
 		r.counters.throttled.Add(1)
 		return deliveryResult{MutedCategories: []string{"slack"}}
 	}
 	return r.sendSlackDirect(ctx, ev)
+}
+
+// claimHourly claims an event's group for one notification: true at most once
+// an hour per group. column (last_slack_at, last_email_at) is the sink's own
+// claim, never a caller's value.
+func (r *errorReporter) claimHourly(ctx context.Context, column string, ev errorEvent) bool {
+	var key string
+	err := r.app.DB.QueryRowContext(ctx, `UPDATE _benmore_error_groups SET `+column+`=?
+		WHERE group_key=? AND (`+column+` IS NULL OR `+column+`<=?) RETURNING group_key`,
+		r.now().UTC().Format(errorTimeFormat), errorGroupKey(ev), r.now().Add(-time.Hour).UTC().Format(errorTimeFormat)).Scan(&key)
+	if err != nil && err != sql.ErrNoRows {
+		r.counters.failed.Add(1)
+	}
+	return err == nil
 }
 
 // Synthetic delivery tests bypass the per-group timestamp, but still use the

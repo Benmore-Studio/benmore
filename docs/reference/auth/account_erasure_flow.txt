@@ -1,0 +1,24 @@
+# flows/account-erase.yaml - delete the caller's files, rows and account
+on:
+  request: { method: POST, path: /api/account/erase, auth: required, transaction: true }
+jobs:
+  erase:
+    steps:
+      - if: ${{ params.confirm != 'DELETE' }}          # before any file is touched
+        run: respond
+        with: { status: 400, json: { error: confirmation_required } }
+      - id: files
+        run: sql
+        with: { query: "SELECT id, file_url FROM documents WHERE user_id = :user_id AND file_url != ''" }
+      - for_each: ${{ steps.files.outputs.rows }}
+        steps:
+          - run: delete_upload
+            with:
+              path: "${{ item.file_url }}"
+              record: { table: documents, id: "${{ item.id }}" }
+      - run: sql
+        with: { query: "DELETE FROM documents WHERE user_id = :user_id" }
+      - run: purge_current_user
+        with: { confirm: "${{ params.confirm }}" }
+      - run: respond
+        with: { status: 200, json: { erased: true } }
