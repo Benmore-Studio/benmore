@@ -259,7 +259,12 @@ func TestVersionHistoryRotationRollsBackOnUnreadableSnapshot(t *testing.T) {
 
 func TestVersionHistoryRepairUsesUnshadowedRowID(t *testing.T) {
 	db, _, key, enc := versionEncryptionDB(t)
-	crudScopeMustExec(t, db, `ALTER TABLE records ADD COLUMN rowid TEXT`)
+	// SQLite 3.54 refuses ALTER TABLE ADD COLUMN rowid; a table created with
+	// that column (or altered by an older SQLite) still shadows the rowid.
+	crudScopeMustExec(t, db, `CREATE TABLE records_shadowed(id INTEGER PRIMARY KEY,user_id INTEGER,secret TEXT,number INTEGER,created_at DATETIME,updated_at DATETIME,rowid TEXT);
+		INSERT INTO records_shadowed(id,user_id,secret,number,created_at,updated_at) SELECT id,user_id,secret,number,created_at,updated_at FROM records;
+		DROP TABLE records;
+		ALTER TABLE records_shadowed RENAME TO records`)
 	cfg := &VersionedConfig{Tables: []string{"records"}}
 	if err := InstallVersioningTriggers(db, cfg); err != nil {
 		t.Fatal(err)

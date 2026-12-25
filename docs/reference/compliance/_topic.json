@@ -3,6 +3,8 @@
     "private_uploads",
     "read_audit",
     "workforce_reads",
+    "my_data",
+    "export_all",
     "not_covered",
     "summary",
     "controls"

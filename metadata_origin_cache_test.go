@@ -30,9 +30,7 @@ func TestPublicSDKOriginHeadersAndRevalidation(t *testing.T) {
 		body       []byte
 	}{
 		{"/_internal/bm.js", bmJSETag(), bmSDKJS},
-		{"/_internal/sdui.js", sduiJSETag(), sduiJS},
 		{"/_internal/bm%2ejs", bmJSETag(), bmSDKJS},
-		{"/_internal/sdui%2ejs", sduiJSETag(), sduiJS},
 	} {
 		for name, match := range map[string]string{"fresh": "", "strong": sdk.etag, "weak": "W/" + sdk.etag, "list": `"other", W/` + sdk.etag, "mismatch": `"other"`} {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {

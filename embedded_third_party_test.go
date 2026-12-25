@@ -26,12 +26,6 @@ type embeddedThirdPartyManifest struct {
 		SHA256            string `json:"sha256"`
 		Size              int    `json:"size_bytes"`
 	} `json:"files"`
-	CDNLoaded []struct {
-		URL       string `json:"url"`
-		Library   string `json:"library"`
-		Version   string `json:"version"`
-		Integrity string `json:"integrity"`
-	} `json:"cdn_loaded"`
 }
 
 func loadEmbeddedThirdPartyManifest(t *testing.T) embeddedThirdPartyManifest {
@@ -107,43 +101,6 @@ func TestEmbeddedThirdPartyManifest(t *testing.T) {
 	for p := range firstParty {
 		if _, err := os.Stat("embedded/" + p); err != nil {
 			t.Errorf("first_party names %s, which does not exist", p)
-		}
-	}
-}
-
-// sdui.js loads each cdn_loaded file with exactly the recorded URL and
-// integrity, and the page CSP allows exactly those Leaflet files.
-func TestSDUILeafletURLsMatchCSP(t *testing.T) {
-	t.Parallel()
-	m := loadEmbeddedThirdPartyManifest(t)
-	src, err := os.ReadFile("embedded/sdui.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	urls := map[string]bool{}
-	for _, c := range m.CDNLoaded {
-		urls[c.URL] = true
-		if !strings.HasPrefix(c.Integrity, "sha384-") {
-			t.Errorf("%s: integrity must be sha384, got %q", c.URL, c.Integrity)
-		}
-		if !strings.Contains(string(src), "'"+c.URL+"'") || !strings.Contains(string(src), "'"+c.Integrity+"'") {
-			t.Errorf("sdui.js does not load %s with integrity %s", c.URL, c.Integrity)
-		}
-	}
-	for _, u := range []string{sduiLeafletJS, sduiLeafletCSS} {
-		if !urls[u] {
-			t.Errorf("CSP constant %s is not a cdn_loaded entry", u)
-		}
-	}
-	if len(urls) != 2 {
-		t.Errorf("cdn_loaded lists %d files; the CSP allows the two Leaflet files", len(urls))
-	}
-	if !strings.HasPrefix(sduiLeafletImages, strings.TrimSuffix(sduiLeafletCSS, "leaflet.css")) {
-		t.Errorf("Leaflet image path %s is not beside %s", sduiLeafletImages, sduiLeafletCSS)
-	}
-	for _, s := range []string{"sc.integrity = LEAFLET_JS_SRI", "css.integrity = LEAFLET_CSS_SRI", "sc.crossOrigin = 'anonymous'", "css.crossOrigin = 'anonymous'"} {
-		if !strings.Contains(string(src), s) {
-			t.Errorf("sdui.js loadLeaflet lacks %q", s)
 		}
 	}
 }

@@ -332,11 +332,11 @@ func bundleCheckTestFile(rel string) bool {
 }
 
 // bundleCheckExternals are bare specifiers no static/ file provides: the
-// import map's bm and sdui (browserBundleOptions), and the MCP Apps module a
+// import map's bm (browserBundleOptions), and the MCP Apps module a
 // connector widget component imports, which the widget build supplies
 // (mcp_apps_widget.go). Components live in static/ and would otherwise read
 // as broken browser bundles.
-var bundleCheckExternals = []string{"bm", "sdui", mcpAppsSpecifier, mcpAppsVendorSpecifier}
+var bundleCheckExternals = []string{"bm", mcpAppsSpecifier, mcpAppsVendorSpecifier}
 
 // bundleImportSpecifiers finds module specifiers: `from "x"`, `import "x"`,
 // `import("x")`, `require("x")` and CSS `@import "x"`. It over-matches
@@ -782,7 +782,7 @@ func writeBundleHints(b *strings.Builder, problems []bundleProblem) {
 		b.WriteString("An import must name a file the server has: push the imported file first, then the file that imports it.\n")
 	}
 	if bare {
-		b.WriteString("Packages are not installed: only files inside static/ are bundled (bm and sdui come from the page's import map). Copy the module into static/ or import it by its full CDN URL (api(at:\"frontend\") cdn_imports). JSX elements import react/jsx-runtime, which no app provides: build markup with template strings.\n")
+		b.WriteString("Packages are not installed: only files inside static/ are bundled (bm comes from the page's import map). Copy the module into static/ or import it by its full CDN URL (api(at:\"frontend\") cdn_imports). JSX elements import react/jsx-runtime, which no app provides: build markup with template strings.\n")
 	}
 	if export {
 		b.WriteString("A named import must be exported by the module it names.\n")

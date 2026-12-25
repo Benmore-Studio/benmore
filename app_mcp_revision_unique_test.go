@@ -172,7 +172,7 @@ func TestAppMCPRevisionUniqueReplaceTracksEveryVictim(t *testing.T) {
 				t.Fatalf("same-key UPDATE physical row=%d err=%v", sameBusinessRows, err)
 			}
 			if recursive == 1 {
-				const failingMovedUpdate = `UPDATE OR REPLACE main.unique_rows SET id=11,email='move-target',group_id=100 WHERE id=9`
+				const movedUpdate = `UPDATE OR REPLACE main.unique_rows SET id=11,email='move-target',group_id=100 WHERE id=9`
 				baselinePath := filepath.Join(t.TempDir(), "native-replace-baseline.db")
 				baselineDB, err := sql.Open("sqlite3_benmore", baselinePath)
 				if err != nil {
@@ -191,24 +191,20 @@ func TestAppMCPRevisionUniqueReplaceTracksEveryVictim(t *testing.T) {
 				if _, err := baselineDB.Exec(`CREATE TABLE unique_rows (id INTEGER PRIMARY KEY, email TEXT, group_id INTEGER, code TEXT); CREATE UNIQUE INDEX unique_email_group ON unique_rows(email,group_id); CREATE UNIQUE INDEX unique_code ON unique_rows(code); CREATE TRIGGER native_delete_control AFTER DELETE ON unique_rows BEGIN SELECT 1; END; INSERT INTO unique_rows VALUES (1,'restored',11,'restored'),(4,'first',10,'two'),(5,'survivor',30,'three'),(6,'unrelated',60,'unrelated'),(7,'same-target',80,'code7'),(9,'move-source',90,'code9'),(10,'move-target',100,'code10')`); err != nil {
 					t.Fatal(err)
 				}
-				baselineBefore := appMCPRevisionUniqueRows(t, baselineDB, `SELECT CAST(id AS TEXT),email,CAST(group_id AS TEXT),code FROM main.unique_rows ORDER BY id`)
-				if _, err := baselineDB.Exec(failingMovedUpdate); err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed: unique_rows.code") {
-					t.Fatalf("native trigger-control moved UPDATE error=%v", err)
+				// SQLite up to 3.53 refused this moved UPDATE with a UNIQUE error on
+				// code once a delete trigger ran under recursive_triggers, and the
+				// enrolled table was held to the same refusal. SQLite 3.54 replaces
+				// the victim like any other REPLACE; the moved UPDATE below takes
+				// that path on the enrolled table and must record both deletions.
+				if _, err := baselineDB.Exec(movedUpdate); err != nil {
+					t.Fatalf("native trigger-control moved UPDATE: %v", err)
 				}
-				baselineAfter := appMCPRevisionUniqueRows(t, baselineDB, `SELECT CAST(id AS TEXT),email,CAST(group_id AS TEXT),code FROM main.unique_rows ORDER BY id`)
-				if fmt.Sprint(baselineAfter) != fmt.Sprint(baselineBefore) {
-					t.Fatalf("native trigger-control refusal changed business rows before=%v after=%v", baselineBefore, baselineAfter)
+				var moved, gone int
+				if err := baselineDB.QueryRow(`SELECT count(*) FROM main.unique_rows WHERE id=11 AND email='move-target' AND group_id=100 AND code='code9'`).Scan(&moved); err != nil || moved != 1 {
+					t.Fatalf("native moved UPDATE row=%d err=%v", moved, err)
 				}
-
-				businessBefore := appMCPRevisionUniqueRows(t, setupDB, `SELECT CAST(id AS TEXT),email,CAST(group_id AS TEXT),code FROM main.unique_rows ORDER BY id`)
-				ledgerBefore := appMCPRevisionUniqueRows(t, setupDB, `SELECT incarnation,key_type,row_key,CAST(revision AS TEXT),CAST(deleted AS TEXT) FROM main._benmore_mcp_row_revisions WHERE table_name='unique_rows' ORDER BY key_type,row_key`)
-				if _, err := writer.ExecContext(context.Background(), failingMovedUpdate); err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed: unique_rows.code") {
-					t.Fatalf("enrolled recursive1 moved UPDATE error=%v", err)
-				}
-				businessAfter := appMCPRevisionUniqueRows(t, setupDB, `SELECT CAST(id AS TEXT),email,CAST(group_id AS TEXT),code FROM main.unique_rows ORDER BY id`)
-				ledgerAfter := appMCPRevisionUniqueRows(t, setupDB, `SELECT incarnation,key_type,row_key,CAST(revision AS TEXT),CAST(deleted AS TEXT) FROM main._benmore_mcp_row_revisions WHERE table_name='unique_rows' ORDER BY key_type,row_key`)
-				if fmt.Sprint(businessAfter) != fmt.Sprint(businessBefore) || fmt.Sprint(ledgerAfter) != fmt.Sprint(ledgerBefore) {
-					t.Fatalf("enrolled recursive1 refusal changed state business=%v -> %v ledger=%v -> %v", businessBefore, businessAfter, ledgerBefore, ledgerAfter)
+				if err := baselineDB.QueryRow(`SELECT count(*) FROM main.unique_rows WHERE id IN (9,10)`).Scan(&gone); err != nil || gone != 0 {
+					t.Fatalf("native moved UPDATE left %d of the source and victim rows err=%v", gone, err)
 				}
 			}
 			if _, err := writer.ExecContext(context.Background(), `UPDATE OR REPLACE main.unique_rows SET id=11,email='move-target',group_id=100,code='moved-code11' WHERE id=9`); err != nil {

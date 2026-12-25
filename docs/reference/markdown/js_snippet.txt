@@ -14,4 +14,3 @@ const htmls = await bm.markdownBatch(messages.map(m => m.body));
 //   <link rel="stylesheet" href="/_internal/markdown.css">   (wrap output in class="benmark")
 //   load /_internal/mermaid.js, then:
 //   import { hydrate } from '/_internal/markdown-hydrate.js'; hydrate(el);
-// The Markdown and KnowledgeBase components from 'sdui' do all of this for you.

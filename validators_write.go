@@ -844,7 +844,7 @@ func validateForbiddenPath(path string) string {
 	// Hard rejects - these files actively break the framework's build.
 	switch base {
 	case "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb":
-		return "forbidden path: " + path + " doesn't belong in a Benmore app. There's no npm step: the framework compiles browser modules with embedded esbuild and serves its own modules, 'bm' (/_internal/bm.js) and 'sdui' (/_internal/sdui.js), through the page's import map. It ships no React or other npm package, and a bare import of one (`import ... from 'react'`) fails to build. To use a library, copy its ES module files under static/ and import them relatively; for server-side work, write a flow in flows.yaml."
+		return "forbidden path: " + path + " doesn't belong in a Benmore app. There's no npm step: the framework compiles browser modules with embedded esbuild and serves its own module, 'bm' (/_internal/bm.js), through the page's import map. It ships no React or other npm package, and a bare import of one (`import ... from 'react'`) fails to build. To use a library, copy its ES module files under static/ and import them relatively; for server-side work, write a flow in flows.yaml."
 	case ".npmrc", ".yarnrc", ".pnpmrc":
 		return "forbidden path: " + path + " - Benmore has no npm step. Drop the file."
 	case "webpack.config.js", "vite.config.js", "vite.config.ts", "rollup.config.js", "esbuild.config.js":
@@ -852,9 +852,9 @@ func validateForbiddenPath(path string) string {
 	}
 	if (clean == "node_modules" || strings.HasPrefix(clean, "node_modules/") || strings.Contains(clean, "/node_modules/")) && !exportedAssetPath(clean) {
 		if inStaticModules(clean) {
-			return "forbidden path: " + path + " - of a node_modules directory under static/, an app holds only the images and fonts a web export put there. The framework serves 'bm' and 'sdui' as bare imports (the import map); copy any other library's ES module files to a directory of your own under static/ and import them relatively."
+			return "forbidden path: " + path + " - of a node_modules directory under static/, an app holds only the images and fonts a web export put there. The framework serves 'bm' as a bare import (the import map); copy any other library's ES module files to a directory of your own under static/ and import them relatively."
 		}
-		return "forbidden path: " + path + " - Benmore has no node_modules. The framework serves 'bm' and 'sdui' as bare imports (the import map); copy any other library's ES module files under static/ and import them relatively, or map a bare name to such a file with a tsconfig.json `paths` entry."
+		return "forbidden path: " + path + " - Benmore has no node_modules. The framework serves 'bm' as a bare import (the import map); copy any other library's ES module files under static/ and import them relatively, or map a bare name to such a file with a tsconfig.json `paths` entry."
 	}
 	if strings.HasPrefix(clean, "dist/") || strings.HasPrefix(clean, "build/") {
 		return "forbidden path: " + path + " - Benmore emits content-hashed bundles into static/ automatically (e.g. static/app.<hash>.js). You don't write build artifacts by hand."
@@ -1236,7 +1236,7 @@ var flowInputTypes = map[string]bool{
 }
 
 // validateFlowInputs checks the optional on.request.inputs: block.
-// Types are enforced before execution and also drive FlowForm controls.
+// Types are enforced before execution and listed in /_internal/flows.json.
 func validateFlowInputs(inputs map[string]FlowInput) string {
 	for name, in := range inputs {
 		if in.Type == "" {
@@ -2328,7 +2328,7 @@ func upsertSelectNeedsWhere(query string) bool {
 var reservedPathPrefixes = []string{
 	"/api/_",      // /api/_audit, /api/_auth, /api/_notifications, /api/_files, /api/_docs, etc.
 	"/api/v1/",    // platform API
-	"/_internal/", // embedded bm.js, sdui.js and other framework assets
+	"/_internal/", // embedded bm.js and other framework assets
 	"/_admin",     // admin panel
 	"/login",      // auth path
 	"/signup",     // auth path

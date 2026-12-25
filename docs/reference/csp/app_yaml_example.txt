@@ -8,7 +8,6 @@ csp:
 # Other common origins (add to the directives above - a second csp: key is a
 # duplicate-key error):
 #   Leaflet + OpenStreetMap tiles  img_src:     "https://*.tile.openstreetmap.org https://tile.openstreetmap.org"
-#                                  (sdui's Map gets the Leaflet files automatically; the tiles still need this)
 #   Mapbox GL JS                   script_src/style_src/img_src: "https://api.mapbox.com"
 #                                  connect_src: "https://api.mapbox.com https://events.mapbox.com"
 #   Stripe Checkout (iframe)       script_src:  "https://js.stripe.com"

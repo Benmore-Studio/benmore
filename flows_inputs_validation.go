@@ -102,7 +102,7 @@ func validateFlowInputValues(inputs map[string]FlowInput, values map[string]any)
 
 // bindFlowInputDefaults gives every declared input the caller left out (or
 // sent as null, which validation also treats as not provided) its `default:`.
-// The default was documented and drives FlowForm, but nothing bound it, so a
+// The default was documented, but nothing bound it, so a
 // step reading `${{ params.hours }}` for an omitted `hours: {default: 1}`
 // failed with template_unresolved.
 //

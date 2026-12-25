@@ -29,7 +29,7 @@ func init() {
 // `<script src="/_internal/tailwind.js"></script>` into your HTML.
 // tailwindDarkModeClass forces CLASS-based dark mode on the Play CDN.
 // Without it the CDN defaults to `darkMode: 'media'`, so every `dark:`
-// utility (e.g. the sdui skin's `dark:bg-zinc-900` inputs) fires on the
+// utility (e.g. an input's `dark:bg-zinc-900`) fires on the
 // VISITOR'S OS dark-mode setting - turning inputs/cards black on a
 // light page. The framework's theming is class/[data-theme]-driven
 // (see TailwindConfig + the scaffold's dark CSS vars), so `dark:` must

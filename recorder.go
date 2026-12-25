@@ -164,8 +164,8 @@ func RecorderScript(app *App, devMode bool) string {
     return false;
   }
 
-  // Secret surfaces. An element inside [data-bm-mask] (or sdui's
-  // [data-bm-sensitive]) is never recorded by value: snapshots replace its
+  // Secret surfaces. An element inside [data-bm-mask] or
+  // [data-bm-sensitive] is never recorded by value: snapshots replace its
   // content, and its input, click and attribute events carry '***'. Sensitive
   // inputs also lose their value attribute in snapshots and mutations, and
   // credential-named URL parameters (a reset link's token) lose their value.

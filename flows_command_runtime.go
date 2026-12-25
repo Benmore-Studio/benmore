@@ -53,6 +53,12 @@ type appMCPCommandExecution struct {
 	// generated holds the values prepare drew for this command (nil in every
 	// other phase, where they arrive inside the sealed arguments).
 	generated map[string]any
+	// columnExprFunctions and authoredSQLWords are set once, before the
+	// authorizer is registered, and never change: the functions the live
+	// schema's DEFAULT and generated-column expressions call, and every word
+	// of the command's own SQL (sql_column_expr_functions.go).
+	columnExprFunctions map[string]bool
+	authoredSQLWords    map[string]bool
 }
 
 const appMCPCommandRowsPerStep = 1000
@@ -251,6 +257,18 @@ func (cap *appMCPCommandCapability) installConnectionGuard() error {
 	if _, err := cap.tx.ExecContext(cap.ctx, "PRAGMA query_only=ON"); err != nil {
 		return err
 	}
+	// Read in the command's own transaction, so the expressions are those of
+	// the schema every statement of the command is compiled against.
+	columnExpr, err := appMCPCommandColumnExprFunctions(cap.ctx, cap.tx)
+	if err != nil {
+		return fmt.Errorf("read column expressions: %w", err)
+	}
+	exec.columnExprFunctions = columnExpr
+	var authored []string
+	for _, statement := range commandSQLStatements(cap.command) {
+		authored = append(authored, statement.query)
+	}
+	exec.authoredSQLWords = sqlAuthoredWordSet(authored...)
 	if err := cap.conn.Raw(func(raw any) error {
 		conn, ok := sqliteConnOf(raw)
 		if !ok {
@@ -316,6 +334,22 @@ func (g *appMCPCommandExecution) authorize(action int, arg1, arg2, database stri
 		return sqlite3.SQLITE_DENY
 	}
 	policy := g.authorizerPolicy()
+	// SQLite 3.54 asks about the schema's own DEFAULT and generated-column
+	// expressions too. Every scope admits those, as earlier SQLite did by not
+	// asking; a command statement only when its own SQL never names the
+	// function. Framework scopes (internal, metadata, hooks) run no SQL the
+	// command authored.
+	if action == sqlite3.SQLITE_FUNCTION {
+		authored := g.authoredSQLWords
+		if policy.internal || policy.metadataOp != 0 {
+			authored = nil
+		} else if authored == nil {
+			authored = map[string]bool{}
+		}
+		if sqlColumnExprFunctionAdmitted(g.columnExprFunctions, authored, arg2) {
+			return sqlite3.SQLITE_OK
+		}
+	}
 	if policy.metadataOp == appMCPCommandMetadataRevoke {
 		return authorizeCommandRevoke(action, arg1, arg2, database)
 	}

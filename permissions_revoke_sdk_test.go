@@ -67,28 +67,6 @@ func TestPermissionsSDKRevokeIntegration(t *testing.T) {
 	}
 }
 
-func TestSDUIShareDialogNativePermissions(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; skipping component integration")
-	}
-	app, mux, owner, _ := permissionRevokeFixture(t)
-	// Authored role grants share the native list envelope. The same grantee
-	// spelling must not let revocation select a different grant type.
-	crudScopeMustExec(t, app.DB, `INSERT INTO _benmore_permissions(resource_type,resource_id,grant_type,grantee_id,permission) VALUES ('notes','1','role','reader+files/test@example.test','view')`)
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	cmd := exec.Command(node, "embedded/sdui_permissions_test.mjs")
-	cmd.Env = append(os.Environ(), "BM_TEST_URL="+server.URL, "BM_TEST_OWNER="+owner)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("real ShareDialog permission round trip failed: %v\n%s", err, output)
-	}
-	if !strings.Contains(string(output), "ShareDialog native recipient and revoke passed") {
-		t.Fatalf("missing success: %s", output)
-	}
-}
-
 func TestPermissionsEmailRevokePreservesBoundaries(t *testing.T) {
 	app, mux, owner, reader := permissionRevokeFixture(t)
 	email := "reader+files/test@example.test"

@@ -189,7 +189,8 @@ func computedExpressionProblem(text string) string {
 }
 
 // sqlCodeParameters returns the offset of every bind parameter in s outside
-// quotes and comments: `?`, `?NNN`, `:name`, `@name`, `$name`.
+// quotes and comments: `?`, `?NNN`, `:name`, `@name`, `#name`, `$name` (a name
+// may start with a digit).
 func sqlCodeParameters(s string) []int {
 	kinds := make([]sqlByteKind, 0, len(s))
 	_ = scanSQLBytes(s, func(_ byte, k sqlByteKind) error {
@@ -204,7 +205,7 @@ func sqlCodeParameters(s string) []int {
 		}
 		switch c := s[i]; {
 		case c == '?',
-			(c == ':' || c == '@') && code(i+1) && (isLetter(s[i+1]) || s[i+1] == '_'),
+			(c == ':' || c == '@' || c == '#') && code(i+1) && sqlIdentByte(s[i+1]),
 			c == '$' && (i == 0 || !code(i-1) || !sqlIdentByte(s[i-1])) && code(i+1) && sqlIdentByte(s[i+1]):
 			at = append(at, i)
 		}

@@ -15,9 +15,10 @@ import (
 )
 
 // The engine fact behind the view rule: SQLite compiles a view's text when a
-// statement reads the view, and a join by column name in that text reads its
-// columns without asking the authorizer, exactly as one written in the
-// statement does. The statement that reads the view holds no join to find. A
+// statement reads the view, and the condition of a join by column name in that
+// text reads its columns without asking the authorizer, exactly as one written
+// in the statement does (from SQLite 3.54 the value a FULL named join returns
+// is asked about, here as there). The statement that reads the view holds no join to find. A
 // view that reads the table by name is reported, also when the statement
 // joins the view by column name: only the text that holds the join matters.
 func TestNamedJoinInsideAViewIsNotReportedToTheAuthorizer(t *testing.T) {
@@ -29,7 +30,8 @@ func TestNamedJoinInsideAViewIsNotReportedToTheAuthorizer(t *testing.T) {
 	defer db.Close()
 	mustExec(t, db, `CREATE TABLE denied_rows(id INTEGER PRIMARY KEY, secret TEXT);
 		INSERT INTO denied_rows VALUES (1, 'kept-from-the-caller');
-		CREATE VIEW joined_view AS SELECT secret FROM (SELECT NULL AS secret WHERE 0) g FULL JOIN denied_rows USING (secret);
+		CREATE VIEW joined_view AS SELECT g.secret FROM (SELECT 'kept-from-the-caller' AS secret) g JOIN denied_rows USING (secret);
+		CREATE VIEW full_joined_view AS SELECT secret FROM (SELECT NULL AS secret WHERE 0) g FULL JOIN denied_rows USING (secret);
 		CREATE VIEW outer_view AS SELECT secret FROM joined_view;
 		CREATE VIEW plain_view AS SELECT secret FROM denied_rows`)
 	ctx := context.Background()
@@ -66,14 +68,17 @@ func TestNamedJoinInsideAViewIsNotReportedToTheAuthorizer(t *testing.T) {
 		"the view named with its schema":     `SELECT secret FROM main."JOINED_VIEW"`,
 		"the view named as a string literal": `SELECT secret FROM 'joined_view'`,
 	} {
+		asked = 0
 		value, err := read(statement)
 		if err != nil || value != "kept-from-the-caller" || asked != 0 {
 			t.Errorf("%s: value=%q err=%v asked=%d; SQLite now reports this read, revisit sql_named_join.go", name, value, err, asked)
 		}
 	}
 	// A view that reads the table by name is compiled like a subquery: the
-	// authorizer is asked, whatever the statement around it does.
+	// authorizer is asked, whatever the statement around it does. So is the
+	// value a FULL named join in a view returns, from SQLite 3.54.
 	for name, statement := range map[string]string{
+		"a view that holds a FULL join":     `SELECT secret FROM full_joined_view`,
 		"a plain view":                      `SELECT secret FROM plain_view`,
 		"a plain view joined by column":     `SELECT g.secret FROM (SELECT 'kept-from-the-caller' AS secret) g JOIN plain_view USING (secret)`,
 		"a plain view in a FULL named join": `SELECT secret FROM (SELECT NULL AS secret WHERE 0) g FULL JOIN plain_view USING (secret)`,

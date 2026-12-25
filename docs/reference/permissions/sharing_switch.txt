@@ -6,6 +6,5 @@ While sharing is off for a table:
 - GET /api/<table>/<id>/permissions still answers the owner or an admin, with `"sharing":"off"` beside the list and `"active":false` on every grant. Neither field is present while sharing is on.
 - Both DELETE routes still revoke, so stored grants can be removed before sharing is turned on again.
 - GET /api/_schema reports the switch for every table it lists as `capabilities.sharing` (true or false, always present), so a client can leave its share control out without a request per row.
-- sdui.ShareDialog shows "Sharing is turned off for this table." in place of its form and sends no share request. To the owner or an admin it still lists the stored grants, each marked as giving no access, with Revoke. A signed-in account that may not list the row's grants sees the same sentence and no grants. A dialog that learns of the switch only from a refused share (`sharing_disabled`) replaces its form with the same state.
 
 Turning the switch back on puts every grant still stored (and not expired) in force again; nothing is deleted when it is turned off. A table in `group` mode gives every tenant member the row already, so the switch matters for the owner-scoped modes (`self`, `owner_or_role`, `member-of`) and for a signed-in account outside the row's tenant.

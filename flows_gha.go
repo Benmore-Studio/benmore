@@ -206,7 +206,7 @@ type FlowRequestTrigger struct {
 	// signature, keyed by input name. Values are checked before execution;
 	// path/query/body binding is unchanged. Declaring them lets the
 	// frontend derive a form - bm.flows.<name>() gets a typed body and
-	// the FlowForm component renders controls from this. See FlowInput.
+	// an app's form can render controls from this. See FlowInput.
 	Inputs   map[string]FlowInput `yaml:"inputs"`
 	Contract yaml.Node            `yaml:"contract"`
 }

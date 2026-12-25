@@ -834,7 +834,7 @@ func sessionCanUnmask(session *Session, def *EncryptedFieldDef) bool {
 //
 // The declared type decides first for values a text box or the wrong
 // picker would corrupt: a BOOLEAN is a checkbox (has_file is a flag, not an
-// upload), a DATETIME/TIMESTAMP an instant (datetime-local; RecordForm
+// upload), a DATETIME/TIMESTAMP an instant (datetime-local; a form
 // converts between the viewer's zone and UTC), a DATE a date and a TIME a
 // time. A DATETIME named like a calendar date (date, *_date, dob, birthday,
 // birthdate) keeps the date control: those columns hold a day, not a moment.
@@ -903,7 +903,7 @@ var schemaNumberLiteral = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-
 // schemaDefaultValue turns a column's SQL default, as PRAGMA table_info
 // reports it (an empty string literal, 'draft', 0, TRUE or CURRENT_TIMESTAMP),
 // into the value a form starts from. Were /api/_schema to hand out the SQL
-// text itself, @default("") would reach RecordForm as two apostrophes and be
+// text itself, @default("") would reach a form as two apostrophes and be
 // saved as such.
 //
 // A quoted string is unquoted (a doubled quote inside it is one quote), a

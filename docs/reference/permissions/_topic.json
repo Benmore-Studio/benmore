@@ -1,8 +1,6 @@
 {
   "keys": [
     "reserved_routes",
-    "share_dialog_errors",
-    "share_dialog",
     "grant_actions",
     "sharing_authority",
     "sharing_switch",

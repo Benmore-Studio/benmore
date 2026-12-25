@@ -15,9 +15,13 @@ import (
 	"github.com/mattn/go-sqlite3"
 )
 
-// The engine fact every guard below answers to: a join by column name reads a
-// table with no authorizer callback for it. If a later SQLite asks, this test
-// says so and the refusals can be reconsidered.
+// The engine fact every guard below answers to: the condition of a join by
+// column name reads a table with no authorizer callback for it, so a caller
+// who may not read the table can still test a guess against it. SQLite 3.54
+// asks about the value such a join returns (a FULL or NATURAL FULL join
+// coalesces the column from both sides), not about the condition. If a later
+// SQLite asks about the condition too, this test says so and the refusals can
+// be reconsidered.
 func TestNamedJoinReadsATableWithoutAskingTheAuthorizer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -62,16 +66,24 @@ func TestNamedJoinReadsATableWithoutAskingTheAuthorizer(t *testing.T) {
 	if _, err := read(`SELECT d.secret FROM open_rows o FULL JOIN denied_rows d ON d.secret = o.secret`); err == nil || asked == 0 {
 		t.Fatalf("join with ON: err=%v asked=%d, want the read denied", err, asked)
 	}
-	asked = 0
 	for name, statement := range map[string]string{
-		"value through a FULL join":   `SELECT secret FROM (SELECT NULL AS secret WHERE 0) g FULL JOIN denied_rows USING (secret)`,
-		"value through NATURAL FULL":  `SELECT secret FROM (SELECT NULL AS secret WHERE 0) g NATURAL FULL JOIN denied_rows`,
 		"guess through the condition": `SELECT g.secret FROM (SELECT 'kept-from-the-caller' AS secret) g JOIN denied_rows USING (secret)`,
 		"after a numbered parameter":  `SELECT g.secret FROM (SELECT 'kept-from-the-caller' AS secret) g LEFT JOIN (SELECT 1 AS n) o ON o.n=?1natural join denied_rows`,
 	} {
+		asked = 0
 		value, err := read(statement)
 		if err != nil || value != "kept-from-the-caller" || asked != 0 {
 			t.Errorf("%s: value=%q err=%v asked=%d; SQLite now reports this read, revisit sql_named_join.go", name, value, err, asked)
+		}
+	}
+	// From SQLite 3.54 the value a FULL named join returns is asked about.
+	for name, statement := range map[string]string{
+		"value through a FULL join":  `SELECT secret FROM (SELECT NULL AS secret WHERE 0) g FULL JOIN denied_rows USING (secret)`,
+		"value through NATURAL FULL": `SELECT secret FROM (SELECT NULL AS secret WHERE 0) g NATURAL FULL JOIN denied_rows`,
+	} {
+		asked = 0
+		if value, err := read(statement); err == nil || asked == 0 {
+			t.Errorf("%s: value=%q err=%v asked=%d, want the read denied", name, value, err, asked)
 		}
 	}
 }

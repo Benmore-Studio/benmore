@@ -55,7 +55,7 @@ func inlineScriptHashWarnings(dir string) []CheckFinding {
 		// The browser hashes what is served, so the URLs the runtime
 		// versions are versioned here too.
 		page := versionStaticAssets(stripLeadingFrontmatter(content), app)
-		page = injectSDUIImport(versionBmInternal(injectBmImportmap(page)))
+		page = versionBmInternal(injectBmImportmap(page))
 		for _, body := range inlineScripts(page) {
 			hash := scriptHash(body)
 			if allowed[hash] {

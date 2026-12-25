@@ -557,24 +557,6 @@ await section('flows: camelCase, kebab and snake spellings reach a kebab-named f
     let threw = false;
     try { await bm.flows.constructor({}); } catch (_) { threw = true; }
     ok(threw, 'a prototype key resolved as a flow');
-
-    // FlowForm (sdui) resolves the same spellings.
-    const src = fs.readFileSync(new URL('./sdui.js', import.meta.url), 'utf8')
-      .replace("import bm from 'bm';", `import bm from ${JSON.stringify(new URL('./bm.js', import.meta.url).href)};`);
-    const hadDocument = 'document' in globalThis, prev = globalThis.document;
-    delete globalThis.document; // ensureStyles is a no-op without a DOM
-    try {
-      const { FlowForm } = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
-      for (const flow of ['save-quote', 'saveQuote']) {
-        const form = { addEventListener() {}, querySelectorAll: () => [] };
-        const target = { innerHTML: '', querySelector: (s) => (s === 'form' ? form : null) };
-        let err = null;
-        try { await FlowForm(target, { flow }); } catch (e) { err = e; }
-        ok(!err && target.innerHTML.includes('name="hours"'), `FlowForm({flow:'${flow}'}) did not render the flow's inputs: ${err && err.message}`);
-      }
-    } finally {
-      if (hadDocument) globalThis.document = prev;
-    }
   } finally {
     m.restore();
   }

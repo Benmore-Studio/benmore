@@ -443,10 +443,10 @@ func browserBundleOptions(srcPath, staticRoot string) esbuild.BuildOptions {
 		// JSX at all; plain TSX without <Tag/> elements just gives them
 		// types + autocomplete.
 		JSX: esbuild.JSXAutomatic,
-		// External 'bm' + 'sdui' - resolved at runtime via the HTML's
-		// import map (both injected/served by the framework). Left as bare
-		// specifiers so esbuild doesn't try to bundle them from disk.
-		External: []string{"bm", "sdui"},
+		// External 'bm' - resolved at runtime via the HTML's import map
+		// (injected and served by the framework). Left as a bare specifier
+		// so esbuild doesn't try to bundle it from disk.
+		External: []string{"bm"},
 		Loader: map[string]esbuild.Loader{
 			".tsx": esbuild.LoaderTSX,
 			".ts":  esbuild.LoaderTS,

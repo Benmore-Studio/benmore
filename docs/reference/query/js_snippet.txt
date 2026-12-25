@@ -1,4 +1,4 @@
-import { query } from 'sdui';
-const byStatus = await query({ table:'contacts', group_by:['status'],
+import bm from 'bm';
+const { rows: byStatus } = await bm.api.post('/api/_query', { table:'contacts', group_by:['status'],
   aggregates:[{fn:'count',as:'n'},{fn:'sum',col:'budget',as:'total'}],
   order_by:[{col:'n',dir:'desc'}] });

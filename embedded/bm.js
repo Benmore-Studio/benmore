@@ -1324,7 +1324,7 @@ function flowRegistryEntry(reg, name) {
 // segment takes params[name] (else query[name]) as one encoded segment (never '.' or '..').
 // For a GET or HEAD flow (`query` not null) the params no segment used go in
 // the query string, where the flow binds them, followed by the fields of
-// `query` (the body a caller passed; FlowForm and FlowButton pass one) that
+// `query` (the body a caller passed; a generic form passes one) that
 // params did not name. Objects and arrays travel as JSON text, as a JSON body
 // binds them; null and undefined are left out. A flow with a body passes null.
 function flowRequestPath(template, params, query) {

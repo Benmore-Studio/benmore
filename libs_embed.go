@@ -49,7 +49,7 @@ var htmxJS []byte
 //go:embed embedded/lucide.min.js
 var lucideJS []byte
 
-// PROVENANCE: vis-network@9.1.6 (standalone/umd/vis-network.min.js), the
+// PROVENANCE: vis-network@9.1.13 (standalone/umd/vis-network.min.js), the
 // UMD standalone build - it bundles vis-data, so the page needs one script
 // tag and no import map. Exposes the `vis` global (vis.Network, vis.DataSet).
 //
@@ -67,7 +67,7 @@ var visNetworkJS []byte
 //go:embed embedded/rrweb.min.js
 var rrwebJS []byte
 
-// PLAYER PROVENANCE: @amplitude/rrweb-player@2.1.1
+// PLAYER PROVENANCE: @amplitude/rrweb-player@2.1.8
 // (dist/rrweb-player.umd.min.cjs + dist/style.css). The UPSTREAM
 // rrweb-player@2.0.1 npm dist is BROKEN - every build (umd/min/esm) ships
 // an empty onMount and no replayer core, so the Svelte shell renders but
@@ -92,15 +92,6 @@ var libavoidWASM []byte
 
 //go:embed embedded/bm.js
 var bmSDKJS []byte
-
-//go:embed embedded/sdui.js
-var sduiJS []byte
-
-// sduiJSETag mirrors bmJSETag for the schema-driven component library.
-func sduiJSETag() string {
-	sum := sha256.Sum256(sduiJS)
-	return `"` + hex.EncodeToString(sum[:8]) + `"`
-}
 
 //go:embed embedded/markdown.js
 var markdownJS []byte
@@ -179,29 +170,6 @@ func RegisterLibRoutes(mux appRouteRegistrar, app *App) {
 			}
 		}
 		w.Write(bmSDKJS)
-	})
-
-	// sdui.js - schema-driven component library. Same no-store + ETag
-	// treatment as bm.js (it's framework-own code that changes every
-	// deploy, so the same CDN requirements apply).
-	sduiETag := sduiJSETag()
-	mux.HandleFunc("GET /_internal/sdui.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		w.Header().Set("ETag", sduiETag)
-		w.Header().Set("Cache-Control", "private, no-cache, no-store, must-revalidate")
-		w.Header().Set("Vary", "*")
-		w.Header().Set("CDN-Cache-Control", "no-store")
-		w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
-		if match := r.Header.Get("If-None-Match"); match != "" {
-			for _, candidate := range strings.Split(match, ",") {
-				c := strings.TrimSpace(candidate)
-				if c == sduiETag || c == "W/"+sduiETag {
-					w.WriteHeader(http.StatusNotModified)
-					return
-				}
-			}
-		}
-		w.Write(sduiJS)
 	})
 
 	// WASM needs application/wasm Content-Type or the browser's streaming
