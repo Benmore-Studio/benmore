@@ -1,45 +1,45 @@
 {
   "package": "@modelcontextprotocol/ext-apps",
-  "version": "2.0.3",
-  "vendored_on": "2026-10-05",
+  "version": "2.2.0",
+  "vendored_on": "2026-12-24",
   "artifact": "app-with-deps.js",
   "artifact_source": "dist/src/app-with-deps.js in the published tarball, copied verbatim (the package's own prebuilt self-contained browser ESM bundle: the ./app-with-deps export; built upstream with bun). Not rebuilt locally; no npm install, no package scripts run.",
-  "tarball": "https://registry.npmjs.org/@modelcontextprotocol/ext-apps/-/ext-apps-2.0.3.tgz",
-  "registry_integrity": "sha512-Tn+4+cyhO4f4cQSDxNyLiIfEE+qlTTuIbWBJB8JTinEXOhDYgCT4wDTQplxD9MBYZH5pCYGC59GaxiwIT4bu8w==",
-  "registry_shasum": "9ea49774d5ca58f29afa2f4ad313f652a12a9057",
-  "upstream_tag": "https://github.com/modelcontextprotocol/ext-apps/tree/v2.0.3",
+  "tarball": "https://registry.npmjs.org/@modelcontextprotocol/ext-apps/-/ext-apps-2.2.0.tgz",
+  "registry_integrity": "sha512-7xYXgH9Zwk0pvHevUeeR6d7lOp4Ni3zE5HkyGLEA4dIQU9rVsscKlQQ3+qWSPx9rt2kH+xNJ64KllRUMf0epjQ==",
+  "registry_shasum": "0c630c705526c06f1812280e87f1ca6da15f7562",
+  "upstream_tag": "https://github.com/modelcontextprotocol/ext-apps/tree/v2.2.0",
   "bundled_dependencies": [
     {
       "name": "@modelcontextprotocol/client",
-      "version": "2.0.0",
+      "version": "2.3.1",
       "license": [
         "MIT",
         "Apache-2.0"
       ],
       "license_file": "LICENSE.modelcontextprotocol",
-      "integrity": "sha512-8f1OghQ2rjzIOfqgUCP+8GiUWqRs89njoWLNqAe8kWmDePv3s1fZXseej+QXemssEuuOvLLmLO/kqM3IQHtISw==",
-      "shasum": "4dc18c983c7acb40040f08442123e3c5b88d6074"
+      "integrity": "sha512-mIGZXpHsjnZ6lD+gD/WCMpR5k8yVQQ8nNFH1N0Srf7AvnwTUMYD6pvTY8ng2+He5FfV7YMZLmrjL7cLa/cc3dQ==",
+      "shasum": "3220735690d1f1609f77dfff8b969714c1da9dc7"
     },
     {
       "name": "@modelcontextprotocol/core",
-      "version": "2.0.0",
+      "version": "2.3.1",
       "license": [
         "MIT",
         "Apache-2.0"
       ],
       "license_file": "LICENSE.modelcontextprotocol",
-      "integrity": "sha512-pJCEwGG7Lfr/+PQp9ZTwKXNeO5wzbfKL7H3MYpCorM4oFBoQrdjnBgEoqG+RjhsvS1FKrDbKux+M1HhlnGWqcA==",
-      "shasum": "c918a4c6aef22a7c59dfb0aabc2a82c187cce157"
+      "integrity": "sha512-laVmIhPGpWi7rG9q+0UigblRN0Hws/Yjlb6qLFtVqryXVLkc4h+yN8z731POD2LnAGQlFe7/tXhUm7Bi0YB91g==",
+      "shasum": "14e177b68558bb47b584dc1457617a2155c83e73"
     },
     {
       "name": "zod",
-      "version": "4.3.5",
+      "version": "4.6.6",
       "license": [
         "MIT"
       ],
       "license_file": "LICENSE.zod",
-      "integrity": "sha512-k7Nwx6vuWx1IJ9Bjuf4Zt1PEllcwe7cls3VNzm4CQ1/hgtFUK2bRNG3rvnpPUhFjmqJKAKtjV576KnUkHocg/g==",
-      "shasum": "aeb269a6f9fc259b1212c348c7c5432aaa474d2a"
+      "integrity": "sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==",
+      "shasum": "0bb0cf57b87011a71ec28ed2e1b51f6455563f9a"
     },
     {
       "name": "content-type",
@@ -63,19 +63,19 @@
       "note": "declared runtime dependency of ext-apps; type-only package (empty runtime module), so no code of it is in the bundle. License kept for completeness."
     }
   ],
-  "bundled_dependency_versions_source": "package-lock.json at upstream tag v2.0.3 (the lockfile the published bundle was built from). Each tarball was re-fetched from the registry and its sha512 and sha1 matched the registry dist.integrity and dist.shasum at vendoring time.",
+  "bundled_dependency_versions_source": "package-lock.json at upstream tag v2.2.0 (the lockfile the published bundle was built from). Each tarball was re-fetched from the registry and its sha512 and sha1 matched the registry dist.integrity and dist.shasum at vendoring time.",
   "licenses": [
     "MIT",
     "Apache-2.0"
   ],
   "license_note": "ext-apps and @modelcontextprotocol/* are in a documented MIT to Apache-2.0 relicensing transition; one LICENSE file (identical in all three tarballs) carries both full texts. Both are permissive.",
-  "size_bytes": 418465,
+  "size_bytes": 264627,
   "sha256": {
     "LICENSE.content-type": "257aed98914108e91a337912727b6a802eef218248507f74b76faffaff517a38",
     "LICENSE.modelcontextprotocol": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a",
     "LICENSE.standard-schema-spec": "653b779005a3a4d64a7288c940f7b9a0e8f0b1e0375f6aa6af9473caf131e564",
     "LICENSE.zod": "3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8",
-    "app-with-deps.js": "fb56376b7583ecafb4820bdebc150abee18feb6258ff84b83c2c944ebd9c3602"
+    "app-with-deps.js": "be6f5bafeff83ef89d8722df37714f462e87704cd9ed9ea01e9cb289ae40b3f2"
   },
   "dynamic_code_allowlist": [
     {

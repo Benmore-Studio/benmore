@@ -45,7 +45,7 @@ func loadMCPAppsVendor(t *testing.T) mcpAppsVendor {
 func TestMCPAppsBundleVendorIntegrity(t *testing.T) {
 	t.Parallel()
 	v := loadMCPAppsVendor(t)
-	if v.Package != "@modelcontextprotocol/ext-apps" || v.Version != "2.0.3" || v.Artifact != mcpAppsBundleName {
+	if v.Package != "@modelcontextprotocol/ext-apps" || v.Version != "2.2.0" || v.Artifact != mcpAppsBundleName {
 		t.Fatalf("unexpected VENDOR.json identity: %+v", v)
 	}
 	if !strings.HasPrefix(v.Integrity, "sha512-") || len(v.SHA256) == 0 {

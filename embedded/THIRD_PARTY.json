@@ -5,8 +5,52 @@
     "2. Download the tarball (dist.tarball) into a new, empty directory and verify its sha512 against dist.integrity before extracting. Never run npm install, package scripts or any code from the tarball.",
     "3. Copy source_file from the tarball verbatim to embedded/<path> (for a non-npm source, fetch the exact source URL). Do not rebuild or patch the file.",
     "4. Update version, source, source_file, registry_integrity, sha256 and size_bytes here. For mcp-apps also regenerate embedded/mcp-apps/VENDOR.json (its own refresh note). For a cdn_loaded file also update the URL and integrity in embedded/sdui.js and the URL constants in csp_cdn_sources.go.",
-    "5. Check the consumers named in the entry's notes still use only APIs the new version keeps, then run: go test -tags sqlite_fts5 -run 'TestEmbeddedThirdParty|TestMCPAppsBundle|TestSDUILeaflet' ."
+    "5. Check the consumers named in the entry's notes still use only APIs the new version keeps, then run: go test -tags sqlite_fts5 -run 'TestEmbeddedThirdParty|TestMCPAppsBundle|TestSDUILeaflet' . and, for alpine and mcp-apps, go test -tags 'sqlite_fts5 platform' -run 'TestEmbedded(Alpine|MCPApps)' . (real Chrome).",
+    "6. Run python3 scripts/check-embedded-libraries.py (a daily workflow runs it on main and keeps the issue labelled library-security). Take a version published at least two weeks ago unless it carries a fix we need. When a finding does not affect us, record it under reviewed with the reason instead of updating."
   ],
+  "reviewed": {
+    "about": "Read by scripts/check-embedded-libraries.py, which looks every library here up each day. advisories: published advisories that do not affect the way we use that exact version, each with the reason. release_notes: the newest version whose notes were read for security fixes and held none we need.",
+    "advisories": [
+      {
+        "id": "GHSA-g7r4-m6w7-qqqr",
+        "package": "esbuild",
+        "version": "0.28.0",
+        "why": "In esbuild's local development server on Windows. The framework calls only the build API and never starts that server."
+      }
+    ],
+    "release_notes": [
+      {
+        "package": "chart.js",
+        "version": "4.6.3",
+        "why": "4.6.3 refuses __proto__ and constructor as the path given to Chart.defaults.set, get, describe, override and route. sdui.js calls none of them; a page is affected only if it passes a visitor's text as that path."
+      },
+      {
+        "package": "esbuild",
+        "version": "0.28.1",
+        "why": "The development server (see advisories) and the Deno installer, neither of which is used."
+      },
+      {
+        "package": "htmx.org",
+        "version": "2.0.5",
+        "why": "Adds a SECURITY.md; no fix."
+      },
+      {
+        "package": "lucide",
+        "version": "1.87.0",
+        "why": "Fixes in the project's website, build tools and workflows, not in the published icons."
+      },
+      {
+        "package": "rrweb",
+        "version": "2.4.0",
+        "why": "Mentions the Content-Security-Policy header; no fix of a vulnerability."
+      },
+      {
+        "package": "three",
+        "version": "0.184.0",
+        "why": "Development dependencies, and VTKLoader, which is not in the vendored core module."
+      }
+    ]
+  },
   "first_party": [
     "bm.js",
     "sdui.js",
@@ -20,13 +64,13 @@
     {
       "path": "alpine.min.js",
       "library": "alpinejs",
-      "version": "3.15.8",
+      "version": "3.17.6",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/alpinejs/-/alpinejs-3.15.8.tgz",
+      "source": "https://registry.npmjs.org/alpinejs/-/alpinejs-3.17.6.tgz",
       "source_file": "package/dist/cdn.min.js",
-      "registry_integrity": "sha512-zxIfCRTBGvF1CCLIOMQOxAyBuqibxSEwS6Jm1a3HGA9rgrJVcjEWlwLcQTVGAWGS8YhAsTRLVrtQ5a5QT9bSSQ==",
-      "sha256": "899842782a7fd16fcc2d7a7c877ff9ec159394044c87b158b2ef132786606932",
-      "size_bytes": 46632,
+      "registry_integrity": "sha512-cUjW/G/rjIUy9o/XKnwHFOeQ3+k00p4gs+coaKMxA68Zhs3ZNpMsjTANA0ibsY3hP+9ZnvGVumQzsO1SUQeTRA==",
+      "sha256": "ec12bbfe1107631b4947819a300ba3a10d648ce440902b66e791f97c044c23fe",
+      "size_bytes": 55969,
       "served_at": "/_internal/alpine.js"
     },
     {
@@ -167,13 +211,13 @@
     {
       "path": "mcp-apps/app-with-deps.js",
       "library": "@modelcontextprotocol/ext-apps",
-      "version": "2.0.3",
+      "version": "2.2.0",
       "license": "MIT, Apache-2.0",
-      "source": "https://registry.npmjs.org/@modelcontextprotocol/ext-apps/-/ext-apps-2.0.3.tgz",
+      "source": "https://registry.npmjs.org/@modelcontextprotocol/ext-apps/-/ext-apps-2.2.0.tgz",
       "source_file": "package/dist/src/app-with-deps.js",
-      "registry_integrity": "sha512-Tn+4+cyhO4f4cQSDxNyLiIfEE+qlTTuIbWBJB8JTinEXOhDYgCT4wDTQplxD9MBYZH5pCYGC59GaxiwIT4bu8w==",
-      "sha256": "fb56376b7583ecafb4820bdebc150abee18feb6258ff84b83c2c944ebd9c3602",
-      "size_bytes": 418465,
+      "registry_integrity": "sha512-7xYXgH9Zwk0pvHevUeeR6d7lOp4Ni3zE5HkyGLEA4dIQU9rVsscKlQQ3+qWSPx9rt2kH+xNJ64KllRUMf0epjQ==",
+      "sha256": "be6f5bafeff83ef89d8722df37714f462e87704cd9ed9ea01e9cb289ae40b3f2",
+      "size_bytes": 264627,
       "notes": "Bundled dependency versions, licences and the dynamic-code allowlist are in mcp-apps/VENDOR.json (TestMCPAppsBundleVendorIntegrity)."
     },
     {
@@ -188,7 +232,7 @@
     {
       "path": "mcp-apps/LICENSE.modelcontextprotocol",
       "library": "@modelcontextprotocol/ext-apps, client, core",
-      "version": "2.0.3 / 2.0.0",
+      "version": "2.2.0 / 2.3.1",
       "license": "MIT, Apache-2.0",
       "source": "see mcp-apps/VENDOR.json",
       "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a",
@@ -206,7 +250,7 @@
     {
       "path": "mcp-apps/LICENSE.zod",
       "library": "zod (bundled in ext-apps)",
-      "version": "4.3.5",
+      "version": "4.6.6",
       "license": "MIT",
       "source": "see mcp-apps/VENDOR.json",
       "sha256": "3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8",
