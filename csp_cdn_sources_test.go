@@ -62,16 +62,13 @@ func TestPageCSPNoCDNWithoutSourceReference(t *testing.T) {
 	writeCDNTestFile(t, dir, "tests/e2e.yaml", `get: "https://unpkg.com/x"`)
 	writeCDNTestFile(t, dir, "docs/notes.txt", `https://esm.sh/react`)
 	writeCDNTestFile(t, dir, "AGENTS.md", `import from https://cdn.skypack.dev`)
-	writeCDNTestFile(t, dir, "src/bm.d.ts", `/** Leaflet: unpkg.com */ declare module 'sdui' {}`)
+	writeCDNTestFile(t, dir, "src/bm.d.ts", `/** loads unpkg.com */ declare module 'x' {}`)
 	writeCDNTestFile(t, dir, ".benmore/state", `https://cdn.jsdelivr.net`)
 	writeCDNTestFile(t, dir, "uploads/a.html", `<script src="https://cdn.jsdelivr.net/x.js"></script>`)
 	writeCDNTestFile(t, dir, "static/node_modules/x/index.js", `https://esm.sh/x`)
 	writeCDNTestFile(t, dir, "static/logo.png", `https://unpkg.com/`)
 	d := cdnTestDirectives(t, dir)
 	assertCDNOrigins(t, d)
-	if strings.Contains(d["script_src"]+d["style_src"]+d["img_src"], "leaflet") {
-		t.Errorf("no sdui import, but Leaflet is allowed: %v", d)
-	}
 }
 
 // Each host is allowed exactly when served source names it: a TSX import,
@@ -96,32 +93,6 @@ func TestPageCSPAllowsReferencedCDNOnly(t *testing.T) {
 		dir := t.TempDir()
 		writeCDNTestFile(t, dir, c.rel, c.body)
 		t.Run(c.rel, func(t *testing.T) { assertCDNOrigins(t, cdnTestDirectives(t, dir), c.want...) })
-	}
-}
-
-// An app importing sdui gets the exact Leaflet files its Map loads, not the
-// unpkg origin.
-func TestPageCSPSDUIGetsOnlyLeafletFiles(t *testing.T) {
-	t.Parallel()
-	for _, src := range []string{
-		`import { Map } from 'sdui'`,
-		`const S = await import("sdui")`,
-		`<script type="module">import * as S from '/_internal/sdui.js'</script>`,
-	} {
-		dir := t.TempDir()
-		writeCDNTestFile(t, dir, "static/app.tsx", src)
-		d := cdnTestDirectives(t, dir)
-		assertCDNOrigins(t, d)
-		if !fields(d["script_src"])[sduiLeafletJS] || !fields(d["style_src"])[sduiLeafletCSS] || !fields(d["img_src"])[sduiLeafletImages] {
-			t.Errorf("%s: Leaflet files not allowed: %v", src, d)
-		}
-	}
-	// With unpkg already allowed, the file entry is redundant in script-src.
-	dir := t.TempDir()
-	writeCDNTestFile(t, dir, "static/app.tsx", `import { Map } from 'sdui'; import x from 'https://unpkg.com/x'`)
-	d := cdnTestDirectives(t, dir)
-	if fields(d["script_src"])[sduiLeafletJS] || !fields(d["script_src"])["https://unpkg.com"] || !fields(d["style_src"])[sduiLeafletCSS] {
-		t.Errorf("unexpected Leaflet entries: %v", d)
 	}
 }
 

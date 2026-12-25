@@ -106,10 +106,10 @@ func TestAppSQLCannotCreateATriggerThatWritesAuditRows(t *testing.T) {
 }
 
 // SQLite compiles a statement again when it is first stepped after another
-// connection changed the schema, and asks the authorizer again. A query's
-// rows are stepped after the driver call that compiled them has returned:
-// `DROP TRIGGER IF EXISTS` compiles to nothing while the trigger is not
-// installed yet, and the scope has to hold at the step that would drop it.
+// connection changed the schema, and asks the authorizer again. Query takes a
+// statement's first step itself, inside the scope: `DROP TRIGGER IF EXISTS`
+// runs (on nothing) before the trigger exists, and must not drop the trigger
+// that is installed after it.
 func TestAppSQLScopeCoversRecompilationAtTheFirstStep(t *testing.T) {
 	t.Parallel()
 	const drop = `DROP TRIGGER IF EXISTS _benmore_audit_log_no_update`
@@ -140,9 +140,11 @@ func TestAppSQLScopeCoversRecompilationAtTheFirstStep(t *testing.T) {
 		}
 		for rows.Next() {
 		}
+		// Up to v1.14.52 the step came here and was refused; now it already
+		// ran inside QueryContext, and later steps never compile again.
 		var refused *appSQLRefusedError
-		if err := rows.Err(); !errors.As(err, &refused) || !strings.Contains(err.Error(), "may not drop the trigger _benmore_audit_log_no_update") {
-			t.Errorf("step error = %v, want the refusal", err)
+		if err := rows.Err(); err != nil && (!errors.As(err, &refused) || !strings.Contains(err.Error(), "may not drop the trigger _benmore_audit_log_no_update")) {
+			t.Errorf("step error = %v, want none or the refusal", err)
 		}
 		rows.Close()
 		conn.Close()

@@ -8,13 +8,14 @@ package main
 // column named id (appMCPCaptureCommandDependencies). The command compiler
 // checks the query's text and tables but not its result columns, so on its own
 // it accepts a query such as `SELECT id, title FROM tasks ...` that would fail
-// every prepare. Here each dependency query is prepared against an empty
-// in-memory database built from the app's schema source and its result columns
-// are held to the same rule. The statement is never stepped (no row is read and
-// no function runs) and the database holds no app data. A query the schema
-// alone cannot prepare (a table or column a migration adds, a function only the
-// live database registers) is left to the runtime, which then refuses the
-// prepare with the named invalid_declaration error.
+// every prepare. Here each dependency query is compiled, as the body of a
+// temporary view, against an empty in-memory database built from the app's
+// schema source and its result columns are held to the same rule. The statement
+// is never stepped (no row is read and no function runs) and the database holds
+// no app data. A query the schema alone cannot prepare (a table or column a
+// migration adds, a function only the live database registers) is left to the
+// runtime, which then refuses the prepare with the named invalid_declaration
+// error.
 
 import (
 	"context"
@@ -108,25 +109,71 @@ func appMCPDependencyShapeDB(ctx context.Context, ddl string) *sql.DB {
 	return db
 }
 
-// appMCPDependencyQueryColumns prepares one dependency query with every
-// binding NULL and reads its result column names. database/sql's Query binds
-// and returns before the first step (this driver steps lazily unless a
-// statement cache is configured, which this DSN does not), so nothing is
-// evaluated. ok is false when the query does not prepare against the schema.
+// appMCPDependencyQueryColumns reads one dependency query's result column
+// names without running it. The query (one statement, every binding written
+// as NULL) becomes the body of a temporary view, and SQLite names a view's
+// columns by compiling its SELECT. Query cannot be used: from go-sqlite3
+// v1.14.53 it takes the first step before it returns, which for an ORDER BY
+// over a recursive CTE builds the whole result on the router. ok is false
+// when the query does not compile against the schema as a view.
 func appMCPDependencyQueryColumns(ctx context.Context, db *sql.DB, dependency FlowCommandDependency) (columns []string, ok bool) {
 	query, runnable := sqlRunnableText(dependency.Query)
-	if !runnable {
+	if !runnable || len(sqlTokenStatements(sqlTokenize(query))) != 1 {
 		return nil, false
 	}
-	args := make([]any, 0, len(dependency.Params))
-	for name := range dependency.Params {
-		args = append(args, sql.Named(name, nil))
+	body, ok := sqlParametersAsNull(query)
+	if !ok {
+		return nil, false
 	}
-	rows, err := db.QueryContext(ctx, query, args...)
+	const view = "_benmore_dependency_shape"
+	if _, err := db.ExecContext(ctx, "CREATE TEMP VIEW "+view+" AS "+body); err != nil {
+		return nil, false
+	}
+	// The scratch database is closed after the check; the drop only keeps the
+	// next dependency's CREATE from meeting this view.
+	defer func() { _, _ = db.ExecContext(context.Background(), "DROP VIEW IF EXISTS temp."+view) }()
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?, 'temp') ORDER BY cid", view)
 	if err != nil {
 		return nil, false
 	}
 	defer rows.Close()
-	columns, err = rows.Columns()
-	return columns, err == nil
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, false
+		}
+		columns = append(columns, name)
+	}
+	return columns, rows.Err() == nil && len(columns) > 0
+}
+
+// sqlParametersAsNull writes every bind parameter of one statement as NULL.
+// ok is false for a parameter form it does not rewrite (Tcl's `$a::b` and
+// `$a(b)`), which leaves the shape to the runtime.
+func sqlParametersAsNull(query string) (string, bool) {
+	var b strings.Builder
+	last := 0
+	for _, at := range sqlCodeParameters(query) {
+		if at < last {
+			continue
+		}
+		end := at + 1
+		if query[at] == '?' {
+			for end < len(query) && query[end] >= '0' && query[end] <= '9' {
+				end++
+			}
+		} else {
+			for end < len(query) && sqlIdentByte(query[end]) {
+				end++
+			}
+			if end < len(query) && (query[end] == '(' || query[end] == ':') {
+				return "", false
+			}
+		}
+		b.WriteString(query[last:at])
+		b.WriteString(" NULL ")
+		last = end
+	}
+	b.WriteString(query[last:])
+	return b.String(), true
 }

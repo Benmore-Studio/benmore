@@ -124,7 +124,7 @@ func fixedBlockHash(tag string) string {
 }
 
 var frameworkScripts = sync.OnceValue(func() string {
-	imports := injectSDUIImport(versionBmInternal([]byte(bmDefaultImportMap)))
+	imports := versionBmInternal([]byte(bmDefaultImportMap))
 	return strings.Join([]string{"'self'", scriptHash(string(imports)), fixedBlockHash(earlyErrorScript), fixedBlockHash(htmxInitScript),
 		scriptHash(TailwindConfig), scriptHash(DefaultJS), scriptHash(SSEClientScript), scriptHash(DefaultJS + SSEClientScript),
 		fixedBlockHash(analyticsConsentPrintStub)}, " ")

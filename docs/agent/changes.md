@@ -14,10 +14,15 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.19.0 (2026-12-25)
+
+- The framework serves no UI components: `import ... from 'sdui'` and `/_internal/sdui.js` do not work, so an app that uses them must carry its own components. Build them on the `bm` SDK and `GET /api/_schema` (see `schema.descriptor`).
+- **SQLite 3.55:** a flow `run: sql` script of several statements that runs as a query (it starts with SELECT or WITH, or holds RETURNING) runs every statement in it, so check that you want each of them to run. `ALTER TABLE ... ADD COLUMN` refuses a column named `rowid`, `oid` or `_rowid_`; declare it in CREATE TABLE. A time of day with hour 24 is read as a date only when it is exactly `24:00:00`. `UPDATE OR REPLACE` may move a row onto another row's unique key when `recursive_triggers` is on. See `api(at:"flows")`.
+
 ## 2.18.0 (2026-12-23)
 
 - An app with `static/admin.html` serves it at `/admin` instead of a redirect to `/_admin`, and a page `title:` or `description:` that contains `{{ }}` is filled from the page's data. Read `api(at:"frontend")`, `how_routing_works` and `ssr_path_params`.
-- An admin can download all tables of an app as CSV files in one zip from `GET /api/_admin/export`; `features.exports: false` turns it off, and an app with `compliance: hipaa` does not have it. See `api(at:"components")` (`export_all`).
+- An admin can download all tables of an app as CSV files in one zip from `GET /api/_admin/export`; `features.exports: false` turns it off, and an app with `compliance: hipaa` does not have it. See `api(at:"compliance")` (`export_all`).
 - Deleting an account in the `/_admin` panel erases it and keeps the emptied row, so rows of your tables with `ON DELETE CASCADE` to `_benmore_users` stay; delete them in a flow, or delete the emptied row a second time. See `api(at:"auth.admin_panel_delete")`.
 - `benmore check` warns about SQL in flows, hooks and cron jobs that skips what the API does for you: scoped rows with no caller in the WHERE clause, an encrypted column used without `benmore_decrypt()`, a workflow state set by an UPDATE, a `bool` input bound as text, and several writes without `transaction: true`. Nothing is refused. See `api(at:"flows.gotchas_sql_steps")`.
 - `benmore tool`, `activity`, `git log`, `git show`, `delete-file` and `describe` exit 2 on an argument they cannot use, and `benmore api` exits 5 for a topic, key or table that does not exist: check scripts that pass extra words or read only the output. See `api(at:"cli-contracts.behavior")`.
@@ -345,7 +350,7 @@ tagged. Fixes and internal changes are not listed here.
 - `DELETE /api/_scheduled/{id}` answers 200 `cancelled` only when it cancelled the task, 409 `{error, status}` for a task of yours that is running or finished, and 404 for an id that is missing or someone else's. See `api(at:"scheduling")`.
 - `/api/` refusals such as the request limiter's and NDJSON ingest's 429 and `admin required` on `/api/_analytics/*` answer the JSON error envelope; ingest's 429 carries `Retry-After`. See `api(at:"errors")`.
 - `benmore test` answers an account held for MFA enrollment or a password change as the server does (403 `mfa_enrollment_required` / `password_change_required`, or the redirect on a page). See `api(at:"verification")`.
-- `/api/_schema` marks a column `writable` only when a create stores it, and the OpenAPI `Create<Model>`/`Update<Model>` schemas list only columns a request stores (no computed columns, workflow state column, command-owned columns or tenant key). See `api(at:"components")` and `api(at:"machine-discovery")`.
+- `/api/_schema` marks a column `writable` only when a create stores it, and the OpenAPI `Create<Model>`/`Update<Model>` schemas list only columns a request stores (no computed columns, workflow state column, command-owned columns or tenant key). See `api(at:"schema")` and `api(at:"machine-discovery")`.
 - Promote refuses code whose migration would fail on production's data (the dry run and the preview say `would_fail`; force overrides it), and `restore_db` refuses a snapshot the current code cannot migrate unless forced. See `api(at:"environments")` and `api(at:"recovery")`.
 - A support (impersonation) session ends with the admin sign-in that started it and with any revocation of that admin's credentials. See `api(at:"auth")`.
 - An approval addressed by `approver_email` belongs to the account that has verified that address: an unverified account neither lists nor decides it, and the address is matched in any letter case. See `api(at:"scheduling")`.
@@ -381,7 +386,7 @@ tagged. Fixes and internal changes are not listed here.
 - `auth.require_mfa_for_roles` holds every existing session and API token of an account with a listed role and no TOTP factor: until it enrolls, APIs answer 403 `mfa_enrollment_required` and pages redirect to the setup page. See `api(at:"mfa")`.
 - A root server-rendered page named `event-:id.html` serves `/event/:id` and binds `:id`; push and `benmore check` refuse a malformed `:` filename or a route that another page or flow already answers. See `api(at:"ssr")`.
 - The last-admin guard counts only permanent, usable admins (not deactivated, not on a temporary password, not on an expiring grant) and also covers deactivating or deleting that account; make another account a permanent admin first. See `api(at:"rbac")`.
-- `RecordForm` and `WizardForm` send only the fields that changed, save a DateTime as the local time entered and send Booleans as true/false; `/api/_schema` reports a column's `default` as the plain value and leaves out `now()`/`uuid()` defaults. See `api(at:"components")`.
+- `RecordForm` and `WizardForm` send only the fields that changed, save a DateTime as the local time entered and send Booleans as true/false; `/api/_schema` reports a column's `default` as the plain value and leaves out `now()`/`uuid()` defaults. See `api(at:"schema")`.
 - A change to a table with no tenant key (or a `groups.shared` catalog) is announced to its readers in every tenant, and a WebSocket that never sends `subscribe` receives change events for every table it may read. See `api(at:"realtime")` and `api(at:"websocket")`.
 - Profile values under `user.<column>` and the caller's email count as request input: push and `benmore check` refuse them in `run: sql_dynamic` text and in the scheme or host of a credentialed `run: api` call, so bind them with `:name` in `run: sql`. See `api(at:"flows")` and `api(at:"sql-dynamic")`.
 - `for_each` iterates JSON text of an array and fails the step when a non-empty source is not a list; push and `benmore check` refuse a `steps.<id>` reference that names no step in the flow. See `api(at:"flows")`.
@@ -409,7 +414,7 @@ tagged. Fixes and internal changes are not listed here.
 - `benmore test` runs on a disposable copy of the app's source, so it works in a workspace linked by deploy or pull and never touches the workspace's `data.db`. See `api(at:"verification")`.
 - A workflow transition's `role:` takes an any-of list (`role: "owner, manager"` or `role: [owner, manager]`); push and `benmore check` refuse a `role:` that names no role. See `api(at:"workflows")`.
 - Reverting to a version older than a column keeps that column's current value, and the answer lists every column left as it was in `kept: [{column, reason}]`. See `api(at:"versioning")`.
-- `DownloadMyData` downloads the signed-in user's own data from `GET /api/_my-data` (profile, every row they own, the latest 1,000 audit events). See `api(at:"components")`.
+- `DownloadMyData` downloads the signed-in user's own data from `GET /api/_my-data` (profile, every row they own, the latest 1,000 audit events). See `api(at:"compliance")`.
 - `/api/_query` accepts `contains`, `starts_with` and `ends_with` (literal text) beside `like`. See `api(at:"query")`.
 - An MCP command dependency must return exactly one `id` column: review, `benmore mcp check`, push and `benmore check` refuse any other shape, and a constraint failure in an approved write answers `constraint_failed` with `retryable: false`. See `api(at:"connector")`.
 - When the server defers a reload (5 reloads in a minute, or a slow last reload), `benmore push` and `benmore deploy` say the change is saved but not live yet and wait up to 3 minutes for it; `write_file` and `edit_file` answer `reload: {scheduled_at, reason, deferred, message}`. See `api(at:"recovery")`.
@@ -677,7 +682,7 @@ tagged. Fixes and internal changes are not listed here.
 
 ## 2.7.263 (2026-10-08)
 
-- An email change is applied when the user confirms it with a button on the linked page, and it revokes the account's tokens and grants; `/api/_schema` follows the caller's RBAC scopes. See `api(at:"auth")` and `api(at:"components")`.
+- An email change is applied when the user confirms it with a button on the linked page, and it revokes the account's tokens and grants; `/api/_schema` follows the caller's RBAC scopes. See `api(at:"auth")` and `api(at:"schema")`.
 
 ## 2.7.262 (2026-10-08)
 

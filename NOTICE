@@ -3,23 +3,48 @@ Copyright (c) 2026 Benmore Technologies LLC
 
 This product includes third-party open-source software. Each dependency is the
 property of its respective authors and is used under its own license. All are
-permissive (MIT / BSD / Apache-2.0):
+permissive (MIT / BSD / ISC / Apache-2.0) except libavoid-js, which is under the
+LGPL and is shipped unchanged as separate files.
 
-  github.com/Masterminds/sprig/v3        MIT
-  github.com/dop251/goja                 MIT
-  github.com/evanw/esbuild               MIT
-  github.com/mattn/go-sqlite3            MIT
-  github.com/microcosm-cc/bluemonday     BSD-3-Clause
-  github.com/skip2/go-qrcode             MIT
-  golang.org/x/crypto                    BSD-3-Clause
-  golang.org/x/image                     BSD-3-Clause
-  golang.org/x/net                       BSD-3-Clause
-  go.yaml.in/yaml/v3                     MIT and Apache-2.0
+Go modules:
 
-Transitive dependencies (e.g. dlclark/regexp2, go-sourcemap/sourcemap,
-google/pprof, google/uuid, gorilla/css, shopspring/decimal) are likewise
-permissively licensed. Run `go mod download` and consult each module's LICENSE
-file for the authoritative text.
+  github.com/Masterminds/sprig/v3          MIT
+  github.com/benmore-studio/benmark        MIT
+  github.com/dlclark/regexp2/v2            MIT
+  github.com/dop251/goja                   MIT
+  github.com/evanw/esbuild                 MIT
+  github.com/google/jsonschema-go          MIT
+  github.com/mattn/go-sqlite3              MIT
+  github.com/microcosm-cc/bluemonday       BSD-3-Clause
+  github.com/modelcontextprotocol/go-sdk   Apache-2.0 and MIT
+  github.com/pdfcpu/pdfcpu                 Apache-2.0
+  github.com/skip2/go-qrcode               MIT
+  go.yaml.in/yaml/v3                       MIT and Apache-2.0
+  golang.org/x/crypto                      BSD-3-Clause
+  golang.org/x/image                       BSD-3-Clause
+  golang.org/x/net                         BSD-3-Clause
+  golang.org/x/sys                         BSD-3-Clause
+  gopkg.in/yaml.v3                         MIT and Apache-2.0
+
+The modules these bring along (e.g. alecthomas/chroma, yuin/goldmark,
+go-sourcemap/sourcemap, google/pprof, google/uuid, gorilla/css,
+shopspring/decimal) are likewise permissively licensed. Run `go mod download`
+and consult each module's LICENSE file for the authoritative text.
+
+Browser libraries, copied into embedded/.
+Versions, sources and checksums are in embedded/THIRD_PARTY.json:
+
+  @amplitude/rrweb-player                  MIT
+  @modelcontextprotocol/ext-apps           MIT and Apache-2.0
+  alpinejs                                 MIT
+  chart.js                                 MIT
+  htmx.org                                 0BSD
+  libavoid-js                              LGPL-2.1-or-later
+  lucide                                   ISC
+  mermaid                                  MIT
+  rrweb                                    MIT
+  tailwindcss                              MIT
+  vis-network                              Apache-2.0 or MIT
 
 The embedded MCP Apps browser bundle (embedded/mcp-apps/, vendored from the npm
 package @modelcontextprotocol/ext-apps 2.2.0, bundling @modelcontextprotocol/client,

@@ -1,7 +1,7 @@
 [
   "Browser requests /static/app.js",
   "Framework checks for static/app.tsx (or .ts / .jsx)",
-  "esbuild bundles app.tsx as an ES module (target es2020; `bm` and `sdui` stay external imports) - es2020 means no top-level await in a module",
+  "esbuild bundles app.tsx as an ES module (target es2020; `bm` stays an external import) - es2020 means no top-level await in a module",
   "Each entry (a file a page loads with <script>) is one self-contained bundle. A module two entries import is copied into both, with its own state: keep state they share on `window`, or load one entry. `import()` of a module of the app does not split the bundle: its code is in the entry and only runs later. `import('https://...')` of an allowed host does load later.",
   "The built bundle is cached per entry path until any bundled input's mtime changes (inputs are checked at most once a second).",
   "Caching: browsers get `Cache-Control: private, no-cache, must-revalidate` with an ETag, so a reload revalidates (304) instead of re-downloading, and CDNs get no-store; the bundle is served pre-gzipped. `/static/app.js?v=<tree>` as the framework writes it into pages is public and immutable for a year only when `v` matches the build; any other `v` gets the revalidated response.",

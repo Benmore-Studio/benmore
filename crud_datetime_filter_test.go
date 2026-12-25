@@ -336,7 +336,7 @@ func TestInstantComparisonWindowAgreesWithInstants(t *testing.T) {
 	}
 	for _, day := range []string{"2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-02-28", "2026-03-01", "2026-03-02"} {
 		insert("date", day)
-		for _, clock := range []string{"00:00:00", "00:00", "09:15:00.250", "12:00:00", "23:59:59", "23:59:59.999", "24:00:00", "24:59:59"} {
+		for _, clock := range []string{"00:00:00", "00:00", "09:15:00.250", "12:00:00", "23:59:59", "23:59:59.999", "24:00:00"} {
 			for _, sep := range []string{" ", "T"} {
 				for _, offset := range offsets {
 					insert("date", day+sep+clock+offset)
@@ -344,7 +344,9 @@ func TestInstantComparisonWindowAgreesWithInstants(t *testing.T) {
 			}
 		}
 	}
-	insert("unreadable", nil, "", "not a date", "2026-01-01 junk", "2026-13-45", 1768471200, "2026-01-01T10:00:00+15:00")
+	// From SQLite 3.54 hour 24 is read only as 24:00:00 exactly.
+	insert("unreadable", nil, "", "not a date", "2026-01-01 junk", "2026-13-45", 1768471200, "2026-01-01T10:00:00+15:00",
+		"2026-01-01 24:59:59", "2026-01-01T24:00:01Z")
 	insert("odd", "12:00", "23:30", "now", 0, 2460000.5)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
@@ -352,7 +354,7 @@ func TestInstantComparisonWindowAgreesWithInstants(t *testing.T) {
 	var dates, unread int
 	app.DB.QueryRow("SELECT COUNT(*) FROM stamps WHERE kind = 'date' AND julianday(at) IS NOT NULL").Scan(&dates)
 	app.DB.QueryRow("SELECT COUNT(*) FROM stamps WHERE kind = 'unreadable' AND julianday(at) IS NULL").Scan(&unread)
-	if dates != 7*(1+8*2*len(offsets)) || unread != 7 {
+	if dates != 7*(1+7*2*len(offsets)) || unread != 9 {
 		t.Fatalf("fixture: SQLite reads %d date rows and rejects %d unreadable ones", dates, unread)
 	}
 	ids := func(where string, args ...any) string {

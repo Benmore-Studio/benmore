@@ -59,9 +59,10 @@ func engineText(t *testing.T, db *sql.DB, query string) string {
 // The driver's Query path on its own, without sqlRunnableText in front of it.
 // Up to go-sqlite3 v1.14.42 each of these texts killed the process (it called
 // sqlite3_clear_bindings on no statement). The driver now answers with an
-// empty result that has no columns - and still does not run the statement
-// before an empty trailing one. Both are why sqlRunnableText stays in front of
-// every text the framework did not write (sql_scan.go).
+// empty result that has no columns, and from v1.14.53 it runs the statement
+// before an empty trailing one but drops its rows. Both are why
+// sqlRunnableText stays in front of every text the framework did not write
+// (sql_scan.go).
 func TestSQLiteDriverAnswersEmptyStatementWithEmptyResult(t *testing.T) {
 	t.Parallel()
 	db := newEngineTestDB(t)
@@ -84,7 +85,7 @@ func TestSQLiteDriverAnswersEmptyStatementWithEmptyResult(t *testing.T) {
 	if got := engineInts(t, db, "SELECT 1 AS n;; SELECT 2 AS n"); !reflect.DeepEqual(got, []int64{2}) {
 		t.Fatalf("statement after an empty one answered %v, want [2]", got)
 	}
-	// A write followed by an empty statement is compiled and dropped by Query.
+	// A write followed by an empty statement runs, and Query drops its rows.
 	rows, err := db.Query("INSERT INTO t (name) VALUES ('x') RETURNING id; -- note")
 	if err != nil {
 		t.Fatal(err)
@@ -93,13 +94,37 @@ func TestSQLiteDriverAnswersEmptyStatementWithEmptyResult(t *testing.T) {
 		t.Fatal("Query answered a row for a write followed by an empty statement")
 	}
 	rows.Close()
-	if n := engineInts(t, db, "SELECT count(*) FROM t"); n[0] != 0 {
-		t.Fatalf("Query ran the write before an empty trailing statement (%d rows); the sqlRunnableText comments say it does not", n[0])
+	if n := engineInts(t, db, "SELECT count(*) FROM t"); n[0] != 1 {
+		t.Fatalf("Query left %d rows for a write before an empty trailing statement, want 1; the sqlRunnableText comments say it runs", n[0])
 	}
 	// Exec skips the empty part and runs the write.
 	mustExec(t, db, "INSERT INTO t (name) VALUES ('x'); -- note")
-	if n := engineInts(t, db, "SELECT count(*) FROM t"); n[0] != 1 {
-		t.Fatalf("Exec left %d rows, want 1", n[0])
+	if n := engineInts(t, db, "SELECT count(*) FROM t"); n[0] != 2 {
+		t.Fatalf("Exec left %d rows, want 2", n[0])
+	}
+}
+
+// From go-sqlite3 v1.14.53 Query takes the first step of every statement of a
+// text before it returns, even when the caller never calls Next: a write
+// earlier in the text runs. Every statement is still compiled, and so
+// authorized, before its own step. app_mcp_command_dependency_shape.go and the
+// sqlRunnableText comments rely on this.
+func TestSQLiteDriverQueryStepsEveryStatement(t *testing.T) {
+	t.Parallel()
+	db := newEngineTestDB(t)
+	mustExec(t, db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+	rows, err := db.Query("INSERT INTO t (name) VALUES ('a'); SELECT name FROM t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	rows, err = db.Query("INSERT INTO t (name) VALUES ('b') RETURNING id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows.Close() // never stepped by the caller
+	if n := engineInts(t, db, "SELECT count(*) FROM t"); n[0] != 2 {
+		t.Fatalf("Query left %d rows, want 2: the driver no longer steps before Next, revisit the comments that say it does", n[0])
 	}
 }
 

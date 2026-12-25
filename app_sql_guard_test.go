@@ -266,11 +266,8 @@ func TestAppSQLKeepsDDLOnAppObjects(t *testing.T) {
 func TestAppSQLDropTableDoesNotOpenItsFrameworkTriggers(t *testing.T) {
 	for name, script := range map[string]string{
 		"rolled back to a savepoint": `SAVEPOINT s; DROP TABLE notes; ROLLBACK TO s; DROP TRIGGER _benmore_ver_notes_update; RELEASE s`,
-		// A text with RETURNING runs through Query, which compiles every
-		// statement and runs only the last.
-		"compiled, not run":        `DROP TABLE notes; DROP TRIGGER _benmore_ver_notes_update /* RETURNING */`,
-		"a temp table of the name": `CREATE TEMP TABLE notes (x); DROP TABLE notes; DROP TRIGGER _benmore_ver_notes_update`,
-		"another table":            `CREATE TABLE other (x); DROP TABLE other; DROP TRIGGER _benmore_ver_notes_update`,
+		"a temp table of the name":   `CREATE TEMP TABLE notes (x); DROP TABLE notes; DROP TRIGGER _benmore_ver_notes_update`,
+		"another table":              `CREATE TABLE other (x); DROP TABLE other; DROP TRIGGER _benmore_ver_notes_update`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			app := appSQLGuardApp(t, false)
@@ -284,6 +281,22 @@ func TestAppSQLDropTableDoesNotOpenItsFrameworkTriggers(t *testing.T) {
 			}
 		})
 	}
+	// A text with RETURNING runs through Query. Up to go-sqlite3 v1.14.52 that
+	// compiled every statement and ran only the last, so the table was dropped
+	// only on paper; from v1.14.53 Query runs every statement, the table really
+	// goes and takes its framework triggers with it, DROP TRIGGER finds nothing,
+	// and the transaction takes both back.
+	t.Run("run by Query before the last statement", func(t *testing.T) {
+		app := appSQLGuardApp(t, false)
+		before := appSQLGuardSchema(t, app)
+		rr, err := runExpectRowsFlow(t, app, expectRowsFlow("    transaction: true\n", sqlStepYAML("s", "sql", `DROP TABLE notes; DROP TRIGGER _benmore_ver_notes_update /* RETURNING */`)))
+		if err == nil || rr.Code != http.StatusInternalServerError {
+			t.Fatalf("flow answered %d (err %v), want the script to fail", rr.Code, err)
+		}
+		if after := appSQLGuardSchema(t, app); after != before {
+			t.Errorf("the schema changed:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
 }
 
 // SQLite itself keeps its own objects from DDL once writable_schema cannot be

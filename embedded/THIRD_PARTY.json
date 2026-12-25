@@ -1,34 +1,17 @@
 {
-  "about": "Provenance of every third-party file under embedded/ (served from the binary at /_internal/*) and of the third-party files sdui.js loads from a CDN. TestEmbeddedThirdPartyManifest fails when a listed file's sha256 differs, a listed file is missing, or a file under embedded/ is neither listed here nor named in first_party. Each npm source was re-fetched on 2026-10-23, its sha512 matched the registry dist.integrity, and the embedded file is byte-identical to source_file in that tarball unless notes say otherwise.",
+  "about": "Provenance of every third-party file under embedded/ (served from the binary at /_internal/*). TestEmbeddedThirdPartyManifest fails when a listed file's sha256 differs, a listed file is missing, or a file under embedded/ is neither listed here nor named in first_party. Each npm source was re-fetched on 2026-10-23, its sha512 matched the registry dist.integrity, and the embedded file is byte-identical to source_file in that tarball unless notes say otherwise.",
   "update_procedure": [
     "1. Choose the version from the registry metadata (https://registry.npmjs.org/<package>): the newest release in the current major unless the next major is a drop-in for the loader code. Check https://github.com/advisories?query=ecosystem%3Anpm+<package> for the target version.",
     "2. Download the tarball (dist.tarball) into a new, empty directory and verify its sha512 against dist.integrity before extracting. Never run npm install, package scripts or any code from the tarball.",
     "3. Copy source_file from the tarball verbatim to embedded/<path> (for a non-npm source, fetch the exact source URL). Do not rebuild or patch the file.",
-    "4. Update version, source, source_file, registry_integrity, sha256 and size_bytes here. For mcp-apps also regenerate embedded/mcp-apps/VENDOR.json (its own refresh note). For a cdn_loaded file also update the URL and integrity in embedded/sdui.js and the URL constants in csp_cdn_sources.go.",
-    "5. Check the consumers named in the entry's notes still use only APIs the new version keeps, then run: go test -tags sqlite_fts5 -run 'TestEmbeddedThirdParty|TestMCPAppsBundle|TestSDUILeaflet' . and, for alpine and mcp-apps, go test -tags 'sqlite_fts5 platform' -run 'TestEmbedded(Alpine|MCPApps)' . (real Chrome).",
+    "4. Update version, source, source_file, registry_integrity, sha256 and size_bytes here. For mcp-apps also regenerate embedded/mcp-apps/VENDOR.json (its own refresh note).",
+    "5. Check the consumers named in the entry's notes still use only APIs the new version keeps, then run: go test -tags sqlite_fts5 -run 'TestEmbeddedThirdParty|TestMCPAppsBundle' . and, for alpine and mcp-apps, go test -tags 'sqlite_fts5 platform' -run 'TestEmbedded(Alpine|MCPApps)' . (real Chrome).",
     "6. Run python3 scripts/check-embedded-libraries.py (a daily workflow runs it on main and keeps the issue labelled library-security). Take a version published at least two weeks ago unless it carries a fix we need. When a finding does not affect us, record it under reviewed with the reason instead of updating."
   ],
   "reviewed": {
     "about": "Read by scripts/check-embedded-libraries.py, which looks every library here up each day. advisories: published advisories that do not affect the way we use that exact version, each with the reason. release_notes: the newest version whose notes were read for security fixes and held none we need.",
-    "advisories": [
-      {
-        "id": "GHSA-g7r4-m6w7-qqqr",
-        "package": "esbuild",
-        "version": "0.28.0",
-        "why": "In esbuild's local development server on Windows. The framework calls only the build API and never starts that server."
-      }
-    ],
+    "advisories": [],
     "release_notes": [
-      {
-        "package": "chart.js",
-        "version": "4.6.3",
-        "why": "4.6.3 refuses __proto__ and constructor as the path given to Chart.defaults.set, get, describe, override and route. sdui.js calls none of them; a page is affected only if it passes a visitor's text as that path."
-      },
-      {
-        "package": "esbuild",
-        "version": "0.28.1",
-        "why": "The development server (see advisories) and the Deno installer, neither of which is used."
-      },
       {
         "package": "htmx.org",
         "version": "2.0.5",
@@ -40,11 +23,6 @@
         "why": "Fixes in the project's website, build tools and workflows, not in the published icons."
       },
       {
-        "package": "rrweb",
-        "version": "2.4.0",
-        "why": "Mentions the Content-Security-Policy header; no fix of a vulnerability."
-      },
-      {
         "package": "three",
         "version": "0.184.0",
         "why": "Development dependencies, and VTKLoader, which is not in the vendored core module."
@@ -53,7 +31,6 @@
   },
   "first_party": [
     "bm.js",
-    "sdui.js",
     "markdown.js",
     "design.html",
     "THIRD_PARTY.json",
@@ -76,15 +53,14 @@
     {
       "path": "chart.min.js",
       "library": "chart.js",
-      "version": "4.4.7",
+      "version": "4.6.3",
       "license": "MIT",
-      "source": "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js",
-      "source_file": "package/dist/chart.umd.js in https://registry.npmjs.org/chart.js/-/chart.js-4.4.7.tgz",
-      "registry_integrity": "sha512-pwkcKfdzTMAU/+jNosKhNL2bHtJc/sSmYgVbuGTEDhzkrhmyihmP7vUc/5ZK9WopidMDHNe3Wm7jOd/WhuHWuw==",
-      "sha256": "206b6e8bb00fc7bba2c7ee80ca41db3e9e05ba7be0aa35abeba9cfd5357f5d0e",
-      "size_bytes": 205889,
-      "served_at": "/_internal/chart.js",
-      "notes": "Byte-identical to the jsDelivr URL, which is the tarball's dist/chart.umd.js preceded by a 274-byte jsDelivr comment header; the remaining bytes equal the tarball file. A refresh may copy dist/chart.umd.js from the tarball directly."
+      "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.3.tgz",
+      "source_file": "package/dist/chart.umd.min.js",
+      "registry_integrity": "sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==",
+      "sha256": "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8",
+      "size_bytes": 222343,
+      "served_at": "/_internal/chart.js"
     },
     {
       "path": "htmx.min.js",
@@ -145,41 +121,41 @@
       "sha256": "581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8",
       "size_bytes": 3572661,
       "served_at": "/_internal/mermaid.js",
-      "notes": "The single-file IIFE build that sets globalThis.mermaid. Consumers call only mermaid.initialize and mermaid.run (benmark hydrate.js, sdui Markdown). 11.17.2 fixes the nine advisories that affected 11.13.0 (fixed in 11.15.0 or 11.16.1). Mermaid 12 is not a drop-in: it re-lays out and recolours existing diagrams (ELK default, new theme), targets Safari 17.4+ and grows the IIFE build by about 500 kB gzipped."
+      "notes": "The single-file IIFE build that sets globalThis.mermaid. Consumers call only mermaid.initialize and mermaid.run (benmark hydrate.js). 11.17.2 fixes the nine advisories that affected 11.13.0 (fixed in 11.15.0 or 11.16.1). Mermaid 12 is not a drop-in: it re-lays out and recolours existing diagrams (ELK default, new theme), targets Safari 17.4+ and grows the IIFE build by about 500 kB gzipped."
     },
     {
       "path": "rrweb.min.js",
       "library": "rrweb",
-      "version": "2.0.1",
+      "version": "2.4.0",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.0.1.tgz",
-      "source_file": "package/dist/rrweb.umd.min.cjs (identical to package/umd/rrweb.min.js)",
-      "registry_integrity": "sha512-MQYzOtI7aZft9ffDMT6rmRSAj6hO4W6T7iA4eB9Mtcuiv3M7DbnnxDMrcPW0sQXepgYN46YhfSKe75d/mlUHrQ==",
-      "sha256": "720d24646556282765ff51be2a768e571fabb2143badcbc9a7024bfe9d9b8eed",
-      "size_bytes": 265817,
+      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.4.0.tgz",
+      "source_file": "package/dist/rrweb.umd.min.cjs",
+      "registry_integrity": "sha512-TBxpTLSjktAgSLzV42g380eKEOCe16mxLdAAZQJIkKql+4NTiSX9LxHplBxVPAc6T2drNFeNW2RtVy0QfQe+mQ==",
+      "sha256": "de68badde2dd798643356809cca6dbee6280a7096777f7f3c5239f7fff6bbbad",
+      "size_bytes": 280182,
       "served_at": "injected into the headless browser during browser_check (not an /_internal route)"
     },
     {
       "path": "rrweb-player.js",
       "library": "@amplitude/rrweb-player",
-      "version": "2.1.1",
+      "version": "2.1.8",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@amplitude/rrweb-player/-/rrweb-player-2.1.1.tgz",
+      "source": "https://registry.npmjs.org/@amplitude/rrweb-player/-/rrweb-player-2.1.8.tgz",
       "source_file": "package/dist/rrweb-player.umd.min.cjs",
-      "registry_integrity": "sha512-oxR3NfbhRoaUiizZ+ECmwcA5nONY/DNrjeLrOvuWj/Uc1cJAipPMn7bPq9zKOZmo184VwdxtaNMR/hUQru009g==",
-      "sha256": "6a2fb6e8cd2c51f097f6378ad8aee74623040a964b2434f80a542e8a59c416f5",
-      "size_bytes": 283111,
+      "registry_integrity": "sha512-hb5cDNa8QZwDV3aGyPGIDjOBCk3cDdaUUaofGe/fe03x+gNt+dLfrxhwl8iqSe8BCBjIaVEntuwB5SphjsO5jA==",
+      "sha256": "a122fba4722d9e1e7efcbfa8b4ce1a7989caaa1cc61c6dbb57bef354980f8d44",
+      "size_bytes": 288877,
       "served_at": "/_internal/rrweb-player.js",
       "notes": "The Amplitude fork: the upstream rrweb-player 2.0.x npm build ships without its replayer core (see the PLAYER PROVENANCE comment in libs_embed.go and its smoke test)."
     },
     {
       "path": "rrweb-player.css",
       "library": "@amplitude/rrweb-player",
-      "version": "2.1.1",
+      "version": "2.1.8",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@amplitude/rrweb-player/-/rrweb-player-2.1.1.tgz",
+      "source": "https://registry.npmjs.org/@amplitude/rrweb-player/-/rrweb-player-2.1.8.tgz",
       "source_file": "package/dist/style.css",
-      "registry_integrity": "sha512-oxR3NfbhRoaUiizZ+ECmwcA5nONY/DNrjeLrOvuWj/Uc1cJAipPMn7bPq9zKOZmo184VwdxtaNMR/hUQru009g==",
+      "registry_integrity": "sha512-hb5cDNa8QZwDV3aGyPGIDjOBCk3cDdaUUaofGe/fe03x+gNt+dLfrxhwl8iqSe8BCBjIaVEntuwB5SphjsO5jA==",
       "sha256": "5461e9db9340c043aea37733f7b73df59e1aa7ec25f81c349221e480b902e370",
       "size_bytes": 6298,
       "served_at": "/_internal/rrweb-player.css"
@@ -199,13 +175,13 @@
     {
       "path": "vis-network.min.js",
       "library": "vis-network",
-      "version": "9.1.6",
+      "version": "9.1.13",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://registry.npmjs.org/vis-network/-/vis-network-9.1.6.tgz",
+      "source": "https://registry.npmjs.org/vis-network/-/vis-network-9.1.13.tgz",
       "source_file": "package/standalone/umd/vis-network.min.js",
-      "registry_integrity": "sha512-Eiwx1JleAsUqfy4pzcsFngCVlCEdjAtRPB/OwCV7PHBm+o2jtE4IZPcPITAEGUlxvL4Fdw7/lZsfD32dL+IL6g==",
-      "sha256": "576bb887733eb01bb52ee75b90ef46d818454de5fddb5b616fb8a298d307ca12",
-      "size_bytes": 702611,
+      "registry_integrity": "sha512-HLeHd5KZS92qzO1kC59qMh1/FWAZxMUEwUWBwDMoj6RKj/Ajkrgy/heEYo0Zc8SZNQ2J+u6omvK2+a28GX1QuQ==",
+      "sha256": "beb41e4d2f0a4119fb3b96112c57fab570002a8cdb5c9eb5993202d28d4ae736",
+      "size_bytes": 619879,
       "served_at": "/_internal/vis-network.js"
     },
     {
@@ -255,30 +231,6 @@
       "source": "see mcp-apps/VENDOR.json",
       "sha256": "3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8",
       "size_bytes": 1072
-    }
-  ],
-  "cdn_loaded": [
-    {
-      "url": "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
-      "library": "leaflet",
-      "version": "1.9.4",
-      "license": "BSD-2-Clause",
-      "integrity": "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH",
-      "sha256": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a",
-      "source_file": "package/dist/leaflet.js in https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz",
-      "registry_integrity": "sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==",
-      "loaded_by": "embedded/sdui.js Map (loadLeaflet), with integrity and crossorigin=anonymous"
-    },
-    {
-      "url": "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
-      "library": "leaflet",
-      "version": "1.9.4",
-      "license": "BSD-2-Clause",
-      "integrity": "sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H",
-      "sha256": "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6",
-      "source_file": "package/dist/leaflet.css in https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz",
-      "registry_integrity": "sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==",
-      "loaded_by": "embedded/sdui.js Map (loadLeaflet), with integrity and crossorigin=anonymous"
     }
   ]
 }

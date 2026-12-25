@@ -170,7 +170,7 @@ func (c *computeModuleChecker) problemsOf(use flowComputeUse) (file string, out 
 		var text strings.Builder
 		fmt.Fprintf(&text, "the module %q does not build on the server%s:\n", use.module, consequence)
 		writeBundleProblems(&text, own)
-		text.WriteString("A compute module may import only other files of static/ that need no browser: `bm` and `sdui` exist only in a page. Pass what it needs in `args:`.")
+		text.WriteString("A compute module may import only other files of static/ that need no browser: `bm` exists only in a page. Pass what it needs in `args:`.")
 		return b.file, []string{text.String()}
 	}
 	if !b.known {

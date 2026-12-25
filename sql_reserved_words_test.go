@@ -73,7 +73,7 @@ func TestReservedWordSetMatchesSQLite(t *testing.T) {
 			t.Errorf("%s: column definition written %s created no such column", name, ddlIdent(name))
 			continue
 		}
-		for _, stmt := range []string{
+		stmts := []string{
 			fmt.Sprintf("CREATE TABLE alter%d (id INTEGER PRIMARY KEY)", i),
 			fmt.Sprintf("ALTER TABLE alter%d ADD COLUMN %s INTEGER", i, ddlIdent(name)),
 			fmt.Sprintf("ALTER TABLE alter%d DROP COLUMN %s", i, ddlIdent(name)),
@@ -83,7 +83,20 @@ func TestReservedWordSetMatchesSQLite(t *testing.T) {
 			fmt.Sprintf("INSERT INTO %s (id, other) VALUES (1, 5)", quoted),
 			// Runs the trigger: its SET must reach the column.
 			fmt.Sprintf("UPDATE %s SET other = 6 WHERE id = 1", quoted),
-		} {
+		}
+		switch name {
+		case "rowid", "oid", "_rowid_":
+			// From SQLite 3.54 ALTER TABLE cannot add a column that takes a
+			// rowid name ("cannot add rowid alias"); CREATE TABLE still can.
+			if _, err := db.Exec(stmts[0]); err != nil {
+				t.Errorf("%s: %s: %v", name, stmts[0], err)
+			}
+			if _, err := db.Exec(stmts[1]); err == nil || !strings.Contains(err.Error(), "cannot add rowid alias") {
+				t.Errorf("%s: %s: %v, want SQLite's rowid alias refusal", name, stmts[1], err)
+			}
+			stmts = stmts[3:]
+		}
+		for _, stmt := range stmts {
 			if _, err := db.Exec(stmt); err != nil {
 				t.Errorf("%s: %s: %v", name, stmt, err)
 			}

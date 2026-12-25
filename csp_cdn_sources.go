@@ -11,10 +11,7 @@ package main
 // CDN origin only when its own source names that host: a
 // `<script src="https://cdn.jsdelivr.net/...">`, an
 // `import x from 'https://esm.sh/...'` in a .tsx module, an import map, a
-// string a bundle builds a URL from. The schema-driven Map component
-// (embedded/sdui.js) loads Leaflet 1.9.4 from unpkg, so an app that imports
-// sdui gets exactly those Leaflet files, which sdui.js pins with
-// Subresource Integrity.
+// string a bundle builds a URL from.
 //
 // Any mention of a host counts, including a comment, and an app whose source
 // the scan cannot read or finish within its limits gets all four CDNs
@@ -52,24 +49,15 @@ import (
 // and connect-src) when an app's source names them.
 var pageScriptCDNHosts = []string{"unpkg.com", "cdn.jsdelivr.net", "esm.sh", "cdn.skypack.dev"}
 
-// The Leaflet files embedded/sdui.js's Map component loads. They must equal
-// the URLs in loadLeaflet (TestSDUILeafletURLsMatchCSP pins that).
-const (
-	sduiLeafletJS     = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-	sduiLeafletCSS    = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-	sduiLeafletImages = "https://unpkg.com/leaflet@1.9.4/dist/images/"
-)
-
 // cdnSourceUse is what an app's source needs from the CDNs.
 type cdnSourceUse struct {
-	hosts   map[string]bool // members of pageScriptCDNHosts the source names
-	leaflet bool            // the source imports sdui (Map loads Leaflet)
+	hosts map[string]bool // members of pageScriptCDNHosts the source names
 }
 
 // cdnSourceUseFallback is the policy for an app whose source could not be
 // scanned (or has not been yet): every CDN.
 func cdnSourceUseFallback() cdnSourceUse {
-	u := cdnSourceUse{hosts: map[string]bool{}, leaflet: true}
+	u := cdnSourceUse{hosts: map[string]bool{}}
 	for _, h := range pageScriptCDNHosts {
 		u.hosts[h] = true
 	}
@@ -99,12 +87,8 @@ const (
 
 type cdnFileScan struct {
 	size, mtime int64
-	flags       uint8
+	flags       uint8 // bits 0..3 are pageScriptCDNHosts indexes
 }
-
-const (
-	cdnFlagLeaflet uint8 = 1 << 7 // bits 0..3 are pageScriptCDNHosts indexes
-)
 
 type cdnSourceEntry struct {
 	scanMu sync.Mutex // serializes scans, so an older scan never publishes last
@@ -315,7 +299,7 @@ func cdnScanSkipDir(rel, name string) bool {
 
 // cdnScanSkipFile reports files the scan does not read: hidden and Markdown
 // files at the app root (agent notes, never served), TypeScript declarations
-// (no runtime code; the generated src/bm.d.ts documents sdui's Map), env and
+// (no runtime code), env and
 // database files, and binary media that cannot name a script URL.
 func cdnScanSkipFile(rel, name string) bool {
 	lower := strings.ToLower(name)
@@ -367,7 +351,7 @@ func scanCDNFiles(dir string, list []cdnScanFile, prev map[string]cdnFileScan) (
 		files[f.rel] = cdnFileScan{size: f.size, mtime: f.mtime, flags: flags}
 		union |= flags
 	}
-	use := cdnSourceUse{hosts: map[string]bool{}, leaflet: union&cdnFlagLeaflet != 0}
+	use := cdnSourceUse{hosts: map[string]bool{}}
 	for i, h := range pageScriptCDNHosts {
 		if union&(1<<i) != 0 {
 			use.hosts[h] = true
@@ -376,10 +360,6 @@ func scanCDNFiles(dir string, list []cdnScanFile, prev map[string]cdnFileScan) (
 	return use, files, nil
 }
 
-// sduiImportNeedles name the sdui module: the injected import-map specifier
-// (quoted) or its served path.
-var sduiImportNeedles = [][]byte{[]byte(`'sdui'`), []byte(`"sdui"`), []byte("`sdui`"), []byte("_internal/sdui")}
-
 const cdnScanChunk = 256 << 10
 
 // cdnScanOverlap must exceed the longest needle plus its boundary bytes.
@@ -387,7 +367,7 @@ const cdnScanOverlap = 64
 
 // scanCDNFile streams one file and reports which CDN hosts it names (as a
 // whole host: not preceded by a host character, not followed by a label
-// character) and whether it imports sdui. Hosts compare case-insensitively.
+// character). Hosts compare case-insensitively.
 func scanCDNFile(root *os.Root, rel string) (uint8, error) {
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -403,7 +383,7 @@ func scanCDNFile(root *os.Root, rel string) (uint8, error) {
 	for i, h := range pageScriptCDNHosts {
 		hostNeedles[i] = []byte(h)
 	}
-	want := uint8(cdnFlagLeaflet)
+	var want uint8
 	for i := range pageScriptCDNHosts {
 		want |= 1 << i
 	}
@@ -427,14 +407,6 @@ func scanCDNFile(root *os.Root, rel string) (uint8, error) {
 		for i, needle := range hostNeedles {
 			if flags&(1<<i) == 0 && containsHost(data, start, limit, needle) {
 				flags |= 1 << i
-			}
-		}
-		if flags&cdnFlagLeaflet == 0 {
-			for _, needle := range sduiImportNeedles {
-				if idx := bytes.Index(data[start:], needle); idx >= 0 && start+idx < limit {
-					flags |= cdnFlagLeaflet
-					break
-				}
 			}
 		}
 		if eof || flags == want {

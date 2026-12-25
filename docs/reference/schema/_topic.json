@@ -17,6 +17,7 @@
     "sql_metadata",
     "custom_fields",
     "custom_field_values",
+    "descriptor",
     "reserved_word_names",
     "schema_drift",
     "schema_file",

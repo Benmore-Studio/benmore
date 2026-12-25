@@ -331,7 +331,7 @@ func prepareWhenCondition(when string) (string, error) {
 		case c == ';':
 			return "", fmt.Errorf("a condition is one expression; remove the ';'")
 		case c == '?',
-			(c == ':' || c == '@') && code(i+1) && (isLetter(s[i+1]) || s[i+1] == '_'),
+			(c == ':' || c == '@' || c == '#') && code(i+1) && sqlIdentByte(s[i+1]),
 			c == '$' && (i == 0 || !code(i-1) || !sqlIdentByte(s[i-1])) && code(i+1) && sqlIdentByte(s[i+1]):
 			// A parameter would bind positionally among the row's values.
 			return "", fmt.Errorf("a condition has no parameters; name the column instead of %q", s[i:min(i+2, len(s))])

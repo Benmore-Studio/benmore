@@ -67,6 +67,7 @@ func (k sqlByteKind) quoted() bool {
 // BenchmarkGuardRestoreStatement.
 type sqlByteSource interface {
 	next() (b byte, ok bool)
+	peek() (b byte, ok bool)
 	peekIsNext(want byte) bool
 	// err reports a genuine read error - non-nil only when a prior next()
 	// returned ok=false because the underlying source actually failed,
@@ -92,9 +93,17 @@ func (s *readerByteSource) next() (byte, bool) {
 	return b, true
 }
 
-func (s *readerByteSource) peekIsNext(want byte) bool {
+func (s *readerByteSource) peek() (byte, bool) {
 	b, err := s.br.Peek(1)
-	return err == nil && len(b) == 1 && b[0] == want
+	if err != nil || len(b) != 1 {
+		return 0, false
+	}
+	return b[0], true
+}
+
+func (s *readerByteSource) peekIsNext(want byte) bool {
+	b, ok := s.peek()
+	return ok && b == want
 }
 
 func (s *readerByteSource) err() error { return s.rerr }
@@ -113,6 +122,13 @@ func (s *stringByteSource) next() (byte, bool) {
 	b := s.s[s.pos]
 	s.pos++
 	return b, true
+}
+
+func (s *stringByteSource) peek() (byte, bool) {
+	if s.pos >= len(s.s) {
+		return 0, false
+	}
+	return s.s[s.pos], true
 }
 
 func (s *stringByteSource) peekIsNext(want byte) bool {
@@ -158,6 +174,11 @@ func scanSQLBytes(s string, visit func(b byte, kind sqlByteKind) error) error {
 // a reactive "check the previous byte" approach. The star opening a block
 // comment cannot also close it: "/*/" is unterminated, while "/**/" closes.
 //
+// A named parameter ($name, @name, :name, #name) may carry a suffix in
+// parentheses that SQLite reads as part of the name, up to the first `)`:
+// `@a(')` is one parameter, and the quote in it opens no string. The suffix is
+// classified as code, so nothing after it can be mistaken for quoted text.
+//
 // Unterminated quotes/comments run to end of input and the scan returns
 // nil (not an error) - SQLite itself would reject an unterminated quoted
 // literal as a syntax error and treats an unterminated block comment as
@@ -190,13 +211,68 @@ func scanSQLFrom(src sqlByteSource, visit func(b byte, kind sqlByteKind) error) 
 		}
 	}
 
+	// scanParameter reads what follows a parameter's first character, as
+	// SQLite's tokenizer does: name characters and `::`, then an optional
+	// suffix. White space inside the suffix is an error to SQLite, so the
+	// normal scan goes on from there.
+	scanParameter := func() error {
+		named, suffix := false, false
+		for {
+			b, ok := src.peek()
+			switch {
+			case !ok:
+				return nil
+			case suffix:
+				if strings.IndexByte(" \t\n\v\f\r", b) >= 0 {
+					return nil
+				}
+			case sqlIdentByte(b):
+				named = true
+			case b == '(' && named:
+				suffix = true
+			case b == ':':
+				_, _ = src.next()
+				if err := visit(b, sqlCode); err != nil {
+					return err
+				}
+				if !src.peekIsNext(':') { // a single colon starts the next parameter
+					named = false
+					continue
+				}
+			default:
+				return nil
+			}
+			_, _ = src.next()
+			if err := visit(b, sqlCode); err != nil {
+				return err
+			}
+			if suffix && b == ')' {
+				return nil
+			}
+		}
+	}
+
+	afterName := false // the previous byte belongs to a bare word, where `$` is a letter
 	for {
 		c, ok := src.next()
 		if !ok {
 			break
 		}
+		inName := afterName
+		afterName = sqlIdentByte(c)
 
 		switch c {
+		case '$', '@', ':', '#':
+			if err := visit(c, sqlCode); err != nil {
+				return err
+			}
+			if c == '$' && inName {
+				continue
+			}
+			if err := scanParameter(); err != nil {
+				return err
+			}
+			afterName = false
 		case '\'':
 			if err := visit(c, sqlInSingleQuote); err != nil {
 				return err
@@ -683,12 +759,13 @@ func sqlSingleSelectProblem(query string) string {
 // compiles up to the next `;`, and the driver goes on with what is left
 // (strings.TrimSpace of it) until that is empty. A part that holds no statement
 // at all - a comment after the last `;`, a second `;`, a text that is only a
-// comment - compiles to nothing. Exec skips such a part. Query runs only the
-// last part of a text, so when that part is empty it answers with an empty
-// result that has no columns and the statement before it never runs: its rows
-// are lost, a write does not happen, and no error says so. A prepared
-// statement that is run on nothing takes the process down inside the driver
-// (go-sqlite3 v1.14.52). Prepare compiles only the first part.
+// comment - compiles to nothing. Exec skips such a part. Query takes the first
+// step of every part before it returns and answers with the rows of the last
+// part, so when that part is empty it answers with an empty result that has
+// no columns: the rows of the statement before it are lost and no error says
+// so, while a write before it has run. A prepared statement that is run on
+// nothing takes the process down inside the driver. Prepare compiles only the
+// first part.
 //
 // Text the framework did not write itself (tool and API input, SQL and SQL
 // conditions from app files, and framework SQL with such a fragment inside)

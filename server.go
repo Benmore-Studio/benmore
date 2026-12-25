@@ -1707,9 +1707,8 @@ func pageCSPDirectives(app *App) map[string]string {
 	frameSrc := "'self'"
 	// Public script CDNs (unpkg, jsDelivr, esm.sh, Skypack) only when the
 	// app's own source names them, so `import x from 'https://esm.sh/...'`
-	// keeps working without opening four npm origins to every app. An app
-	// importing sdui gets just the Leaflet files its Map component loads
-	// (pinned with SRI in sdui.js). See csp_cdn_sources.go.
+	// keeps working without opening four npm origins to every app. See
+	// csp_cdn_sources.go.
 	cdn := pageCDNSources(app)
 	strict := strictScriptsModeOf(app.designConfig()) == strictScriptsEnforce
 	for _, origin := range cdn.origins() {
@@ -1721,12 +1720,6 @@ func pageCSPDirectives(app *App) map[string]string {
 			styleSrc += " " + origin
 			fontSrc += " " + origin
 		}
-	}
-	if cdn.leaflet {
-		if !cdn.hosts["unpkg.com"] {
-			scriptSrc += " " + sduiLeafletJS
-		}
-		styleSrc += " " + sduiLeafletCSS
 	}
 	// Cloudflare Web Analytics beacon allowance - opt-in. When serving behind
 	// Cloudflare with Web Analytics enabled, the edge injects a beacon that
@@ -1741,9 +1734,6 @@ func pageCSPDirectives(app *App) map[string]string {
 	// blob: is an object URL made by script already running in the page (a
 	// generated image, an authenticated download); it names no outside host.
 	imgSrc := "'self' data: blob:"
-	if cdn.leaflet {
-		imgSrc += " " + sduiLeafletImages
-	}
 	styleSrc += " https://fonts.googleapis.com"
 	fontSrc += " https://fonts.gstatic.com https://fonts.googleapis.com"
 	// rsms.me hosts the Inter typeface's CSS + woff2 files and is its

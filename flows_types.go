@@ -79,7 +79,7 @@ type FlowTrigger struct {
 	Timezone string // IANA zone the cron fields are read in; "" is the server's
 	Table    string // for data triggers
 	// Inputs is the optional declared input signature (http triggers).
-	// Surfaced in /_internal/flows.json so bm.flows typing + the FlowForm
+	// Surfaced in /_internal/flows.json so bm.flows typing + an app's
 	// component can derive a form. Declared values are validated before execution.
 	Contract map[string]any
 	Inputs   map[string]FlowInput

@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// sduiEventsSchema is an events app with string defaults of "", a DateTime
+// eventsDefaultsSchema is an events app with string defaults of "", a DateTime
 // with a time of day, Booleans and an optional relation.
-const sduiEventsSchema = `model Venue {
+const eventsDefaultsSchema = `model Venue {
   id       Int     @id @default(autoincrement())
   name     String
   city     String  @default("")
@@ -36,11 +36,11 @@ model Event {
 }
 `
 
-func sduiEventsApp(t *testing.T) *App {
+func eventsDefaultsApp(t *testing.T) *App {
 	t.Helper()
 	dir := writeApp(t, map[string]string{
 		"app.yaml":      "site_name: Events\naccess:\n  venues: self\n  events: self\n",
-		"schema.prisma": sduiEventsSchema,
+		"schema.prisma": eventsDefaultsSchema,
 	})
 	app, err := loadApp(dir)
 	if err != nil {
@@ -76,13 +76,13 @@ func richSchemaFields(t *testing.T, app *App, s *Session) map[string]map[string]
 	return out
 }
 
-// /api/_schema hands RecordForm the parsed default, not the SQL default
+// /api/_schema hands a form the parsed default, not the SQL default
 // literal: `@default("")` as SQL text would prefill a create form with two
 // apostrophes, which it would save. A DateTime column does not get the date
 // control (a saved edit would cut the time of day), nor a Boolean the text
 // box: the descriptor carries a control that can hold the column's value.
 func TestRichSchemaDefaultsAndControlsMatchColumnValues(t *testing.T) {
-	app := sduiEventsApp(t)
+	app := eventsDefaultsApp(t)
 	fields := richSchemaFields(t, app, &Session{UserID: 1, Role: "admin"})
 
 	type want struct {

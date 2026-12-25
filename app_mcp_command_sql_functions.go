@@ -258,16 +258,20 @@ func appMCPCheckCommandSQLFunctions(readSource func(string) ([]byte, error), flo
 		return nil
 	}
 	defer conn.Close()
-	// phase and refused are read and written only on this goroutine: SQLite
-	// calls the authorizer synchronously while it compiles the statement.
-	phase, refused := "", []string(nil)
+	// The schema's own DEFAULT and generated-column expressions are judged as
+	// the commit-time authorizer judges them (sql_column_expr_functions.go).
+	columnExpr := sqlColumnExprFunctionNames(ddl)
+	// phase, authored and refused are read and written only on this
+	// goroutine: SQLite calls the authorizer synchronously while it compiles
+	// the statement.
+	phase, authored, refused := "", map[string]bool{}, []string(nil)
 	if err := conn.Raw(func(raw any) error {
 		sqliteConn, ok := sqliteConnOf(raw)
 		if !ok {
 			return errors.New("not a SQLite connection")
 		}
 		sqliteConn.RegisterAuthorizer(func(action int, _, name, _ string) int {
-			if action == sqlite3.SQLITE_FUNCTION && !commandPhaseSQLFunctionAllowed(phase, name) {
+			if action == sqlite3.SQLITE_FUNCTION && !commandPhaseSQLFunctionAllowed(phase, name) && !sqlColumnExprFunctionAdmitted(columnExpr, authored, name) {
 				refused = append(refused, name)
 			}
 			// Never deny here: compilation continues, so every refused function
@@ -285,7 +289,14 @@ func appMCPCheckCommandSQLFunctions(readSource func(string) ([]byte, error), flo
 		return nil
 	})
 	for _, flow := range commands {
-		for _, statement := range commandSQLStatements(flow.Command) {
+		statements := commandSQLStatements(flow.Command)
+		texts := make([]string, 0, len(statements))
+		for _, statement := range statements {
+			texts = append(texts, statement.query)
+		}
+		// The words of all the command's SQL, as installConnectionGuard reads them.
+		authored = sqlAuthoredWordSet(texts...)
+		for _, statement := range statements {
 			query, runnable := sqlRunnableText(statement.query)
 			if !runnable {
 				continue

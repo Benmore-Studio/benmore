@@ -288,8 +288,10 @@ func execStepSQL(ctx *FlowContext, step *FlowStep) error {
 		}
 	}
 	if rowProducing {
-		// Query runs the script's last statement and nothing may follow it: a
-		// comment or a second `;` after the final statement is dropped here.
+		// Query answers with the script's last statement (from go-sqlite3
+		// v1.14.53 it also runs every statement before it) and nothing may
+		// follow it: a comment or a second `;` after the final statement is
+		// dropped here.
 		runnable, ok := sqlRunnableText(query)
 		if !ok {
 			return fmt.Errorf("sql: %w", errNoSQLStatement)
@@ -482,8 +484,10 @@ type flowSQLShape struct {
 // statement's first code token, or after a WITH clause the first DML/SELECT
 // keyword outside every parenthesis. A script of several statements has a
 // count only when every one is a write without RETURNING: Exec runs them all
-// and reports the last one's affected rows, whereas Query runs only the last
-// statement of a script.
+// and reports the last one's affected rows, whereas Query answers only the
+// last statement's rows (from go-sqlite3 v1.14.53 it runs the first step of
+// each earlier statement too, which completes a write; before, it compiled
+// them and never ran them).
 func classifyFlowSQL(query string) flowSQLShape {
 	statements := sqlTokenStatements(sqlTokenize(query))
 	shape := flowSQLShape{statements: len(statements)}

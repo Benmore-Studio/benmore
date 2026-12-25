@@ -688,27 +688,26 @@ var antipatterns = []antipattern{
 
 	// ===== Browser-source antipatterns (TSX/TS/JSX/JS under src/) =====
 	// The framework compiles browser modules with embedded esbuild and
-	// serves its SDK at /_internal/bm.js ('bm') and its components at
-	// /_internal/sdui.js ('sdui'). It ships no React, ReactDOM or JSX
-	// runtime (bm_tsx_compile.go), so these messages point at the bm and
-	// sdui APIs that exist (embedded/bm.js, bm_types.go).
+	// serves its SDK at /_internal/bm.js ('bm'). It ships no React, ReactDOM or JSX runtime
+	// (bm_tsx_compile.go), so these messages point at the bm APIs that exist
+	// (embedded/bm.js, bm_types.go).
 	{
 		name:        "jsx-cdn-react",
 		re:          regexp.MustCompile(`(?:unpkg\.com|cdn\.jsdelivr\.net|esm\.sh|cdn\.skypack\.dev)/(?:react|react-dom|@babel/|lucide|bm)`),
 		exts:        []string{".tsx", ".jsx", ".ts", ".js", ".html"},
-		description: "Loading React/ReactDOM/Lucide/bm from a CDN. The framework serves its SDK at /_internal/bm.js (`import bm from 'bm'`; the import map is injected into every page under static/), its schema-driven components at /_internal/sdui.js (`import { DataTable } from 'sdui'`), and Lucide icons at /_internal/lucide.js. It does not ship React, ReactDOM or a JSX runtime, and there is no `bm/ui` module or window-global injection. Build UI with DOM APIs, bm.html`...` templates and sdui components; JSX compiles only when its runtime (react/jsx-runtime) resolves to a file under static/, for example through a tsconfig.json `paths` entry.",
+		description: "Loading React/ReactDOM/Lucide/bm from a CDN. The framework serves its SDK at /_internal/bm.js (`import bm from 'bm'`; the import map is injected into every page under static/) and Lucide icons at /_internal/lucide.js. It does not ship React, ReactDOM or a JSX runtime, and there is no `bm/ui` module or window-global injection. Build UI with DOM APIs and bm.html`...` templates; JSX compiles only when its runtime (react/jsx-runtime) resolves to a file under static/, for example through a tsconfig.json `paths` entry.",
 	},
 	{
 		name:        "spa-cdn-import",
 		re:          regexp.MustCompile(`import\s+(?:[\w*\s,{}]+\s+from\s+)?["'](?:https?:|//)[^"']+["']`),
 		exts:        []string{".tsx", ".jsx", ".ts", ".js"},
-		description: "Importing from an absolute URL (CDN, ESM service, etc.) in a src/ directory (src/ or static/src/). The framework's own modules need no CDN: `import bm from 'bm'` (bm.table, bm.auth, bm.api, bm.live) and `import { DataTable, RecordForm } from 'sdui'` are served from /_internal/. Copy any other module under static/ and import it relatively, or call the service from a flow in flows.yaml. A URL import elsewhere in static/ is left as a runtime import the browser fetches; see api({at:'frontend'}) → cdn_imports for the CSP rule.",
+		description: "Importing from an absolute URL (CDN, ESM service, etc.) in a src/ directory (src/ or static/src/). The framework's own module needs no CDN: `import bm from 'bm'` (bm.table, bm.auth, bm.api, bm.live) is served from /_internal/. Copy any other module under static/ and import it relatively, or call the service from a flow in flows.yaml. A URL import elsewhere in static/ is left as a runtime import the browser fetches; see api({at:'frontend'}) → cdn_imports for the CSP rule.",
 	},
 	{
 		name:        "spa-react-createroot",
 		re:          regexp.MustCompile(`\b(?:ReactDOM\.)?(?:createRoot|hydrateRoot)\s*\(`),
 		exts:        []string{".tsx", ".jsx", ".ts", ".js"},
-		description: "Calling ReactDOM.createRoot() / hydrateRoot(). The framework ships no React and no mount helper (there is no bm.mount), so this only works if the app vendors React under static/ itself. Render into the page with DOM APIs or bm.html`...` templates, or mount sdui components: `DataTable(document.getElementById('root'), { table: 'notes' })`.",
+		description: "Calling ReactDOM.createRoot() / hydrateRoot(). The framework ships no React and no mount helper (there is no bm.mount), so this only works if the app vendors React under static/ itself. Render into the page with DOM APIs or bm.html`...` templates.",
 	},
 	{
 		name:        "jsx-localstorage-auth",
@@ -726,7 +725,7 @@ var antipatterns = []antipattern{
 		name:        "jsx-window-reload",
 		re:          regexp.MustCompile(`window\.location\.reload\s*\(`),
 		exts:        []string{".tsx", ".jsx", ".ts", ".js"},
-		description: "Calling window.location.reload() throws away page state. Refetch the data instead: subscribe with bm.live('<table>', () => render()) and re-read with bm.table('<table>').list(); bm.query entries can be refetched with bm.query.invalidateTable('<table>'). sdui data components refresh on bm.live events by themselves.",
+		description: "Calling window.location.reload() throws away page state. Refetch the data instead: subscribe with bm.live('<table>', () => render()) and re-read with bm.table('<table>').list(); bm.query entries can be refetched with bm.query.invalidateTable('<table>').",
 	},
 	{
 		name:        "jsx-bare-fetch-mutation",
@@ -738,7 +737,7 @@ var antipatterns = []antipattern{
 		name:        "jsx-dangerously-set",
 		re:          regexp.MustCompile(`dangerouslySetInnerHTML\s*=`),
 		exts:        []string{".tsx", ".jsx", ".ts", ".js"},
-		description: "dangerouslySetInnerHTML is an XSS vector - values are injected as raw HTML without escaping. Setting textContent or building markup with bm.html`...` (which escapes every value) handles ~all UI safely. If you genuinely need to render HTML (e.g. server-sanitized markdown), use bm.markdown(text) (returns sanitized HTML) or the sdui `Markdown(target, { text })` component or sanitize externally with DOMPurify. Reach for this only when you've made a deliberate decision.",
+		description: "dangerouslySetInnerHTML is an XSS vector - values are injected as raw HTML without escaping. Setting textContent or building markup with bm.html`...` (which escapes every value) handles ~all UI safely. If you genuinely need to render HTML (e.g. server-sanitized markdown), use bm.markdown(text) (returns sanitized HTML) or sanitize externally with DOMPurify. Reach for this only when you've made a deliberate decision.",
 	},
 
 	// ===== SDK footguns =====

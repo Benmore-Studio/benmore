@@ -18,7 +18,6 @@
     "cli-install",
     "collaborators",
     "compliance",
-    "components",
     "compute",
     "computed",
     "concurrency",
@@ -108,6 +107,7 @@
     "ai": "sign"
   },
   "retired": {
+    "components": "The framework ships no UI component library. Build the page from the app's own modules under static/ (a new app has shared elements in static/components/ui.tsx and an in-place re-render helper in static/lib/dom.ts). To build a form or table from the schema, read GET /api/_schema: schema.descriptor. A user's own data and an admin's download of every table: compliance.my_data and compliance.export_all.",
     "edges": "Edges (pastes) are not available. Every edge-<slug> address answers a fixed 410 Gone page, and there are no paste_create, paste_list, paste_get, paste_update, paste_edit or paste_delete tools, no `benmore edge` CLI, no window.bm.sql / bm.api edge runtime and no edge sign-in (auth.edge_scopes). Build the page inside the app instead: a static/ page or a route of the app itself, with the app's own access rules.",
     "pastes": "Pastes (edges) are not available; ask for the topic edges for what to build instead. Their addresses answer 410 Gone."
   },
@@ -127,6 +127,8 @@
     "cron expression": "cron.contract",
     "csrf token": "csrf.how_to_send",
     "custom analytics events": "analytics.what_is_counted",
+    "data export": "compliance.export_all",
+    "export all data": "compliance.export_all",
     "first app": "tasks.private_contacts",
     "forgot password": "auth.recovery_hardening",
     "full text search": "search.prisma_setup",
@@ -150,6 +152,7 @@
     "role based access": "rbac.summary",
     "row level security": "access.which_topic",
     "scheduled jobs": "cron.contract",
+    "schema descriptor": "schema.descriptor",
     "send email flow": "email.flow_example",
     "send email once": "email.send_once",
     "signups by source": "analytics.signup_sources",

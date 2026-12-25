@@ -240,7 +240,7 @@ func serveHTMLBytesStatus(w http.ResponseWriter, r *http.Request, app *App, data
 	data = stripLeadingFrontmatter(data)
 	// Expand <include src="partials/head.html" /> for HTML-stack pages.
 	// Expand includes before injecting the
-	// CSRF-meta, asset-versioning, and SDUI-import injection below. Partials
+	// CSRF-meta, and asset-versioning injection below. Partials
 	// resolve relative to static/ (so `partials/head.html` → static/partials/
 	// head.html); ProcessIncludes' own path-containment keeps the include
 	// inside static/. No-op when a page has no <include> tags, so existing
@@ -287,13 +287,12 @@ func serveHTMLBytesStatus(w http.ResponseWriter, r *http.Request, app *App, data
 		injected = injectPWATags(injected, app)
 	}
 	injected = versionStaticAssets(injected, app)
-	// Guarantee the bm import map exists BEFORE versioning/sdui run (they only
-	// rewrite an existing map). Without this, any page that loads ES modules
+	// Guarantee the bm import map exists BEFORE versioning runs (it only
+	// rewrites an existing map). Without this, any page that loads ES modules
 	// but lacks the map throws "Failed to resolve module specifier bm" and the
 	// whole module dies.
 	injected = injectEarlyErrors(injectBmImportmap(injected))
 	injected = versionBmInternal(injected)
-	injected = injectSDUIImport(injected)
 	injected = injectBmModulePreload(injected)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Don't long-cache HTML - the CSRF token rotates per request, and
@@ -725,8 +724,7 @@ const bmDefaultImportMap = `{"imports":{"bm":"/_internal/bm.js"}}`
 // An import map MUST appear before the first module script that uses it, so we
 // insert it immediately before the first module script or modulepreload link.
 // Runs before
-// versionBmInternal + injectSDUIImport so they version the bm.js URL and add
-// the sdui entry to the freshly-injected map. No-op when the page declares no
+// versionBmInternal so it versions the bm.js URL. No-op when the page declares no
 // module scripts or already has an import map.
 func injectBmImportmap(html []byte) []byte {
 	tags := scanModuleTags(html)
@@ -744,21 +742,6 @@ func injectBmImportmap(html []byte) []byte {
 	out = append(out, tag...)
 	out = append(out, html[idx:]...)
 	return out
-}
-
-// injectSDUIImport ensures the import map maps `sdui` →
-// /_internal/sdui.js (versioned by content hash, like bm.js) so apps
-// can `import { DataTable } from 'sdui'` without declaring it. Only acts
-// when an import map with an "imports" object is present and sdui isn't
-// already mapped - idempotent, and a no-op for gotmpl apps with no map.
-func injectSDUIImport(html []byte) []byte {
-	marker := []byte(`"imports":{`)
-	if !bytes.Contains(html, marker) || bytes.Contains(html, []byte(`"sdui"`)) {
-		return html
-	}
-	ver := strings.Trim(sduiJSETag(), `"`)
-	entry := []byte(`"imports":{"sdui":"/_internal/sdui.js?v=` + ver + `",`)
-	return bytes.Replace(html, marker, entry, 1)
 }
 
 // assetVerCache memoizes the content-hash version of a /static/ asset keyed on

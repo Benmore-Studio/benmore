@@ -316,10 +316,21 @@ func sqliteDSNTxLock(dsn string) string {
 	return "deferred"
 }
 
+// discardedAfterCancel keeps the driver's ResetSession out of benmoreConn's
+// methods: two embedded types that both have it hide it. database/sql puts the
+// connection of a transaction its context cancelled back into the pool when the
+// connection has ResetSession (and IsValid), and closes it otherwise. Such a
+// connection may still have query_only on, because the code that would switch it
+// off finds the transaction gone, and every later write on it would fail.
+type discardedAfterCancel struct{}
+
+func (discardedAfterCancel) ResetSession(context.Context) error { return nil }
+
 // benmoreConn is a framework connection. gate serializes statements with the
 // watchdog, so its ROLLBACK never interleaves with a running statement.
 type benmoreConn struct {
 	*sqlite3.SQLiteConn
+	discardedAfterCancel
 	lock *dbWriteLock // nil for a database with no file (in-memory)
 	// tracked: BEGIN takes the write lock (_txlock immediate or exclusive),
 	// so a write transaction is the file's holder from BEGIN to its end.

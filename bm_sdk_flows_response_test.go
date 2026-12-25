@@ -305,7 +305,7 @@ func TestBMFlowsGETSendsInputsAsQuery(t *testing.T) {
 		t.Fatalf("GET query = %v, want %s", calls, want)
 	}
 
-	// A body given to a GET flow (FlowForm and FlowButton pass one) is sent
+	// A body given to a GET flow (a generic form passes one) is sent
 	// as query values instead of breaking the request; params win.
 	got, calls := bmRun(t, vm, setup, `flows.search({ q: 'from-params' }, { q: 'from-body', limit: 5 })`)
 	if _, ok := got["value"]; !ok || len(calls) != 1 || calls[0]["url"] != "/api/search?q=from-params&limit=5" || calls[0]["body"] != nil {
