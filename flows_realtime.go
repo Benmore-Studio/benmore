@@ -556,7 +556,7 @@ func execStepBroadcast(ctx *FlowContext, step *FlowStep) error {
 	// table events. How many it reaches is not known then.
 	n := 0
 	if ctx.Tx != nil && ctx.Writes != nil {
-		ctx.Writes.onCommit(func() { send() })
+		ctx.Writes.onCommit(func() { afterRealtimeChanges(app, func() { send() }) })
 	} else {
 		n = send()
 	}
