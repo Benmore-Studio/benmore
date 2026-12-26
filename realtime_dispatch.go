@@ -44,8 +44,8 @@ type realtimeChange struct {
 }
 
 type realtimeDispatchItem struct {
-	change  realtimeChange
-	barrier chan struct{} // non-nil: a flush marker, closed when reached
+	change realtimeChange
+	run    func() // non-nil: called in the change's place, in queue order
 }
 
 type realtimeDispatcher struct {
@@ -66,6 +66,34 @@ var (
 	realtimeDropLogAt       time.Time
 )
 
+// realtimeEnqueueResult is what became of an item handed to a dispatcher.
+type realtimeEnqueueResult int
+
+const (
+	realtimeEnqueued     realtimeEnqueueResult = iota
+	realtimeNoDispatcher                       // the app has none: the caller delivers inline
+	realtimeQueueFull
+)
+
+// enqueueRealtime hands an item to the app's dispatcher without blocking.
+func enqueueRealtime(app *App, item realtimeDispatchItem) realtimeEnqueueResult {
+	realtimeDispatchers.mu.Lock()
+	defer realtimeDispatchers.mu.Unlock()
+	d := realtimeDispatchers.m[app]
+	if d == nil || d.closed {
+		if d = startRealtimeDispatcher(app); d == nil {
+			return realtimeNoDispatcher
+		}
+		realtimeDispatchers.m[app] = d
+	}
+	select {
+	case d.queue <- item:
+		return realtimeEnqueued
+	default:
+		return realtimeQueueFull
+	}
+}
+
 // dispatchRealtimeChange queues a change for delivery to the app's SSE and
 // WebSocket clients without blocking the caller.
 func dispatchRealtimeChange(app *App, change realtimeChange) {
@@ -73,23 +101,21 @@ func dispatchRealtimeChange(app *App, change realtimeChange) {
 		return
 	}
 	change.at = time.Now()
-	realtimeDispatchers.mu.Lock()
-	d := realtimeDispatchers.m[app]
-	if d == nil || d.closed {
-		d = startRealtimeDispatcher(app)
-		if d == nil {
-			realtimeDispatchers.mu.Unlock()
-			deliverRealtimeChange(app, change)
-			return
-		}
-		realtimeDispatchers.m[app] = d
-	}
-	select {
-	case d.queue <- realtimeDispatchItem{change: change}:
-		realtimeDispatchers.mu.Unlock()
-	default:
-		realtimeDispatchers.mu.Unlock()
+	switch enqueueRealtime(app, realtimeDispatchItem{change: change}) {
+	case realtimeEnqueued:
+	case realtimeNoDispatcher:
+		deliverRealtimeChange(app, change)
+	case realtimeQueueFull:
 		realtimeDispatchDrop(app, change)
+	}
+}
+
+// afterRealtimeChanges runs fn once every change queued so far for the app
+// was delivered, or at once when the app has no dispatcher or a full queue:
+// fn is a message somebody asked for, so it is never dropped.
+func afterRealtimeChanges(app *App, fn func()) {
+	if enqueueRealtime(app, realtimeDispatchItem{run: fn}) != realtimeEnqueued {
+		fn()
 	}
 }
 
@@ -144,8 +170,8 @@ func (d *realtimeDispatcher) run() {
 }
 
 func (d *realtimeDispatcher) handle(item realtimeDispatchItem) {
-	if item.barrier != nil {
-		close(item.barrier)
+	if item.run != nil {
+		item.run()
 		return
 	}
 	deliverRealtimeChange(d.app, item.change)
@@ -164,7 +190,7 @@ func realtimeFlush() {
 		// A blocking send would hold the registry lock while the queue is
 		// full; skip such a dispatcher's barrier only if it cannot be queued.
 		select {
-		case d.queue <- realtimeDispatchItem{barrier: b}:
+		case d.queue <- realtimeDispatchItem{run: func() { close(b) }}:
 			waits = append(waits, b)
 		default:
 		}
