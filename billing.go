@@ -455,6 +455,10 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT(stripe_subscription_id) DO UPDATE SET user_id
 // incomplete_expired subscription, so an update from the same second as the
 // cancellation can't revive it either. "incomplete" is only a subscription's
 // first status, so it loses to any other event of its second.
+//
+// An event has the shape of its endpoint's Stripe API version. Newer versions
+// carry the period on the items instead of the subscription, and a subscription
+// in flexible billing mode is set to end by cancel_at alone.
 func upsertSubscription(app *App, obj map[string]any, eventCreated int64) error {
 	id, _ := obj["id"].(string)
 	if id == "" {
@@ -463,7 +467,11 @@ func upsertSubscription(app *App, obj map[string]any, eventCreated int64) error 
 	customerID, _ := obj["customer"].(string)
 	status, _ := obj["status"].(string)
 	cancel, _ := obj["cancel_at_period_end"].(bool)
+	if at, _ := obj["cancel_at"].(float64); at > 0 {
+		cancel = true
+	}
 	plan := ""
+	end, _ := obj["current_period_end"].(float64)
 	if items, ok := obj["items"].(map[string]any); ok {
 		if dataArr, ok := items["data"].([]any); ok && len(dataArr) > 0 {
 			if first, ok := dataArr[0].(map[string]any); ok {
@@ -474,12 +482,15 @@ func upsertSubscription(app *App, obj map[string]any, eventCreated int64) error 
 						plan = pid
 					}
 				}
+				if end <= 0 {
+					end, _ = first["current_period_end"].(float64)
+				}
 			}
 		}
 	}
 	var periodEnd *time.Time
-	if ts, ok := obj["current_period_end"].(float64); ok {
-		t := time.Unix(int64(ts), 0).UTC()
+	if end > 0 {
+		t := time.Unix(int64(end), 0).UTC()
 		periodEnd = &t
 	}
 	cancelInt := 0
@@ -491,7 +502,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(stripe_subscription_id) DO UPDATE SET
 	status = excluded.status,
 	plan = excluded.plan,
-	current_period_end = excluded.current_period_end,
+	current_period_end = COALESCE(excluded.current_period_end, _benmore_subscriptions.current_period_end),
 	cancel_at_period_end = excluded.cancel_at_period_end,
 	stripe_event_created = excluded.stripe_event_created,
 	updated_at = CURRENT_TIMESTAMP
@@ -512,6 +523,11 @@ func upsertInvoice(app *App, obj map[string]any, eventCreated int64) error {
 	}
 	customerID, _ := obj["customer"].(string)
 	subID, _ := obj["subscription"].(string)
+	if subID == "" { // newer Stripe API versions name it under parent
+		parent, _ := obj["parent"].(map[string]any)
+		details, _ := parent["subscription_details"].(map[string]any)
+		subID, _ = details["subscription"].(string)
+	}
 	status, _ := obj["status"].(string)
 	currency, _ := obj["currency"].(string)
 	hostedURL, _ := obj["hosted_invoice_url"].(string)

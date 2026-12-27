@@ -211,3 +211,41 @@ func TestBillingEventsOfOneSecondEndTheSameInEitherOrder(t *testing.T) {
 		}
 	}
 }
+
+// Events of Stripe API version 2026-04-22: the period is on the item, the
+// invoice names its subscription under parent, and a subscription in flexible
+// billing mode is set to end by cancel_at alone. An event that does not name
+// the period leaves the stored one.
+func TestBillingReadsNewerStripeEventShapes(t *testing.T) {
+	app, _, send := newBillingEventTestApp(t)
+	const end = 1801035637
+	sub := func(id string, created int64, cancelAt, period string) string {
+		return fmt.Sprintf(`{"id":%q,"type":"customer.subscription.updated","created":%d,"data":{"object":{"id":"sub_new","customer":"cus_new","status":"active",
+			"cancel_at_period_end":false,"cancel_at":%s,"items":{"data":[{"price":{"id":"price_1"}%s}]}}}}`, id, created, cancelAt, period)
+	}
+	period := fmt.Sprintf(`,"current_period_end":%d`, end)
+	for _, step := range []struct {
+		event  string
+		cancel bool
+	}{
+		{sub("evt_n1", 100, "null", period), false},
+		{sub("evt_n2", 101, strconv.Itoa(end), period), true},
+		{sub("evt_n3", 102, "null", ""), false},
+	} {
+		send(step.event)
+		var got sql.NullTime
+		var cancel bool
+		if err := app.DB.QueryRow(`SELECT current_period_end, cancel_at_period_end FROM _benmore_subscriptions WHERE stripe_subscription_id = 'sub_new'`).Scan(&got, &cancel); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Valid || got.Time.Unix() != end || cancel != step.cancel {
+			t.Errorf("after %.30s: period end %v, set to end %v (want %v)", step.event, got, cancel, step.cancel)
+		}
+	}
+	send(`{"id":"evt_n4","type":"invoice.payment_succeeded","created":103,"data":{"object":{"id":"in_new","customer":"cus_new","status":"paid","amount_paid":2500,"currency":"usd",
+		"parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_new"}}}}}`)
+	var of string
+	if err := app.DB.QueryRow(`SELECT stripe_subscription_id FROM _benmore_invoices WHERE stripe_invoice_id = 'in_new'`).Scan(&of); err != nil || of != "sub_new" {
+		t.Errorf("invoice is of subscription %q: %v", of, err)
+	}
+}

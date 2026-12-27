@@ -122,7 +122,8 @@ func tryAgainIn(wait time.Duration) string {
 // mailboxRateKey maps an address to the inbox its mail lands in, as far as
 // that can be told without asking the provider: lower-cased, a "+tag"
 // dropped from the local part, and for Gmail the dots it ignores. Rate-limit
-// keys only - never compare or store identities with it.
+// keys, and telling whether an inbox had something once, only - never compare
+// or store identities with it.
 func mailboxRateKey(email string) string {
 	e := strings.ToLower(strings.TrimSpace(email))
 	at := strings.LastIndexByte(e, '@')

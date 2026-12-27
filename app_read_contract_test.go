@@ -383,6 +383,8 @@ func fillTables(t *testing.T, db *sql.DB, owner int, skip func(table string) boo
 			switch {
 			case name == "user_id" || name == "app_id" || name == "owner_user_id":
 				value = owner
+			case strings.HasSuffix(name, "_at") && strings.Contains(kind, "INT"):
+				value = time.Now().Add(-time.Minute).Unix()
 			case strings.HasSuffix(name, "_at") || strings.Contains(kind, "DATE"):
 				value = time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05")
 			case strings.HasPrefix(name, "unproven_"):
