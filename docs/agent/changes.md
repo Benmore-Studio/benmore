@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.19.4 (2026-12-27)
+
+- `/api/_billing/me` gives the right `current_period_end` and `cancel_at_period_end` when the Stripe webhook endpoint uses a newer API version: `api(at:"payments.subscription_sync")`.
+
 ## 2.19.0 (2026-12-25)
 
 - The framework serves no UI components: `import ... from 'sdui'` and `/_internal/sdui.js` do not work, so an app that uses them must carry its own components. Build them on the `bm` SDK and `GET /api/_schema` (see `schema.descriptor`).

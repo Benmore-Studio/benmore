@@ -726,16 +726,33 @@ func AnalyticsCookieNotice(app *App) string {
     return cs.position !== 'fixed' || Math.abs(parseFloat(cs.left) - 10) > 1 || Math.abs(parseFloat(cs.top) - 10) > 1 ||
       Math.abs(root.offsetHeight - h) > 1 || (Math.abs(root.offsetWidth - w) > 1 && parseFloat(cs.right) > 1);
   }
-  // place finds where the form now drawn covers no control: the corners, the
-  // bottom centre, then along the bottom and the top edge.
+  // The page's name and its menu stand at the top: a place there that touches
+  // them hides more than a control.
+  function heads(){
+    var list = document.querySelectorAll('header,nav,h1,[role=banner],[role=navigation]'), boxes = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i].getBoundingClientRect();
+      if (r.width > 1 && r.height > 1 && r.bottom > 0 && (r = bmShown(list[i], r))) boxes.push(r);
+    }
+    return function(x, y, w, h){
+      return boxes.some(function(b){ return b.left < x + w + 8 && b.right > x - 8 && b.top < y + h + 8 && b.bottom > y - 8; });
+    };
+  }
+  // place finds where the form now drawn covers no control: along the bottom
+  // edge, corners and centre first, then just above a bar that stands there,
+  // then along the top where neither the page's name nor its menu is.
   function place(meets){
     var a = bmArea(), w = root.offsetWidth, h = root.offsetHeight;
     if (w + 2*M > a.w + 1 || h + 2*M > a.h + 1) return false;
     var L = a.x + M, R = Math.max(L, a.x + a.w - w - M), T = a.y + M, B = Math.max(T, a.y + a.h - h - M);
-    var spots = [[L, B], [R, B], [a.x + (a.w - w)/2, B], [R, T], [L, T]], x;
+    var spots = [[L, B], [R, B], [a.x + (a.w - w)/2, B]], x, up, i;
     for (x = L + 24; x < R; x += 24) spots.push([x, B]);
+    for (up = 24; up <= 96 && B - up > T; up += 24) spots.push([L, B - up], [R, B - up]);
+    var low = spots.length, onHead = heads();
+    spots.push([R, T], [L, T]);
     for (x = L + 24; x < R; x += 24) spots.push([x, T]);
-    for (var i = 0; i < spots.length; i++) {
+    for (i = 0; i < spots.length; i++) {
+      if (i >= low && onHead(spots[i][0], T, w, h)) continue;
       if (!meets(spots[i][0], spots[i][1], w, h)) { put(spots[i][0], spots[i][1]); return true; }
     }
     return false;

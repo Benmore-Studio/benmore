@@ -191,87 +191,11 @@ features:
 		return err
 	}
 
-	if err := write("static/login.html", `<!doctype html>
-<html lang="en" class="dark h-full">
-<head>
-  <include src="partials/head.html" />
-  <title>Log in &middot; `+pageTitle+`</title>
-</head>
-<body class="h-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased">
-  <main class="min-h-full flex items-center justify-center px-6 py-10" data-auth-page>
-    <form id="login-form" method="POST" data-testid="login-form" autocomplete="on" class="w-full max-w-sm space-y-4 p-6 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm">
-      <h1 class="text-2xl font-semibold tracking-tight">Log in</h1>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">Welcome back to `+pageTitle+`.</p>
-      <div class="error text-sm text-red-600 dark:text-red-400" role="alert" hidden></div>
-      <div class="success text-sm text-green-700 dark:text-green-400" role="status" hidden></div>
-      <label class="block space-y-1">
-        <span class="text-sm font-medium">Email</span>
-        <input type="email" name="email" data-testid="login-email" required autocomplete="email"
-               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
-      </label>
-      <label class="block space-y-1">
-        <span class="text-sm font-medium">Password</span>
-        <input type="password" name="password" data-testid="login-password" required autocomplete="current-password"
-               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
-      </label>
-      <button type="submit" data-testid="login-submit" class="w-full px-4 py-2 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-500">Log in</button>
-      <button type="button" id="login-passkey" data-testid="login-passkey" hidden class="w-full px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 font-medium hover:bg-zinc-50 dark:hover:bg-zinc-900">Sign in with a passkey</button>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400"><a href="/forgot-password" data-testid="login-forgot" class="text-blue-600 dark:text-blue-400 hover:underline">Forgot your password?</a></p>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">No account? <a href="/signup.html" class="text-blue-600 dark:text-blue-400 hover:underline">Sign up</a></p>
-    </form>
-  </main>
-  <!-- Resolve the bare 'bm' specifier to the framework's SDK module.
-       Agents writing TSX/TS use: import bm from 'bm' -->
-  <script type="importmap">{"imports":{"bm":"/_internal/bm.js"}}</script>
-  <!-- /static/app.js is compiled on-the-fly from static/app.tsx
-       (embedded esbuild; no node, no build step). `+scaffoldEditTSXNote+` -->
-  <script type="module" src="/static/app.js"></script>
-</body>
-</html>
-`); err != nil {
+	if err := write("static/login.html", htmlScaffoldLoginPage(pageTitle)); err != nil {
 		return err
 	}
 
-	if err := write("static/signup.html", `<!doctype html>
-<html lang="en" class="dark h-full">
-<head>
-  <include src="partials/head.html" />
-  <title>Sign up &middot; `+pageTitle+`</title>
-</head>
-<body class="h-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased">
-  <main class="min-h-full flex items-center justify-center px-6 py-10" data-auth-page>
-    <form id="signup-form" method="POST" data-testid="signup-form" autocomplete="on" class="w-full max-w-sm space-y-4 p-6 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm">
-      <h1 class="text-2xl font-semibold tracking-tight">Create an account</h1>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">Start using `+pageTitle+`.</p>
-      <div class="error text-sm text-red-600 dark:text-red-400" role="alert" hidden></div>
-      <label class="block space-y-1">
-        <span class="text-sm font-medium">First name</span>
-        <input type="text" name="first_name" data-testid="signup-first-name" required autocomplete="given-name"
-               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
-      </label>
-      <label class="block space-y-1">
-        <span class="text-sm font-medium">Email</span>
-        <input type="email" name="email" data-testid="signup-email" required autocomplete="email"
-               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
-      </label>
-      <label class="block space-y-1">
-        <span class="text-sm font-medium">Password</span>
-        <input type="password" name="password" data-testid="signup-password" required autocomplete="new-password" minlength="8"
-               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
-      </label>
-      <button type="submit" data-testid="signup-submit" class="w-full px-4 py-2 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-500">Sign up</button>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">Already have an account? <a href="/login.html" class="text-blue-600 dark:text-blue-400 hover:underline">Log in</a></p>
-    </form>
-  </main>
-  <!-- Resolve the bare 'bm' specifier to the framework's SDK module.
-       Agents writing TSX/TS use: import bm from 'bm' -->
-  <script type="importmap">{"imports":{"bm":"/_internal/bm.js"}}</script>
-  <!-- /static/app.js is compiled on-the-fly from static/app.tsx
-       (embedded esbuild; no node, no build step). `+scaffoldEditTSXNote+` -->
-  <script type="module" src="/static/app.js"></script>
-</body>
-</html>
-`); err != nil {
+	if err := write("static/signup.html", htmlScaffoldSignupPage(pageTitle)); err != nil {
 		return err
 	}
 
@@ -436,6 +360,92 @@ const (
 	// /login, the path the framework's own sign-in redirects use.
 	scaffoldAuthBack = `<p class="` + scaffoldAuthNote + `"><a href="/login" class="` + scaffoldAuthLink + `">Back to log in</a></p>`
 )
+
+// htmlScaffoldLoginPage is the sign-in page of the starter, for an escaped title.
+func htmlScaffoldLoginPage(pageTitle string) string {
+	return `<!doctype html>
+<html lang="en" class="dark h-full">
+<head>
+  <include src="partials/head.html" />
+  <title>Log in &middot; ` + pageTitle + `</title>
+</head>
+<body class="h-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased">
+  <main class="min-h-full flex items-center justify-center px-6 py-10" data-auth-page>
+    <form id="login-form" method="POST" data-testid="login-form" autocomplete="on" class="w-full max-w-sm space-y-4 p-6 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm">
+      <h1 class="text-2xl font-semibold tracking-tight">Log in</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">Welcome back to ` + pageTitle + `.</p>
+      <div class="error text-sm text-red-600 dark:text-red-400" role="alert" hidden></div>
+      <div class="success text-sm text-green-700 dark:text-green-400" role="status" hidden></div>
+      <label class="block space-y-1">
+        <span class="text-sm font-medium">Email</span>
+        <input type="email" name="email" data-testid="login-email" required autocomplete="email"
+               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </label>
+      <label class="block space-y-1">
+        <span class="text-sm font-medium">Password</span>
+        <input type="password" name="password" data-testid="login-password" required autocomplete="current-password"
+               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </label>
+      <button type="submit" data-testid="login-submit" class="w-full px-4 py-2 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-500">Log in</button>
+      <button type="button" id="login-passkey" data-testid="login-passkey" hidden class="w-full px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 font-medium hover:bg-zinc-50 dark:hover:bg-zinc-900">Sign in with a passkey</button>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400"><a href="/forgot-password" data-testid="login-forgot" class="text-blue-600 dark:text-blue-400 hover:underline">Forgot your password?</a></p>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">No account? <a href="/signup.html" class="text-blue-600 dark:text-blue-400 hover:underline">Sign up</a></p>
+    </form>
+  </main>
+  <!-- Resolve the bare 'bm' specifier to the framework's SDK module.
+       Agents writing TSX/TS use: import bm from 'bm' -->
+  <script type="importmap">{"imports":{"bm":"/_internal/bm.js"}}</script>
+  <!-- /static/app.js is compiled on-the-fly from static/app.tsx
+       (embedded esbuild; no node, no build step). ` + scaffoldEditTSXNote + ` -->
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
+`
+}
+
+// htmlScaffoldSignupPage is the sign-up page of the starter, for an escaped title.
+func htmlScaffoldSignupPage(pageTitle string) string {
+	return `<!doctype html>
+<html lang="en" class="dark h-full">
+<head>
+  <include src="partials/head.html" />
+  <title>Sign up &middot; ` + pageTitle + `</title>
+</head>
+<body class="h-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased">
+  <main class="min-h-full flex items-center justify-center px-6 py-10" data-auth-page>
+    <form id="signup-form" method="POST" data-testid="signup-form" autocomplete="on" class="w-full max-w-sm space-y-4 p-6 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm">
+      <h1 class="text-2xl font-semibold tracking-tight">Create an account</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">Start using ` + pageTitle + `.</p>
+      <div class="error text-sm text-red-600 dark:text-red-400" role="alert" hidden></div>
+      <label class="block space-y-1">
+        <span class="text-sm font-medium">First name</span>
+        <input type="text" name="first_name" data-testid="signup-first-name" required autocomplete="given-name"
+               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </label>
+      <label class="block space-y-1">
+        <span class="text-sm font-medium">Email</span>
+        <input type="email" name="email" data-testid="signup-email" required autocomplete="email"
+               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </label>
+      <label class="block space-y-1">
+        <span class="text-sm font-medium">Password</span>
+        <input type="password" name="password" data-testid="signup-password" required autocomplete="new-password" minlength="8"
+               class="block w-full px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </label>
+      <button type="submit" data-testid="signup-submit" class="w-full px-4 py-2 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-500">Sign up</button>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">Already have an account? <a href="/login.html" class="text-blue-600 dark:text-blue-400 hover:underline">Log in</a></p>
+    </form>
+  </main>
+  <!-- Resolve the bare 'bm' specifier to the framework's SDK module.
+       Agents writing TSX/TS use: import bm from 'bm' -->
+  <script type="importmap">{"imports":{"bm":"/_internal/bm.js"}}</script>
+  <!-- /static/app.js is compiled on-the-fly from static/app.tsx
+       (embedded esbuild; no node, no build step). ` + scaffoldEditTSXNote + ` -->
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
+`
+}
 
 type scaffoldPage struct{ rel, html string }
 

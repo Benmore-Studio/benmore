@@ -1999,6 +1999,10 @@ func resolveAppRole(app *App, session *Session) string {
 // across the industry. Stripping it would break the reset flow.
 var sensitiveGETParams = []string{"password", "_csrf", "csrf", "current_password", "new_password"}
 
+// pageDataHook adds values the pages of an edition's own apps use; nil when
+// the edition has none.
+var pageDataHook func(app *App, data map[string]any)
+
 func servePage(w http.ResponseWriter, r *http.Request, app *App, page *Page, dev bool) {
 	// Defense in depth: any GET request that carries a sensitive query
 	// param (e.g. ?password=…) means a <form> on a previous page was
@@ -2111,6 +2115,9 @@ func servePage(w http.ResponseWriter, r *http.Request, app *App, page *Page, dev
 	}
 	ctx.Data["page_title"] = page.Title
 	ctx.Data["current_path"] = r.URL.Path
+	if pageDataHook != nil {
+		pageDataHook(app, ctx.Data)
+	}
 
 	for k, v := range r.URL.Query() {
 		if len(v) > 0 {

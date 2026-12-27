@@ -1473,13 +1473,6 @@ func flowFailureDetail(flow *Flow, ctx *FlowContext, failure error) string {
 		flow.Name, ctx.FailedStep, ctx.FailedType, msg, stepFailureHint(ctx.FailedStep, ctx.FailedType, msg))
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // flowRequestKeysPayloadField carries an async flow's request-taint set
 // (FlowContext.RequestKeys) through the job payload to runFlowJob.
 const flowRequestKeysPayloadField = "__benmore_request_keys"
