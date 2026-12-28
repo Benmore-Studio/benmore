@@ -1,6 +1,6 @@
 {
   "name": "@benmore/bm",
-  "version": "2.19.4",
+  "version": "2.20.0",
   "description": "Zero-dependency browser SDK for external Benmore frontends",
   "type": "module",
   "module": "./index.js",

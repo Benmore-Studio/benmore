@@ -14,6 +14,11 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.20.0 (2026-12-28)
+
+- New accounts on benmore.ai are by invitation: invite a person to an app and they can create one with the invited address. Existing accounts are not affected. See `api(at:"collaborators")`.
+- Plans and add-ons are not sold on benmore.ai any more; an account keeps the allowance it has, and Benmore raises it on request. A `promote` refused for the allowance has no `upgrade_url`; `upgrade_required` and `error` are as before. See `api(at:"environments.publishing")`.
+
 ## 2.19.4 (2026-12-27)
 
 - `/api/_billing/me` gives the right `current_period_end` and `cancel_at_period_end` when the Stripe webhook endpoint uses a newer API version: `api(at:"payments.subscription_sync")`.

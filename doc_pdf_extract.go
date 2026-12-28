@@ -557,14 +557,13 @@ func appMCPPDFParseTSV(data []byte, page int) ([]appMCPPDFBlock, error) {
 		coords := [4]int{}
 		for i, idx := range []int{6, 7, 8, 9} {
 			v, err := strconv.Atoi(fields[idx])
-			if err != nil || v < 0 {
+			if err != nil || v < 0 || v > appMCPPDFMaxPixelsPerPage { // no page is larger
 				return nil, ErrIngestCorrupt
 			}
 			coords[i] = v
 		}
 		confidence, err := strconv.ParseFloat(fields[10], 64)
-		maxInt := int(^uint(0) >> 1)
-		if err != nil || math.IsNaN(confidence) || math.IsInf(confidence, 0) || confidence < 0 || confidence > 100 || coords[2] == 0 || coords[3] == 0 || coords[0] > maxInt-coords[2] || coords[1] > maxInt-coords[3] {
+		if err != nil || math.IsNaN(confidence) || math.IsInf(confidence, 0) || confidence < 0 || confidence > 100 || coords[2] == 0 || coords[3] == 0 {
 			return nil, ErrIngestCorrupt
 		}
 		c := confidence

@@ -55,6 +55,7 @@ func FuzzAppMCPPDFParseTSV(f *testing.F) {
 	f.Add([]byte(header+"5\t1\t1\t1\t1\t1\t12\t24\t30\t10\t87.5\tOCR word\n"), 3)
 	f.Add([]byte(header+"1\t1\t0\t0\t0\t0\t0\t0\t100\t100\t-1\t\n5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t0\tx\ty\n"), 1)
 	f.Add([]byte(header+"5\t1\t1\t1\t1\t1\t9223372036854775807\t0\t1\t1\t90\toverflow\n"), 200)
+	f.Add([]byte(header+"5\t1\t1\t1\t1\t1\t10000000000000000\t0\t1\t1\t0\trounded to no width\n"), 162)
 	f.Fuzz(func(t *testing.T, data []byte, page int) {
 		blocks, err := appMCPPDFParseTSV(data, page)
 		if err != nil {

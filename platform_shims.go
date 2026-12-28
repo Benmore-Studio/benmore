@@ -106,6 +106,10 @@ func syncPlatformUserFromOAuth(app *App, email string) {}
 // Without the platform engine no app is.
 func platformDashboardApp(app *App) bool { return false }
 
+// platformSignupRefusal is why the platform dashboard app may not create an
+// account for email. No platform → never.
+func platformSignupRefusal(app *App, email string) string { return "" }
+
 // platformEmailProved records an email proof made on the dashboard app. No
 // platform → no-op.
 func platformEmailProved(app *App, email string, passwordProved bool) {}
