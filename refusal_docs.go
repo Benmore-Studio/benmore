@@ -602,7 +602,6 @@ const (
 	refusalNoFields        = "no_fields_to_update"     // 400, every submitted field stripped
 	refusalWorkflowRole    = "workflow_role"           // 403 forbidden on a transition
 	refusalPromoteUpgrade  = "upgrade_required"        // promote on a plan without publishing
-	refusalPlanChangeUse   = "plan_change_use"         // 409, a plan the account's use does not fit
 	refusalConnectorError  = "connector_error"         // a failed connector tool call; narrowed by its error_code
 	refusalUnknownParams   = "unknown_parameters"      // 400, a ?_strict=1 list with a parameter it does not apply
 	refusalActAsReason     = "act_as_reason"           // acting as an app user of a hipaa app with no reason
@@ -686,14 +685,6 @@ var refusalDocs = map[string]docsRule{
 	refusalPromoteUpgrade:          {At: "environments.publishing"},
 	// A command aimed at the production of an app that has none.
 	"no_production_instance": {At: "environments.no_production_instance"},
-	// A plan the account's use does not fit: the first thing the refusal names
-	// as over.
-	refusalPlanChangeUse: {At: "environments.publishing", When: []docsWhen{
-		{"published where", "environments.publishing"},
-		{"in total where", "environments.publishing"},
-		{"collaborator", "collaborators.plans"},
-		{"media storage", "uploads.storage_allowance"},
-	}},
 	// A session as a named user of a compliance: hipaa app (probe_route or
 	// a headless-browser tool with `as`, `benmore probe --as`) with no
 	// stated reason.

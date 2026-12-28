@@ -539,6 +539,9 @@ func handleOAuthCallback(w http.ResponseWriter, r *http.Request, app *App, provi
 		refuseDeactivatedProviderSignIn(w, r, app, email, provider.Name)
 		return
 	}
+	if refuseNotInvitedSignIn(w, r, app, ferr) {
+		return
+	}
 	if ferr != nil {
 		serverError(w, r, app, "oauth "+name, fmt.Errorf("OAuth user creation failed: %w", ferr), "Authentication failed")
 		return
@@ -660,6 +663,9 @@ func oauthFindOrCreateUser(app *App, email, displayName string, emailVerified bo
 	if authFeatureDisabled(app, "signup") {
 		return 0, errAuthSignupDisabled
 	}
+	if refusal := platformSignupRefusal(app, email); refusal != "" {
+		return 0, &errOAuthNotInvited{refusal}
+	}
 	oauthUsername := GenerateUniqueUsername(app.DB, strings.Split(email, "@")[0], 0)
 	randomPass := generateToken(32)
 	oauthHash, _ := generateBcryptHash([]byte(randomPass))
@@ -702,6 +708,23 @@ var errOAuthUnverifiedLink = errors.New("oauth: provider did not verify the emai
 // errOAuthAccountDeactivated refuses a provider sign-in to a deactivated
 // account (accountDeactivatedSQL): its session would be refused at once.
 var errOAuthAccountDeactivated = errors.New("oauth: the account is deactivated")
+
+// errOAuthNotInvited refuses a new account on the platform dashboard
+// (platformSignupRefusal); its text is for the person signing in.
+type errOAuthNotInvited struct{ refusal string }
+
+func (e *errOAuthNotInvited) Error() string { return "oauth: " + e.refusal }
+
+// refuseNotInvitedSignIn sends the person back to the sign-in page with the
+// reason and reports whether err was that refusal.
+func refuseNotInvitedSignIn(w http.ResponseWriter, r *http.Request, app *App, err error) bool {
+	var refused *errOAuthNotInvited
+	if !errors.As(err, &refused) {
+		return false
+	}
+	authRedirect(w, r, app.Paths.Login, authCodeEmailNotAllowed, refused.refusal)
+	return true
+}
 
 // refuseDeactivatedProviderSignIn answers a provider sign-in to a deactivated
 // account as password sign-in answers one: back to the sign-in page with the

@@ -5,6 +5,6 @@
   "<link rel=\"modulepreload\"> for the SDK, right after the import map, at the same `?v=` address: the browser fetches bm.js together with the page's own bundle. Only on a page that runs a module script, maps `bm` to /_internal/bm.js and has no such link.",
   "Cache-Control: no-store on HTML (the token rotates)",
   "<include src=\"partials/x.html\" /> expanded server-side - see `partials` below",
-  "A \"Built with Benmore\" link in the bottom right corner of every page of a hosted app whose owner is on the free plan; a paid plan removes it. It moves to another corner when the page has a control there. A self-hosted app has none.",
+  "A \"Built with Benmore\" link in the bottom right corner of every page of a hosted app whose owner is on the free plan; every other plan removes it. It moves to another corner when the page has a control there. A self-hosted app has none.",
   "So a page at its clean address (/contacts) differs from its file. To see whether a push arrived, run `benmore sync-status`, or compare the file with /static/<name>.html, which is served as written (/static/index.html redirects to /)."
 ]

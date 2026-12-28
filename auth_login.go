@@ -857,6 +857,11 @@ func handleSignup(w http.ResponseWriter, r *http.Request, app *App) {
 		authRedirect(w, r, app.Paths.Signup, authCodeTooManyAttempts, refusal)
 		return
 	}
+	// After the limits: the answer depends on who was invited.
+	if refusal := platformSignupRefusal(app, email); refusal != "" {
+		authRedirect(w, r, app.Paths.Signup, authCodeEmailNotAllowed, refusal)
+		return
+	}
 
 	hash, err := generateBcryptHash([]byte(password))
 	if err != nil {

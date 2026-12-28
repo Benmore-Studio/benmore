@@ -362,6 +362,9 @@ func registerManagedOAuthRoutes(mux appRouteRegistrar, app *App, byoConfigured m
 			refuseDeactivatedProviderSignIn(w, r, app, a.Email, a.Provider)
 			return
 		}
+		if refuseNotInvitedSignIn(w, r, app, err) {
+			return
+		}
 		if err != nil {
 			serverError(w, r, app, "managed oauth", fmt.Errorf("user creation failed: %w", err), "authentication failed")
 			return

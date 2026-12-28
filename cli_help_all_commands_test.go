@@ -20,12 +20,9 @@ import (
 var cliHiddenCommands = map[string]string{
 	// Hosted CLI (cloud and platform editions).
 
-	// Creates an account from an email and a password. A platform that signs
-	// people in with an emailed code answers it 403; the listed `benmore
-	// login` creates the account in the browser, and help advertises no
-	// password sign-in (TestUsageAdvertisesBrowserLogin).
-	// `benmore help signup` still prints its usage.
-	"signup": "password sign-up: refused (403) by a platform that signs in with an emailed code; `benmore login` creates the account in the browser",
+	// Accounts are made in the browser from an invitation; the command only
+	// says so.
+	"signup": "says that accounts are by invitation; `benmore login` signs in",
 	// Creates or promotes an app admin (--password-stdin, as the listed
 	// commands read a password). The listed `benmore users <app> create
 	// <email> --password-stdin --role admin` and `users set-password

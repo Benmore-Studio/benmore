@@ -21,11 +21,6 @@
         "package": "lucide",
         "version": "1.87.0",
         "why": "Fixes in the project's website, build tools and workflows, not in the published icons."
-      },
-      {
-        "package": "three",
-        "version": "0.184.0",
-        "why": "Development dependencies, and VTKLoader, which is not in the vendored core module."
       }
     ]
   },
