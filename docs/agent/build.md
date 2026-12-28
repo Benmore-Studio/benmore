@@ -227,7 +227,7 @@ the deployed app itself: its routes, tables and flows.
 | Data model and reads | `schema`, `computed`, `aggregates`, `query`, `search`, `count`, `pagination`, `errors` |
 | Writes and history | `batch`, `ingest`, `import`, `idempotency`, `concurrency`, `locks`, `versioning`, `audit`, `retention`, `analytics` |
 | Identity and access (row access: start at `access.which_topic`) | `auth`, `csrf`, `mfa`, `oauth`, `access`, `scoping`, `rbac`, `permissions`, `act-as`, `auto_memberships`, `encryption`, `csp` |
-| Server logic | `flows`, `async-flows`, `hooks`, `workflows`, `cron`, `scheduling`, `compute`, `sql-dynamic`, `parse`, `success_when`, `sign`, `verify`, `webhooks`, `transcribe` |
+| Server logic | `flows`, `ai`, `async-flows`, `hooks`, `workflows`, `cron`, `scheduling`, `compute`, `sql-dynamic`, `parse`, `success_when`, `sign`, `verify`, `webhooks`, `transcribe` |
 | Messages and services | `email`, `sms`, `notifications`, `payments`, `dns` |
 | Frontend and SDK | `frontend`, `sdk`, `ssr`, `existing-frontends`, `mobile`, `i18n`, `markdown`, `cache`, `optimistic`, `live-scoped` |
 | Real-time and files | `realtime`, `sse`, `websocket`, `webrtc`, `presence`, `uploads`, `signed-urls`, `pdf` |

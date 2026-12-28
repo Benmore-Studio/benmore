@@ -7,4 +7,5 @@ const (
 	defaultSMSSocket     = ""
 	defaultEmailSocket   = ""
 	defaultPresignSocket = ""
+	defaultAISocket      = ""
 )

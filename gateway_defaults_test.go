@@ -9,6 +9,7 @@ func TestGatewaySocketDefaults(t *testing.T) {
 		"BENMORE_EMAIL_SOCKET":   emailGatewaySocketPath,
 		"BENMORE_SMS_SOCKET":     smsGatewaySocketPath,
 		"BENMORE_PRESIGN_SOCKET": presignBrokerSocketPath,
+		"BENMORE_AI_SOCKET":      aiGatewaySocketPath,
 	} {
 		t.Setenv(key, "")
 		if (path() != "") != platformBuild {

@@ -66,7 +66,7 @@ const (
 // The reference at api(at:"flows") → step_keys is rendered from it
 // (flowStepKeysReference).
 //
-// `timeout` is a root key of four types only. The loader maps a step-root
+// `timeout` is a root key of five types only. The loader maps a step-root
 // `timeout:` onto every FlowStep because the command runtime bounds each of
 // its steps with it, but an ordinary flow can cut off only an outbound call,
 // a compute function and a transcription.
@@ -80,6 +80,7 @@ var flowStepKeyTable = map[string]flowStepTypeKeys{
 	}},
 	"compute":    {root: []string{"timeout"}, with: []string{"module", "function", "args", "timeout"}},
 	"transcribe": {root: []string{"timeout"}, with: []string{"file", "model", "language", "timeout"}},
+	"ai":         {root: []string{"timeout"}, with: []string{"model", "system", "prompt", "messages", "schema", "max_tokens", "timeout"}},
 	"email": {with: []string{
 		"to", "subject", "template", "html", "body", "text", "data", "vars",
 		"from", "reply_to", "attachments", "unsubscribe_url", "cc", "bcc", "unsubscribe_one_click",
@@ -160,7 +161,7 @@ func flowStepLiveIgnored(runType string, with bool, key string) (flowStepLiveIgn
 }
 
 // flowStepTimeoutTypes names the step types with a `timeout`, for messages.
-const flowStepTimeoutTypes = "Only `run: api`, `run: proxy`, `run: compute` and `run: transcribe` steps can be cut off"
+const flowStepTimeoutTypes = "Only `run: api`, `run: proxy`, `run: compute`, `run: transcribe` and `run: ai` steps can be cut off"
 
 // ghaStepSQLText is a SQL step's statement as the loader takes it: the
 // step-root `query:` when set, else `with.query` when that is text.
@@ -461,7 +462,7 @@ func flowStepKeysReference() map[string]any {
 		"rule":       "Each step type reads a fixed set of keys (by_type, plus the step-level keys in every_step). A key outside that set is refused when the file is written: the write gate and `benmore check` name the step and the key, and a deployed app logs the same line as a `WARNING` each time it loads its flows. On `run: set` every `with:` key is a variable and may have any name.",
 		"every_step": "Step-level keys go next to `run:`, never under `with:`: `id`, `if`, `else` (the steps to run when the step's `if:` is false, on an `if:` block and on a gated `if:` + `run:` step alike), `on_error`, and on a step that is one action `retry`, `retry_delay` and `continue_on_error` (not on " + strings.Join(flowStepsWithoutContinue(), ", ") + "). An `if:` block, a `for_each:` loop and `run: parallel` take no `retry` (a retried block would run its finished steps again; put `retry:` on the step to retry), no `continue_on_error`, no `with:` and no `timeout`. `steps:` belongs to those three only, `for_each:` and `as:` to the loop only: next to a `run:` they would be dropped and the step would run once. What each does: `step_retry` (retry, retry_delay), `continue_on_error`, `on_error`, `else`, `for_each`, `parallel`.",
 		"by_type":    byType,
-		"timeout":    "`timeout` caps a `run: api`, `run: proxy`, `run: compute` or `run: transcribe` step. Write it under `with:` or at the step root; when both are set the step root wins. No other step type can be cut off, and `timeout` is refused on it at either position.",
+		"timeout":    "`timeout` caps a `run: api`, `run: proxy`, `run: compute`, `run: transcribe` or `run: ai` step. Write it under `with:` or at the step root; when both are set the step root wins. No other step type can be cut off, and `timeout` is refused on it at either position.",
 		"sql":        "A SQL step's statement is `query:` at the step root or `with.query` (not `with.sql`); written in both places with different text it is refused. `params` binds at either position on `run: sql`; `run: sql_dynamic` binds nothing and refuses `params`. A SQL step with no statement (no query, an empty one, one that is only a comment) is refused, and at run time it fails the flow with `no SQL statement`; a `run: sql_dynamic` template that renders nothing fails the same way.",
 		"accepted_but_ignored": append([]string{
 			"These are accepted and ignored, for compatibility with existing flow files. The app log names each in a `WARNING` when the flows load; do not rely on them:",

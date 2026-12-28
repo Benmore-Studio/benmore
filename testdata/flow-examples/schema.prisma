@@ -83,3 +83,21 @@ model DigestSubscription {
   unsubscribeToken String @map("unsubscribe_token")
   @@map("digest_subscriptions")
 }
+
+model ChatMessage {
+  id        Int      @id @default(autoincrement())
+  role      String
+  content   String
+  userId    Int      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("chat_messages")
+}
+
+model Ticket {
+  id        Int      @id @default(autoincrement())
+  body      String
+  category  String   @default("")
+  userId    Int      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("tickets")
+}

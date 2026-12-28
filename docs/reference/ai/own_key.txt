@@ -1,0 +1,1 @@
+To use your own provider account, or on a server outside Benmore hosting, call the provider from a `run: api` step with your key in an env value. The full example is api(at:"sign.model_provider"). The provider then bills you, and the limits of `run: ai` do not apply.

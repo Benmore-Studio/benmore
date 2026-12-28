@@ -204,6 +204,8 @@ type FlowStep struct {
 	// `run: transcribe` step - local audio→text via host ffmpeg +
 	// whisper-cli. See transcribe.go.
 	Transcribe *FlowTranscribe
+	// AI is the payload of a `run: ai` step (ai_step.go).
+	AI *FlowAI
 	// RedirectAllowHosts lists the off-origin hosts a templated
 	// `run: redirect` `to:` may target (`with: { allow_hosts: [...] }`).
 	// Without it a templated target must stay same-origin; see

@@ -125,6 +125,14 @@ func stepFailureHint(name, stepType, errMsg string) string {
 			return prefix + "The app's text messages are paused or have reached a limit, so nothing was sent. `benmore sms <app>` shows the state."
 		}
 		return prefix + "SMS send failed. On the hosted platform every app can text via the shared number - check `benmore sms <app>` for quota/pause state, that `to:` is E.164 (+1...) and within the allowed calling prefixes, and that the per-recipient velocity cap (5 / 10 min) isn't tripped. Self-hosted: set SMS_ACCOUNT_SID/SMS_AUTH_TOKEN (Twilio) or SMS_WEBHOOK_URL."
+	case "ai":
+		switch {
+		case strings.Contains(em, "not switched on"), strings.Contains(em, "limit for the month"), strings.Contains(em, "shared AI use"):
+			return prefix + "The model was not asked. Give the step an `on_error:` that shows a message, so the rest of the page keeps working while the app's AI is off or paused. See api(at:\"ai.limits\")."
+		case strings.Contains(em, "time limit"):
+			return prefix + "The model took longer than the step allows. A synchronous flow has its own limit too (`on.request.timeout`, 30s by default, at most 95s hosted): raise both, use `model: fast`, or answer 202 at once with `mode: async`."
+		}
+		return prefix + "Read step_error above. A busy model or a mismatch with `with.schema` can work on another try: add `retry: 1`. See api(at:\"ai\")."
 	case "webhook":
 		return prefix + "Webhook delivery failed. Same diagnostics as `run: api` (network, status code, SSRF guard). If the receiver requires HMAC, use `run: api` with a `sign:` recipe instead - `run: webhook` is the legacy unsigned path."
 	case "broadcast":
@@ -192,6 +200,7 @@ var unresolvedRefStepOutcome = map[string]string{
 	"enqueue":    "no job was queued",
 	"ws":         "nothing was sent to the room",
 	"transcribe": "the file was not fetched or transcribed",
+	"ai":         "the model was not asked",
 }
 
 // flowNoValueText is how an outbound step's error says that a reference had no
@@ -525,6 +534,8 @@ func executeStep(ctx *FlowContext, step *FlowStep) error {
 		err = execStepOAuthToken(ctx, step)
 	case "transcribe":
 		err = execStepTranscribe(ctx, step)
+	case "ai":
+		err = execStepAI(ctx, step)
 	case "revoke_user_sessions":
 		if ctx.command == nil {
 			err = errors.New("revoke_user_sessions runs only in an approved MCP command")

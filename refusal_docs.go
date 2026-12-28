@@ -113,6 +113,7 @@ const (
 	gateAppYAML        gateRule = "app_yaml"
 	gateAuditMask      gateRule = "audit_mask"
 	gateHIPAAReadAudit gateRule = "hipaa_read_audit"
+	gateHIPAAAI        gateRule = "hipaa_ai"
 	gateWorkflowState  gateRule = "workflow_encrypted_state"
 	gateAuthz          gateRule = "authz"
 	gateSignupFields   gateRule = "signup_fields"
@@ -193,6 +194,11 @@ var gateRuleDocs = map[gateRule]docsRule{
 		{"SQL binding", "connector.connector_command_sql"},
 	}},
 	gateFlows: {At: "flows.yaml_example", When: []docsWhen{
+		{"`run: ai`", "ai.limits"},
+		{"`with.schema`", "ai.schema"},
+		{"must be fast, standard or best", "ai.step"},
+		{"`with.messages", "ai.step"},
+		{"`with.max_tokens", "ai.step"},
 		// The file and its trigger.
 		{"unknown key", "flows.public_flows"},
 		{"flows.yaml: input ", "flows.inputs_block"},
@@ -290,6 +296,7 @@ var gateRuleDocs = map[gateRule]docsRule{
 	}},
 	gateAuditMask:      {At: "audit.mask"},
 	gateHIPAAReadAudit: {At: "compliance.read_audit"},
+	gateHIPAAAI:        {At: "ai.limits"},
 	gateWorkflowState:  {At: "workflows.encrypted_state"},
 	gateAuthz:          {At: "rbac.gotchas"},
 	gateSignupFields:   {At: "auth.profile_fields", When: []docsWhen{{"auth.signup_required", "auth.app_yaml_flags"}}},

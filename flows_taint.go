@@ -524,7 +524,7 @@ func flowStringsQuoteLiteral(strs []string, text string) bool {
 
 func unsafeSQLTextSource(run string) bool {
 	switch run {
-	case "sql", "sql_dynamic", "api", "compute":
+	case "sql", "sql_dynamic", "api", "compute", "ai":
 		return true
 	}
 	return false

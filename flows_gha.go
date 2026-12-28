@@ -788,7 +788,7 @@ var flowRunTypes = map[string]bool{
 	"sql": true, "sql_dynamic": true, "api": true, "email": true, "sms": true,
 	"webhook": true, "enqueue": true, "redirect": true, "respond": true, "parse": true, "set": true,
 	"parallel": true, "compute": true, "if": true, "for_each": true,
-	"serve_file": true, "delete_upload": true, "purge_current_user": true, "transcribe": true,
+	"serve_file": true, "delete_upload": true, "purge_current_user": true, "transcribe": true, "ai": true,
 	"inspect_private_upload": true, "render_pdf_signatures": true, "extract_text": true,
 	"convert_to_pdf": true, "export_docx": true,
 	"revoke_user_sessions": true,
@@ -1120,6 +1120,14 @@ func convertGHASteps(steps []FlowStepGHA) []FlowStep {
 			}
 			// `with.timeout:` caps the transcription like an api call's; a
 			// step-level `timeout:` (mapped after the switch) wins.
+			if d := withDuration(s.With, "timeout"); d > 0 {
+				fs.Timeout = d
+			}
+		case "ai":
+			// `run: ai` - one question to the platform's language models
+			// (ai_step.go); the values are checked by aiValueProblems.
+			fs.Type = "ai"
+			fs.AI = withToAI(s.With)
 			if d := withDuration(s.With, "timeout"); d > 0 {
 				fs.Timeout = d
 			}

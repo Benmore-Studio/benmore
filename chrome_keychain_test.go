@@ -33,8 +33,11 @@ func TestChromeLaunchesCarryKeychainFreeFlags(t *testing.T) {
 // A fake browser that records how it was started: on macOS the version comes
 // from the bundle and the executable never runs; elsewhere it runs with the
 // keychain-free flags.
+//
+// Not parallel: a process that another test starts while the fake is being
+// written inherits the open file, and Linux then refuses to run it ("text
+// file busy").
 func TestChromeVersionProbeNeverPromptsForKeychain(t *testing.T) {
-	t.Parallel()
 	bundle := filepath.Join(t.TempDir(), "Fake Browser.app", "Contents")
 	if err := os.MkdirAll(filepath.Join(bundle, "MacOS"), 0o755); err != nil {
 		t.Fatal(err)

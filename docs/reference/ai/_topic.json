@@ -1,0 +1,14 @@
+{
+  "keys": [
+    "summary",
+    "step",
+    "example",
+    "chat_example",
+    "schema",
+    "outputs",
+    "limits",
+    "failures",
+    "safety",
+    "own_key"
+  ]
+}

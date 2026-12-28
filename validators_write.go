@@ -299,6 +299,9 @@ func writeGateVerdict(appDir, path, content string, gate, deferred bool, pending
 	if msg := hipaaUploadKindProblem(appDir, path, content); msg != "" { // compliance.go
 		add(gateHIPAAUpload, msg)
 	}
+	if msg := hipaaAIStepProblem(appDir, path, content); msg != "" { // ai_step.go
+		add(gateHIPAAAI, msg)
+	}
 	if msg := validateScriptSyntax(path, content); msg != "" {
 		add(gateScriptSyntax, msg)
 	} else if gate {

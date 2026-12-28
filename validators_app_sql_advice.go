@@ -647,7 +647,7 @@ func flowBoolInputWarnings(job string, steps []FlowStepGHA, inputs map[string]Fl
 // flowSlowStepRuns are the step types that can take seconds and need no
 // database: work to keep out of a transaction, which holds the write lock.
 var flowSlowStepRuns = map[string]bool{
-	"compute": true, "api": true, "webhook": true, "proxy": true, "transcribe": true,
+	"compute": true, "api": true, "webhook": true, "proxy": true, "transcribe": true, "ai": true,
 	"extract_text": true, "convert_to_pdf": true, "export_docx": true,
 }
 

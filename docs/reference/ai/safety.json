@@ -1,0 +1,6 @@
+{
+  "answers": "An answer can be wrong and still sound certain. Tell people that AI wrote it and that they should check it. Advice about health, law or money, and any decision about a person, needs a person to look at it first.",
+  "as_input": "Treat the answer as text a stranger typed: show it as text or through `bm.markdown`, never as raw HTML, and check it before a step acts on it. Do not let it choose a table, an address, an amount or a recipient.",
+  "rows": "Send only rows the caller may read, selected with `:user_id` in the query. What is in `messages` or `prompt` can come back in the answer.",
+  "storage": "Benmore keeps neither the prompt nor the answer. Store what you need in your own tables."
+}

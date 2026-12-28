@@ -1,0 +1,6 @@
+{
+  "text": "The answer as text. With a schema, the JSON as text.",
+  "json": "The answer as fields when the step has a `schema` and `stop` is `complete`, else null.",
+  "stop": "`complete`; `cut_off` when `max_tokens` was reached, so the text is only the beginning; `declined` when the model would not answer. Check it before you store or show the answer.",
+  "whole": "The answer arrives whole: a flow does not stream it word by word. Show that it is working, and use `mode: async` for work that takes longer (api(at:\"async-flows\"))."
+}
