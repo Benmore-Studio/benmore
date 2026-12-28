@@ -1,0 +1,28 @@
+# flows/ask-garden.yaml - POST /api/ask-garden {"question": "..."}
+on:
+  request:
+    method: POST
+    path: /api/ask-garden
+    auth: required
+    rate_limit: "20/hour per user"      # required: every call costs money
+    timeout: 90s                        # default 30s, at most 95s
+    inputs:
+      question: { type: textarea, required: true }
+jobs:
+  ask:
+    steps:
+      - id: answer
+        run: ai
+        with:
+          model: standard
+          system: "You answer questions about growing vegetables, in at most five sentences. Say so when you are not sure."
+          prompt: "${{ params.question }}"
+          timeout: 85s
+        on_error:                       # AI off, paused, busy or too slow
+          - run: respond
+            with: { status: 503, json: { error: ai_unavailable } }
+      - if: ${{ steps.answer.outputs.stop }} != 'complete'
+        run: respond
+        with: { status: 422, json: { error: no_complete_answer, reason: "${{ steps.answer.outputs.stop }}" } }
+      - run: respond
+        with: { status: 200, json: { answer: "${{ steps.answer.outputs.text }}" } }

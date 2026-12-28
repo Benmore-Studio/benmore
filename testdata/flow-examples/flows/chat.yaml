@@ -1,0 +1,38 @@
+# flows/chat.yaml - POST /api/chat {"message": "..."}: a conversation kept in the
+# app's own table chat_messages (id, user_id, role, content, created_at)
+on:
+  request:
+    method: POST
+    path: /api/chat
+    auth: required
+    rate_limit: "60/hour per user"
+    timeout: 90s
+    inputs:
+      message: { type: textarea, required: true }
+jobs:
+  chat:
+    steps:
+      - id: history                     # the caller's own last 20 messages, oldest first
+        run: sql
+        with:
+          query: "SELECT role, content FROM (SELECT id, role, content FROM chat_messages WHERE user_id = :user_id ORDER BY id DESC LIMIT 20) ORDER BY id"
+      - id: reply
+        run: ai
+        with:
+          model: standard
+          system: "You help customers of a garden shop. Answer in at most five sentences."
+          messages: "${{ steps.history.outputs.rows }}"
+          prompt: "${{ params.message }}"
+          timeout: 85s
+        on_error:
+          - run: respond
+            with: { status: 503, json: { error: ai_unavailable } }
+      - if: ${{ steps.reply.outputs.stop }} != 'complete'
+        run: respond
+        with: { status: 422, json: { error: no_complete_answer } }
+      - run: sql                        # both messages in one statement, once there is an answer
+        with:
+          query: "INSERT INTO chat_messages (user_id, role, content) VALUES (:user_id, 'user', :question), (:user_id, 'assistant', :answer)"
+          params: { question: "${{ params.message }}", answer: "${{ steps.reply.outputs.text }}" }
+      - run: respond
+        with: { status: 200, json: { answer: "${{ steps.reply.outputs.text }}" } }

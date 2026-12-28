@@ -1,0 +1,7 @@
+{
+  "what": "The step fails, and `on_error:` runs, when there is no answer to use. Give every `run: ai` step an `on_error:` that answers in your own words, so the page keeps working.",
+  "off": "`AI is not switched on for this app`: ask Benmore to add it. `benmore ai <app>` shows the state.",
+  "paused": "`this app has reached its AI limit for the month`: see `limits`.",
+  "busy": "`the model is busy or not answering`, `no answer within the step's time limit`, `did not match with.schema`: the same call can work a moment later. Add `retry: 1` to the step, or run the flow with `mode: async` and `on.request.max_attempts`.",
+  "no_service": "`this server has no AI service`: the app does not run on Benmore hosting. Use `own_key`."
+}

@@ -14,6 +14,10 @@ tagged. Fixes and internal changes are not listed here.
 
 ## Next release
 
+## 2.20.1 (2026-12-28)
+
+- A flow can ask a language model with `run: ai`, without a key, on apps Benmore has switched AI on for. See `api(at:"ai")`.
+
 ## 2.20.0 (2026-12-28)
 
 - New accounts on benmore.ai are by invitation: invite a person to an app and they can create one with the invited address. Existing accounts are not affected. See `api(at:"collaborators")`.

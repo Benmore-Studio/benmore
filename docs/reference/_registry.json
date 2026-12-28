@@ -4,6 +4,7 @@
     "act-as",
     "agent-usage",
     "aggregates",
+    "ai",
     "analytics",
     "api-reference-cache",
     "async-flows",
@@ -104,7 +105,7 @@
     "security": "access",
     "crud": "scoping",
     "seo": "frontend",
-    "ai": "sign"
+    "llm": "ai"
   },
   "retired": {
     "components": "The framework ships no UI component library. Build the page from the app's own modules under static/ (a new app has shared elements in static/components/ui.tsx and an in-place re-render helper in static/lib/dom.ts). To build a form or table from the schema, read GET /api/_schema: schema.descriptor. A user's own data and an admin's download of every table: compliance.my_data and compliance.export_all.",
@@ -116,11 +117,11 @@
     "429 rate limit": "environments.request_budgets",
     "access member-of": "access.member_of",
     "add table": "schema.example",
-    "ai chat": "sign.model_provider",
+    "ai chat": "ai.chat_example",
     "allowed signup domain": "auth.signup_gate",
     "build first app": "tasks.private_contacts",
-    "call ai model": "sign.model_provider",
-    "call language model": "sign.model_provider",
+    "call ai model": "ai.example",
+    "call language model": "ai.example",
     "cors origin": "environments.cors",
     "cpu limit": "environments.instance_limits",
     "create model": "schema.example",

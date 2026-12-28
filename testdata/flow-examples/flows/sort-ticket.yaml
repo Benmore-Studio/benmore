@@ -1,0 +1,24 @@
+# flows/sort-ticket.yaml - reads a ticket and stores its category
+on:
+  event:
+    table: tickets
+    op: insert
+jobs:
+  sort:
+    steps:
+      - id: sorted
+        run: ai
+        with:
+          system: "Sort support tickets."
+          prompt: "${{ body }}"
+          schema:
+            type: object
+            required: [category, urgent]
+            properties:
+              category: { type: string, enum: [billing, bug, question] }
+              urgent: { type: boolean, description: "true when the customer cannot work" }
+      - if: ${{ steps.sorted.outputs.stop }} == 'complete'
+        run: sql
+        with:
+          query: "UPDATE tickets SET category = :category WHERE id = :id"
+          params: { category: "${{ steps.sorted.outputs.json.category }}", id: "${{ id }}" }

@@ -1,0 +1,8 @@
+{
+  "status": "`benmore ai <app>` (the app's owner) shows `state` (`on`, `off` or `paused`), `used_percent` of the monthly limit, `calls_month` and `month_starts_at`, when the next month starts. The answer is the same with `benmore ai <app> --env dev` and `--env prod`: both count together. `pack` is `build` while the app has only the small amount for building it.",
+  "monthly": "Every app has a monthly AI limit that Benmore sets with you, shared by its dev and prod instances. At the limit the app's AI pauses until the 1st of the next month (UTC) and the rest of the app keeps working. Ask Benmore to raise it.",
+  "per_visitor": "A flow that a request starts needs `on.request.rate_limit`, or push refuses it: `\"20/hour per user\"`, or `\"20/hour per ip\"` on a page without sign-in. It keeps one visitor from using up the month.",
+  "at_once": "One app has at most 8 calls running at a time; the next one fails as busy.",
+  "cost": "Longer texts and answers cost more, and `best` costs far more than `fast`. Send the part of a text the question is about, and only the latest messages of a chat. A call that fails does not count; one that your flow gives up on counts as far as it got.",
+  "not_in": "Not available with `compliance: hipaa` (push refuses the step), or in an app connector's commands."
+}

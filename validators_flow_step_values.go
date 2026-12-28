@@ -126,6 +126,9 @@ func flowStepValueFindings(file FlowFileGHA, dir string) (problems, warnings []s
 					problems = append(problems, where+": "+privateConversionTransactionMessage(conversion))
 				}
 			}
+			if ghaStepRunType(s) == "ai" && aiFlowNeedsVisitorLimit(file.On) {
+				problems = append(problems, where+": "+aiVisitorLimitProblem)
+			}
 			if background && ghaStepRunType(s) == "parse" && s.With["source"] == "headers" {
 				problems = append(problems, where+": "+backgroundParseHeadersProblem)
 			}
@@ -254,6 +257,8 @@ func flowStepValueProblemsOf(runType string, with map[string]any, signedIn bool)
 		}
 	case "webhook":
 		return webhookValueProblems(with)
+	case "ai":
+		return aiValueProblems(with)
 	case "api":
 		problems := append(apiBodyValueProblems(with), paginateValueProblems(with)...)
 		if problem := apiMaxBytesProblem(with); problem != "" {

@@ -40,7 +40,7 @@ func TestStepKeyWriteGateRefusesKeysTheRuntimeIgnores(t *testing.T) {
 		// A time limit on a step that cannot be cut off, at either position.
 		"with.timeout on sql": {
 			"      - run: sql\n        with: { query: \"UPDATE items SET qty = 1\", timeout: 5s }\n",
-			"`with.timeout` is not read on a `run: sql` step, so the step would run with no time limit of its own. Only `run: api`, `run: proxy`, `run: compute` and `run: transcribe` steps can be cut off",
+			"`with.timeout` is not read on a `run: sql` step, so the step would run with no time limit of its own. Only `run: api`, `run: proxy`, `run: compute`, `run: transcribe` and `run: ai` steps can be cut off",
 		},
 		"with.timeout on sql_dynamic": {
 			"      - run: sql_dynamic\n        with: { query: \"${{ steps.plan.outputs.sql }}\", timeout: 5 }\n",

@@ -1,0 +1,10 @@
+{
+  "model": "`fast` (the default: short texts, sorting, extraction), `standard` (most writing and chat) or `best` (hard reasoning; the most expensive). Written out, never a `${{ }}` value. Benmore decides which model each one is.",
+  "system": "Your instructions: what the model is, what it may answer, how long the answer is. Keep what users typed out of it.",
+  "prompt": "The question or the text to work on. `${{ }}` values are filled in.",
+  "messages": "Earlier messages, oldest first: a list of `{ role: user | assistant, content: text }` or a reference to rows with those two columns, `${{ steps.history.outputs.rows }}`. With `prompt` too, the prompt is the last message. At most 100.",
+  "schema": "A JSON Schema the answer must match (see `schema`).",
+  "max_tokens": "The longest answer, 1000 to 16000, 4000 by default. The model's own thinking counts too, so leave room.",
+  "timeout": "How long the step may take, 60s by default, at most 10m; under `with:` or at the step root. A synchronous flow also ends at its own limit: 30 s unless `on.request.timeout` says more, at most 95 s on Benmore hosting.",
+  "size": "`system`, `prompt`, `messages` and `schema` together are at most 400000 bytes."
+}

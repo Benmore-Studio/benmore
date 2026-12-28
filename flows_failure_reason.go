@@ -151,6 +151,10 @@ func flowFailureReason(stepType string, err error) string {
 		return "the email could not be sent"
 	case "sms":
 		return "the text message could not be sent"
+	case "ai":
+		// One phrase for every cause: whether the app's AI is off, paused or
+		// busy is the owner's to know.
+		return "the AI could not answer"
 	case "notify":
 		// One phrase for every cause: a request-chosen recipient must not
 		// learn which user ids exist.

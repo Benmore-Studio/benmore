@@ -338,7 +338,7 @@ func TestDocsTaskSearch(t *testing.T) {
 		"sync conflicts":              "sync-status.exit_codes",
 		"private uploads":             "uploads.public_vs_private",
 		"prevent duplicate requests":  "idempotency.summary",
-		"call an AI model":            "sign.model_provider",
+		"call an AI model":            "ai.example",
 		"restrict signup domain":      "auth.signup_gate",
 		"openapi missing route":       "access.route_discovery",
 		"memory limit":                "environments.instance_limits",
